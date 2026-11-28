@@ -483,21 +483,30 @@ class EditorialBrain {
                         throw new Error('All Groq and failover models exhausted');
                     };
 
-                    if (isTokenLimit) {
-                        console.warn('[EditorialBrain] Request too large / TPM limit hit on primary model; rebuilding in ultra-compact mode and failing over');
-                        const ultraCompactPrompt = this.buildSystemPrompt(context, profile, platform, session, input?.rawInput, { isCompact: true, ultraCompact: true });
-                        callPayload.messages[0].content = ultraCompactPrompt;
-                        callPayload.max_tokens = Math.min(callPayload.max_tokens, 500);
-                        completion = await callGroqFallback();
-                    } else if (isRateLimit && waitSec !== null && waitSec <= 6) {
+                    // Groq's TPM 429 can include a short rolling-window reset
+                    // (for example, "try again in 7.1s"). That is temporary
+                    // capacity pressure, not an oversized request. Honor the
+                    // reset before treating the request as a hard token limit;
+                    // the 429 also matches `isTokenLimit` because its message
+                    // contains "tokens per minute".
+                    if (isRateLimit && waitSec !== null && waitSec <= 10) {
                         console.warn(`[EditorialBrain] 429 rate limit hit — backing off for ${waitSec.toFixed(1)}s...`);
                         await new Promise(r => setTimeout(r, Math.ceil(waitSec * 1000) + 250));
                         try {
                             completion = await cloudClient.chat.completions.create(callPayload);
                         } catch (retryErr) {
-                            console.warn('[EditorialBrain] Retry after rate limit failed; switching to fallback:', retryErr.message);
+                            console.warn('[EditorialBrain] Retry after rate limit failed; switching to compact failover:', retryErr.message);
+                            const ultraCompactPrompt = this.buildSystemPrompt(context, profile, platform, session, input?.rawInput, { isCompact: true, ultraCompact: true });
+                            callPayload.messages[0].content = ultraCompactPrompt;
+                            callPayload.max_tokens = Math.min(callPayload.max_tokens, 500);
                             completion = await callGroqFallback();
                         }
+                    } else if (isTokenLimit) {
+                        console.warn('[EditorialBrain] Request too large / TPM limit hit on primary model; rebuilding in ultra-compact mode and failing over');
+                        const ultraCompactPrompt = this.buildSystemPrompt(context, profile, platform, session, input?.rawInput, { isCompact: true, ultraCompact: true });
+                        callPayload.messages[0].content = ultraCompactPrompt;
+                        callPayload.max_tokens = Math.min(callPayload.max_tokens, 500);
+                        completion = await callGroqFallback();
                     } else {
                         completion = await callGroqFallback();
                     }
