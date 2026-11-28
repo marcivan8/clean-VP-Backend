@@ -157,6 +157,16 @@ async function main() {
                 CUT.map(c => c.id === 'c3' ? { ...c, transcript: '' } : c)),
             'a map derived without meaning must not survive the transcript arriving');
 
+        check('changing transcript content invalidates it',
+            base !== si.computeCutFingerprint(
+                CUT.map(c => c.id === 'c3' ? { ...c, transcript: 'A different point.' } : c)));
+        check('changing project through-line invalidates it',
+            si.computeCutFingerprint(CUT, null, { projectMap: { through_line: 'A' } })
+                !== si.computeCutFingerprint(CUT, null, { projectMap: { through_line: 'B' } }));
+        check('changing platform invalidates it',
+            si.computeCutFingerprint(CUT, null, { platform: 'reels' })
+                !== si.computeCutFingerprint(CUT, null, { platform: 'youtube' }));
+
         check('an identical cut is stable',
             base === si.computeCutFingerprint(CUT.map(c => ({ ...c }))));
     }
@@ -198,17 +208,58 @@ async function main() {
             (map.beats || []).length === 0);
     }
 
-    section('3b · A single clip is not a sequence');
+    section('3b · One clip can tell a story through its transcript');
+    {
+        const { stub, calls } = makeSupabaseStub();
+        const { mod, state } = load(stub, { body: GOOD });
+        const si = new mod.StoryIntelligence();
+
+        const transcript = `${'The speaker explains how the problem started, what changed, and why it matters. '.repeat(2)}NARRATIVE_END_MARKER`;
+        const map = await si.ensureMap({
+            projectId: 'p1', userId: 'u1',
+            clips: [{ ...CUT[0], transcript }],
+        });
+        check('one transcript-rich clip is analyzed', state.calls === 1);
+        check('the single-clip narrative prompt reaches the transcript ending',
+            state.lastPrompt.includes('NARRATIVE_END_MARKER'));
+        check('the prompt avoids inventing visual cuts',
+            /ONE continuous clip[\s\S]*Do not claim that visual cuts or scene changes/.test(state.lastPrompt));
+        check('the story map is persisted', map?.status === 'ok' && calls.upserts.length === 1);
+    }
+
+    section('3c · A single clip without transcript remains insufficient');
     {
         const { stub, calls } = makeSupabaseStub();
         const { mod, state } = load(stub, { body: GOOD });
         const si = new mod.StoryIntelligence();
 
         await si.ensureMap({ projectId: 'p1', userId: 'u1', clips: [CUT[0]] });
-        check('one clip does not get a story reading', state.calls === 0);
-        check('the reason names the clip count',
-            /1 clip\(s\)/.test(calls.upserts[0].row.through_line_note || ''),
-            calls.upserts[0].row.through_line_note);
+        check('a clip without transcript is not guessed', state.calls === 0);
+        check('the reason identifies missing spoken content',
+            /transcript/.test(calls.upserts[0].row.through_line_note || ''));
+    }
+
+    section('3d · An unchanged insufficient cut is cached');
+    {
+        const oneClip = [CUT[0]];
+        const probe = new (load(makeSupabaseStub().stub).mod.StoryIntelligence)();
+        const fingerprint = probe.computeCutFingerprint(oneClip);
+        const { stub, calls } = makeSupabaseStub({
+            existingRow: {
+                project_id: 'p1', user_id: 'u1', fingerprint,
+                status: 'insufficient_data', clip_count: 1,
+                through_line_note: 'only 1 clip(s) on the timeline — no sequence to read',
+            },
+        });
+        const { mod, state } = load(stub, { body: GOOD });
+        const si = new mod.StoryIntelligence();
+
+        const map = await si.ensureMap({ projectId: 'p1', userId: 'u1', clips: oneClip });
+        check('the stored insufficient result is returned',
+            map?.status === 'insufficient_data' && map.fingerprint === fingerprint);
+        check('no model call is made', state.calls === 0, `${state.calls}`);
+        check('the unchanged result is not written again', calls.upserts.length === 0,
+            `${calls.upserts.length} writes`);
     }
 
     section('4 · Normalisation contains a wrong answer');

@@ -95,16 +95,30 @@ class ProjectIntelligence {
      *
      * PURE — no I/O. Exported behaviour, executed directly by the regression.
      */
-    computeFingerprint(assets = [], clipCount = 0, editingStyle = null) {
-        const parts = (assets || [])
+    computeFingerprint(assets = [], clipCount = 0, editingStyle = null, platform = null) {
+        // Hash the values the derivation prompt actually reads. Asset IDs and
+        // analysis status alone let edited/recomputed descriptions survive as
+        // stale project maps; platform also changes the advice the model gives.
+        const promptFields = [
+            'id', 'name', 'analysis_status', 'scene_type', 'camera_angle',
+            'subject_count', 'is_broll', 'is_screen_recording',
+            'has_main_speaker', 'location_type', 'emotional_tone',
+            'has_spoken_word', 'content_description', 'transcript_text',
+        ];
+        const assetInputs = (assets || [])
             .filter(a => a && a.id)
-            .map(a => `${a.id}:${a.analysis_status || 'none'}`)
-            .sort();
-        parts.push(`clips:${clipCount}`);
-        // R91: a new editing style re-derives the map (gaps depend on it). No
-        // style keeps the old hash, so existing maps are not re-paid for.
-        if (editingStyle) parts.push(`style:${editingStyle}`);
-        return crypto.createHash('sha1').update(parts.join('|')).digest('hex');
+            .map(asset => Object.fromEntries(promptFields.map(field => [
+                field,
+                typeof asset[field] === 'string' ? asset[field].trim() : (asset[field] ?? null),
+            ])))
+            .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        const input = {
+            assets: assetInputs,
+            clipCount: Number(clipCount) || 0,
+            editingStyle: editingStyle || null,
+            platform: platform || null,
+        };
+        return crypto.createHash('sha1').update(JSON.stringify(input)).digest('hex');
     }
 
     // ── Read ─────────────────────────────────────────────────────────────────
@@ -143,7 +157,7 @@ class ProjectIntelligence {
         if (!projectId || !userId) return null;
 
         const analysed = (assets || []).filter(a => a && a.analysis_status === ASSET_ANALYSIS_DONE);
-        const fingerprint = this.computeFingerprint(assets, clipCount, editingStyle);
+        const fingerprint = this.computeFingerprint(assets, clipCount, editingStyle, platform);
         const inFlightKey = `${projectId}:${fingerprint}`;
         if (this._inFlight.has(inFlightKey)) {
             return this._inFlight.get(inFlightKey);

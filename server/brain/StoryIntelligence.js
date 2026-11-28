@@ -128,11 +128,13 @@ const STORY_MAP_SCHEMA = {
     },
 };
 
-/** Below this many clips there is no sequence to reason about. */
-const MIN_CLIPS_FOR_STORY = 2;
-
 /** Transcript characters below which any beat reading would be guesswork. */
 const MIN_TRANSCRIPT_CHARS = 120;
+
+// A single continuous clip can contain a complete spoken narrative. Give it a
+// larger transcript window; multi-clip cuts stay bounded per clip.
+const SINGLE_CLIP_TRANSCRIPT_CHARS = 12_000;
+const MULTI_CLIP_TRANSCRIPT_CHARS = 1_000;
 
 // Bound each model request while still covering every clip in a long edit.
 const MAX_CLIPS_PER_STORY_BATCH = 40;
@@ -153,29 +155,39 @@ class StoryIntelligence {
      * clip ORDER and DURATIONS are what a story reading depends on, and both are
      * invisible to a bin-level hash.
      *
-     * Transcript presence is included because a cut that has just gained its
-     * transcript is materially different input — the previous map was derived
-     * without meaning and must not survive.
+     * Every field used by the derivation prompt is included: transcript text,
+     * clip label/role, project through-line/type, platform and style. Any of
+     * those changing can materially change the story reading.
      *
      * PURE. Executed directly by the regression.
      */
-    computeCutFingerprint(clips = [], editingStyle = null) {
+    computeCutFingerprint(clips = [], editingStyle = null, { projectMap = null, platform = null } = {}) {
         // NOTE the absence of .sort() — deliberate, and the key difference from
         // ProjectIntelligence.computeFingerprint(), which sorts because a bin is
         // a SET. A cut is a SEQUENCE: reordering the same clips is a different
         // cut and must produce a different hash. The explicit index below is
         // belt-and-braces on top of that.
-        const parts = (clips || [])
-            .filter(c => c && c.id)
+        const validClips = (clips || []).filter(c => c && c.id);
+        const transcriptLimit = validClips.length === 1
+            ? SINGLE_CLIP_TRANSCRIPT_CHARS
+            : MULTI_CLIP_TRANSCRIPT_CHARS;
+        const parts = validClips
             .map((c, i) => [
                 i,                                   // position IS the story
                 c.id,
                 Math.round((c.duration || 0) * 10),  // 100ms resolution
-                ((c.transcript || c.text || '').trim().length > 0) ? 't' : '-',
-            ].join(':'));
-        // R91: the hook rules depend on the editing style; no style keeps the old hash.
-        if (editingStyle) parts.push(`style:${editingStyle}`);
-        return crypto.createHash('sha1').update(parts.join('|')).digest('hex');
+                c.name || null,
+                c.role || null,
+                (c.transcript || c.text || '').trim().slice(0, transcriptLimit),
+            ]);
+        const input = {
+            clips: parts,
+            editingStyle: editingStyle || null,
+            platform: platform || null,
+            projectType: projectMap?.project_type || null,
+            throughLine: projectMap?.through_line || null,
+        };
+        return crypto.createHash('sha1').update(JSON.stringify(input)).digest('hex');
     }
 
     // ── Read ─────────────────────────────────────────────────────────────────
@@ -216,7 +228,7 @@ class StoryIntelligence {
             .filter(c => c && c.id)
             .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
 
-        const fingerprint = this.computeCutFingerprint(ordered, editingStyle);
+        const fingerprint = this.computeCutFingerprint(ordered, editingStyle, { projectMap, platform });
         const inFlightKey = `${projectId}:${fingerprint}`;
         if (this._inFlight.has(inFlightKey)) {
             return this._inFlight.get(inFlightKey);
@@ -225,8 +237,13 @@ class StoryIntelligence {
         const taskPromise = (async () => {
             const existing = await this.getMap(projectId, userId);
 
-            if (existing && existing.fingerprint === fingerprint && existing.status === 'ok') {
-                return existing; // The cut hasn't changed — do not pay for a model call.
+            if (existing && existing.fingerprint === fingerprint
+                && (existing.status === 'ok' || existing.status === 'insufficient_data')) {
+                // An unchanged cut with insufficient data is a stable result
+                // too. Re-persisting it on every /analyze request only creates
+                // duplicate logs and database writes; a changed cut fingerprint
+                // will naturally retry once there is more timeline material.
+                return existing;
             }
 
             // Rule 2: refuse rather than guess.
@@ -279,9 +296,6 @@ class StoryIntelligence {
      * PURE — the regression executes it directly.
      */
     _insufficientReason(clips = []) {
-        if (clips.length < MIN_CLIPS_FOR_STORY) {
-            return `only ${clips.length} clip(s) on the timeline — no sequence to read`;
-        }
         const transcriptChars = clips
             .reduce((n, c) => n + (c.transcript || c.text || '').trim().length, 0);
         if (transcriptChars < MIN_TRANSCRIPT_CHARS) {
@@ -468,11 +482,14 @@ class StoryIntelligence {
      */
     buildDerivationPrompt({ clips = [], projectMap = null, platform = null, editingStyle = null }) {
         const styleNote = storyMapStyleNote(editingStyle);
+        const transcriptLimit = clips.length === 1
+            ? SINGLE_CLIP_TRANSCRIPT_CHARS
+            : MULTI_CLIP_TRANSCRIPT_CHARS;
         let cursor = 0;
         const lines = clips.map((c, i) => {
             const start = Math.round(cursor * 10) / 10;
             cursor += (c.duration || 0);
-            const transcript = (c.transcript || c.text || '').trim().slice(0, 220);
+            const transcript = (c.transcript || c.text || '').trim().slice(0, transcriptLimit);
             return [
                 `${i + 1}. [${start}s–${Math.round(cursor * 10) / 10}s] id:${c.id}` +
                     ` "${c.name || 'untitled'}"${c.role ? ` (role: ${c.role})` : ''}`,
@@ -487,9 +504,19 @@ class StoryIntelligence {
             ? projectMap.project_type
             : 'unknown';
 
+        const singleClipGuidance = clips.length === 1
+            ? `This is ONE continuous clip. Read the spoken transcript itself as a
+narrative: identify its opening hook, setup, development, turn and payoff/outro
+when the words support them. Do not claim that visual cuts or scene changes
+occurred. The transcript has no word-level timecodes, so estimate beat positions
+coarsely from their order across the clip duration; do not imply frame accuracy.
+
+`
+            : '';
+
         return `You are a senior editor reviewing an ASSEMBLED cut — not raw footage.
 
-The clips below are in the exact order they play. Your job is to say whether
+${singleClipGuidance}The clips below are in the exact order they play. Your job is to say whether
 this SEQUENCE works as a story, and where it doesn't.
 
 ━━━ THE PROJECT ━━━

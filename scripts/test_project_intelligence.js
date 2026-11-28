@@ -159,6 +159,15 @@ async function main() {
             base !== pi.computeFingerprint(
                 [ASSET_A, { ...ASSET_B, analysis_status: 'processing' }], 2),
             'a map derived from a half-analysed bin would outlive the rest completing');
+        check('asset description changes invalidate it',
+            base !== pi.computeFingerprint(
+                [{ ...ASSET_A, content_description: 'A different scene.' }, ASSET_B], 2));
+        check('transcript changes invalidate it',
+            base !== pi.computeFingerprint(
+                [{ ...ASSET_A, transcript_text: 'A different line.' }, ASSET_B], 2));
+        check('platform changes invalidate it',
+            pi.computeFingerprint([ASSET_A, ASSET_B], 2, null, 'reels')
+                !== pi.computeFingerprint([ASSET_A, ASSET_B], 2, null, 'youtube'));
     }
 
     // ── 2 · Unchanged fingerprint ⇒ no work ──────────────────────────────────
