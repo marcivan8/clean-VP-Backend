@@ -16,7 +16,7 @@ This design system encodes that identity: the cinematic dark studio environment,
 ## Brand at a glance
 
 - **Typography** — Production display: *Plus Jakarta Sans*. Body/UI: *Geist* (geometric sans, `ss01/ss02/cv11` features). Technical/eyebrow: *JetBrains Mono* (uppercase, tracked). *Instrument Serif* remains available as an editorial accent (`--f-serif`).
-- **Color** — Production dark grounds (`#05070B`, `#090C12`) + crisp off-white text. Primary filled action is **violet `#8A2BE2`**; cyan **`#00E5FF`** is the highlight for strokes, focus, and status. The warm theme (`#F4F1EC` / ink `#16181B`) is an alternative.
+- **Color** — Production dark grounds (`#05070B`, `#090C12`) + crisp off-white text. Primary calls to action use the landing page's off-white fill and dark ink; violet **`#8A2BE2`** and cyan **`#00E5FF`** remain accents for selected states, AI actions, strokes, focus, and status. The warm theme (`#F4F1EC` / ink `#16181B`) is an alternative.
 - **Visual language** — Aurora glow grounds, glassmorphic panels (`backdrop-filter: blur(20px) saturate(160%)`), film grain overlay, glowing "traffic dot" indicators, segmented NLE-style tabs, soft lifts on hover.
 
 ---
@@ -58,7 +58,7 @@ The look, answered concretely.
 
 **Backgrounds.** Not flat. The live product ground is `#05070B`/`#090C12`; the reusable studio kit also exposes the earlier `#0A0A0B`/`#121214` neutral ramp. A marketing **aurora** uses two large blurred spheres — cyan top-left, violet bottom-right — and a restrained **film grain** overlay. No literal photographic page backgrounds; no repeating illustration patterns.
 
-**Gradients.** Used sparingly and purposefully: the cyan→violet `--grad-accent` for active fills, progress, and key strokes; soft aurora radials for ambient ground. Avoid generic purple SaaS gradients on flat cards — gradients glow, they don't decorate.
+**Gradients.** Used sparingly and purposefully: the cyan→violet `--grad-accent` for active fills, progress, and key strokes; soft aurora radials for ambient ground. Primary calls to action stay high-contrast and use a solid light fill. Avoid generic purple SaaS gradients on flat cards — gradients glow, they don't decorate.
 
 **Glass & transparency.** The core surface idiom. `.glass-panel` = semi-transparent fill (`rgba(250,250,250,0.04–0.07)`) + `backdrop-filter: blur(20px) saturate(160%)` + a **razor-thin** stroke (`rgba(250,250,250,0.10)`) + an inset top highlight (`inset 0 1px 0 rgba(250,250,250,0.08)`) so the edge reads as lit glass. Blur is reserved for raised surfaces (panels, menus, toolbars) — not body text containers.
 

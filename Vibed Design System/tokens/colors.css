@@ -28,6 +28,11 @@
   --ds-accent-strong: #6E1FB8;
   --ds-accent-contrast: #FFFFFF;
   --ds-accent-highlight: #00E5FF;
+  /* Primary actions use the landing page's high-contrast light CTA. Violet
+     remains the brand accent for selected states, icons, and progress. */
+  --ds-action-primary-bg: #FFFFFF;
+  --ds-action-primary-fg: #05070B;
+  --ds-action-primary-hover: #FFFFFF;
   --ds-accent-soft: color-mix(in oklch, var(--ds-accent) 18%, transparent);
   --ds-focus: #9EF4FF;
   --ds-success: #34D399;
@@ -47,7 +52,7 @@
   --cyan-500: var(--ds-accent-highlight); /* primary highlight — active strokes, glow, dots */
   --cyan-400: #5CEEFF;
   --cyan-600: #00B8CC;
-  --violet-500: var(--ds-accent); /* primary filled action; cyan is the highlight */
+  --violet-500: var(--ds-accent); /* brand accent for selected states and AI actions */
   --violet-400: #A857EC;
   --violet-600: #6E1FB8;
 
@@ -112,6 +117,9 @@
 .theme-warm,
 [data-theme="warm"] {
   --ds-focus: #6E1FB8;
+  --ds-action-primary-bg: #FFFFFF;
+  --ds-action-primary-fg: #16181B;
+  --ds-action-primary-hover: #FFFFFF;
   --ds-bg: #F4F1EC;
   --ds-bg-raised: #ECE7DF;
   --ds-bg-surface: #E2DCD1;

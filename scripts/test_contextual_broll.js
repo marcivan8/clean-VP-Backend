@@ -95,7 +95,7 @@ let helpers = null;
         // The tool schema reads the shared template catalogue at module
         // scope. These pure helper tests strip imports and do not use it.
         .replace(/^\s*import\s+\{\s*TEMPLATE_KINDS\s*\}\s+from\s+'\.\.\/motion\/TemplateGraphics\.js';\s*$/m, 'const TEMPLATE_KINDS = [];')
-        .replace(/^\s*import\s+\{\s*describeToolCapabilities,\s*validateToolInvocation\s*\}\s+from\s+'\.\/ToolCapabilityCatalog\.js';\s*$/m, 'const describeToolCapabilities = definitions => definitions; const validateToolInvocation = () => ({ success: true });')
+        .replace(/^\s*import\s+\{\s*(?:checkToolApprovalReceipt,\s*)?describeToolCapabilities,\s*validateToolInvocation\s*\}\s+from\s+'\.\/ToolCapabilityCatalog\.js';\s*$/m, 'const checkToolApprovalReceipt = () => ({ ok: true }); const describeToolCapabilities = definitions => definitions; const validateToolInvocation = () => ({ success: true });')
         // Module-scope tool definitions also read these registries. The pure
         // B-roll helpers do not use them, so keep this eval harness isolated.
         .replace(/^\s*import\s+\{\s*effectRegistry\s*\}\s+from\s+'\.\.\/effects\/EffectRegistry\.js';\s*$/m, 'const effectRegistry = { get: () => null };')

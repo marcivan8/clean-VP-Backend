@@ -2,7 +2,7 @@ import React from "react";
 
 /**
  * Vibed primary action / glass / ghost button.
- * Mono-uppercase label, soft lift + neon glow on hover.
+ * Landing-page primary action, with compact variants for studio toolbars.
  */
 export function Button({
   children,
@@ -35,13 +35,11 @@ export function Button({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    fontFamily: "var(--f-mono)",
-    textTransform: "uppercase",
-    letterSpacing: "0.06em",
-    fontWeight: 500,
+    fontFamily: "var(--f-sans)",
+    fontWeight: 700,
     lineHeight: 1,
     border: "1px solid transparent",
-    borderRadius: "var(--radius-md)",
+    borderRadius: 999,
     cursor: disabled ? "not-allowed" : "pointer",
     opacity: disabled ? 0.45 : 1,
     width: full ? "100%" : "auto",
@@ -52,9 +50,9 @@ export function Button({
 
   const variants = {
     primary: {
-      color: "var(--accent-contrast)",
-      background: "var(--accent)",
-      boxShadow: "0 0 24px rgba(0,229,255,0.30), var(--shadow-glass-top)",
+      color: "var(--ds-action-primary-fg)",
+      background: "var(--ds-action-primary-bg)",
+      boxShadow: "0 12px 30px -12px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,255,255,0.95)",
     },
     glass: {
       color: "var(--text-strong)",
@@ -65,8 +63,9 @@ export function Button({
       boxShadow: "var(--shadow-glass-top)",
     },
     ghost: {
-      color: "var(--text-muted)",
-      background: "transparent",
+      color: "var(--text-strong)",
+      background: "rgba(255,255,255,0.07)",
+      borderColor: "rgba(255,255,255,0.13)",
     },
     danger: {
       color: "#fff",
@@ -80,9 +79,9 @@ export function Button({
 
   const hoverFx = !disabled && hover
     ? variant === "primary"
-      ? { boxShadow: "0 0 34px rgba(0,229,255,0.45), var(--shadow-glass-top)", transform: press ? "scale(0.99)" : "translateY(-1px)" }
+      ? { background: "var(--ds-action-primary-hover)", boxShadow: "0 20px 42px -14px rgba(0,0,0,0.78), inset 0 1px 0 #fff", transform: press ? "scale(0.99)" : "translateY(-2px)" }
       : variant === "ghost"
-      ? { color: "var(--text-strong)", background: "var(--surface-card)", transform: press ? "scale(0.99)" : "translateY(-1px)" }
+      ? { color: "var(--text-strong)", background: "rgba(255,255,255,0.13)", borderColor: "rgba(255,255,255,0.24)", transform: press ? "scale(0.99)" : "translateY(-2px)" }
       : { borderColor: "var(--border-strong)", boxShadow: "var(--shadow-lg), var(--glow-cyan-soft), var(--shadow-glass-top)", transform: press ? "scale(0.99)" : "translateY(-1px)" }
     : {};
 

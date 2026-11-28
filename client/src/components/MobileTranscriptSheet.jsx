@@ -188,7 +188,8 @@ function TranscriptBody({ onClose }) {
                 <button
                     type="button"
                     onClick={() => { onClose(); submitRokaPrompt('Add captions', t); }}
-                    style={{ height: 48, borderRadius: 'var(--r-sm)', border: 0, background: 'var(--accent)', color: '#fff', fontFamily: 'var(--f-sans)', fontSize: 15, fontWeight: 600 }}
+                    className="vl-action-primary"
+                    style={{ width: '100%', minHeight: 48, fontSize: 15 }}
                 >
                     {t('mobileCaptions.addCaptions')}
                 </button>

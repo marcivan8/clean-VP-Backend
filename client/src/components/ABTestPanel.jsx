@@ -1,17 +1,14 @@
 /**
- * ABTestPanel — Phase 7
- * A/B variation panel for generating and comparing up to 3 timeline variations.
+ * ABTestPanel — generate, load, compare, and restore up to three variations.
  */
-import React, { useState, useEffect } from 'react';
-// The engine writes to useTimelineStore (see IterationEngine's own header).
-// This panel read from the legacy useTimelineStore, which nothing writes to any
-// more, so it rendered its empty state no matter how many variations existed.
+import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Check, Clapperboard, GitCompareArrows, Loader2, RotateCcw, Sparkles, Trash2, TrendingUp } from 'lucide-react';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { getIterationModeForStyle, IterationEngine } from '../agent/IterationEngine.js';
 
-const VARIATION_COLORS = ['#6366f1', '#a855f7', '#ec4899'];
-
 export function ABTestPanel({ currentPrompt = '' }) {
+    const { t } = useTranslation('editor');
     const variations = useTimelineStore(s => s.variations) || [];
     const activeVariationId = useTimelineStore(s => s.activeVariationId);
     const editingStyle = useTimelineStore(s => s.editingStyle);
@@ -25,10 +22,15 @@ export function ABTestPanel({ currentPrompt = '' }) {
     const [compareIds, setCompareIds] = useState([]);
 
     const handleGenerate = async () => {
-        if (!mode || (mode === 'hooks' && captions.length === 0)) return;
+        if (!mode || (mode === 'hooks' && captions.length === 0) || isGenerating) return;
         setIsGenerating(true);
-        try { await IterationEngine.generateVariations(prompt.trim(), count); }
-        finally { setIsGenerating(false); }
+        try {
+            await IterationEngine.generateVariations(prompt.trim(), count);
+        } catch (error) {
+            console.error('[ABTestPanel] variation generation failed:', error.message);
+        } finally {
+            setIsGenerating(false);
+        }
     };
 
     const handleLoad = (id) => {
@@ -41,128 +43,122 @@ export function ABTestPanel({ currentPrompt = '' }) {
         useTimelineStore.getState().setActiveVariation(null);
     };
 
-    const handleClear = () => {
-        IterationEngine.clear();
-    };
-
+    const handleClear = () => IterationEngine.clear();
     const toggleCompare = (id) => {
         setCompareIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : prev.length < 2 ? [...prev, id] : [prev[1], id]);
     };
-
-    const comparison = compareMode && compareIds.length === 2 ? IterationEngine.compareVariations(compareIds[0], compareIds[1]) : null;
+    const comparison = compareMode && compareIds.length === 2
+        ? IterationEngine.compareVariations(compareIds[0], compareIds[1])
+        : null;
+    const modeTitle = mode === 'hooks' ? t('iterationPanel.hookTitle') : mode === 'video' ? t('iterationPanel.videoTitle') : t('iterationPanel.title');
+    const modeDescription = mode === 'hooks'
+        ? captions.length ? t('iterationPanel.hookDescription') : t('iterationPanel.hookNeedsCaptions')
+        : mode === 'video' ? t('iterationPanel.videoDescription') : t('iterationPanel.chooseStyle');
 
     return (
-        <div id="ab-test-panel" className="flex flex-col h-full bg-card font-sans text-foreground">
-            {/* Header */}
-            <div className="px-4 pt-4 pb-3 border-b border-border">
-                <div className="flex items-center justify-between mb-4">
-                    <h3 className="m-0 text-sm font-semibold text-foreground">{mode === 'hooks' ? 'Hook variations' : mode === 'video' ? 'Video variations' : 'Iterations'}</h3>
-                    {visibleVariations.length > 0 && (
-                        <div className="flex gap-2">
-                            <button onClick={() => setCompareMode(!compareMode)} className={`px-2 py-1 rounded border text-[10px] font-medium transition-colors ${compareMode ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:text-foreground'}`}>Compare</button>
-                            <button onClick={handleClear} className="px-2 py-1 rounded border border-red-500/30 text-red-400 hover:bg-red-500/10 text-[10px] font-medium transition-colors">Clear</button>
-                        </div>
-                    )}
+        <section id="ab-test-panel" className="variation-panel-shell">
+            <header className="variation-panel-header">
+                <div className="variation-panel-heading">
+                    <span className="variation-panel-icon"><GitCompareArrows aria-hidden="true" /></span>
+                    <div>
+                        <span className="variation-panel-eyebrow">{t('iterationPanel.eyebrow')}</span>
+                        <h3>{modeTitle}</h3>
+                    </div>
                 </div>
-
-                {/* Prompt input */}
-                {mode === 'hooks' && (
-                    <textarea value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Optional direction for the opening hook…"
-                        className="w-full box-border px-3 py-2 rounded-md border border-border bg-background text-foreground text-xs resize-none h-14 outline-none font-sans focus:border-primary transition-colors" />
+                {visibleVariations.length > 0 && (
+                    <div className="variation-panel-header-actions">
+                        <button type="button" onClick={() => setCompareMode(value => !value)} aria-pressed={compareMode} className={`vl-action-secondary variation-panel-compact ${compareMode ? 'is-active' : ''}`}>
+                            <GitCompareArrows aria-hidden="true" /> {t('iterationPanel.compare')}
+                        </button>
+                        <button type="button" onClick={handleClear} className="vl-action-secondary variation-panel-compact" aria-label={t('iterationPanel.clear')}>
+                            <Trash2 aria-hidden="true" /> {t('iterationPanel.clear')}
+                        </button>
+                    </div>
                 )}
-                <p className="mt-0 mb-2 text-[11px] text-muted-foreground">
-                    {mode === 'hooks'
-                        ? captions.length ? 'Long-form style: compare transcript-grounded opening hooks. The rest of the edit stays intact.' : 'Add captions first to generate hook variations from your spoken content.'
-                        : mode === 'video' ? 'Reel style: compare full-video pacing and transition treatments.' : 'Choose a long-form style or Reel style to use iterations.'}
-                </p>
-                <div className="flex items-center gap-2 mt-2">
-                    <span className="text-xs text-muted-foreground">Count:</span>
-                    {[1,2,3].map(n => (
-                        <button key={n} onClick={() => setCount(n)}
-                            className={`w-6 h-6 rounded border flex items-center justify-center text-xs font-semibold transition-colors ${count === n ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:text-foreground'}`}>{n}</button>
+            </header>
+
+            <p className="variation-panel-description">{modeDescription}</p>
+
+            {mode === 'hooks' && (
+                <label className="variation-panel-prompt-label">
+                    <span className="studio-mono-label">{t('iterationPanel.direction')} <span>({t('iterationPanel.optional')})</span></span>
+                    <textarea value={prompt} onChange={e => setPrompt(e.target.value)} placeholder={t('iterationPanel.directionPlaceholder')} className="variation-panel-prompt" />
+                </label>
+            )}
+
+            <div className="variation-panel-generate-row">
+                <span className="studio-mono-label">{t('iterationPanel.variations')}</span>
+                <div className="variation-panel-count" role="group" aria-label={t('iterationPanel.numberOfVariations')}>
+                    {[1, 2, 3].map(n => (
+                        <button key={n} type="button" onClick={() => setCount(n)} aria-pressed={count === n} className={count === n ? 'is-active' : ''}>{n}</button>
                     ))}
-                    <button id="ab-generate-btn" onClick={handleGenerate} disabled={isGenerating || !mode || (mode === 'hooks' && captions.length === 0)}
-                        className="ml-auto px-3 py-1.5 rounded-md border border-border bg-secondary hover:bg-white/10 text-foreground text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-                        {isGenerating ? 'Generating...' : mode === 'hooks' ? 'Generate hooks' : mode === 'video' ? 'Generate videos' : 'Choose a style'}
-                    </button>
                 </div>
+                <button id="ab-generate-btn" type="button" onClick={handleGenerate} disabled={isGenerating || !mode || (mode === 'hooks' && captions.length === 0)} className="vl-action-primary variation-panel-generate">
+                    {isGenerating ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Sparkles aria-hidden="true" />}
+                    {isGenerating ? t('iterationPanel.generating') : mode === 'hooks' ? t('iterationPanel.generateHooks') : mode === 'video' ? t('iterationPanel.generateVariations') : t('iterationPanel.chooseStyleShort')}
+                </button>
             </div>
 
-            {/* Body */}
-            <div style={{ flex:1, overflowY:'auto', padding:16 }}>
+            <div className="variation-panel-list">
                 {visibleVariations.length === 0 && !isGenerating && (
-                    <div style={{ textAlign:'center', padding:'40px 20px', color:'rgba(255,255,255,0.25)' }}>
-                        <div style={{ fontSize:32, marginBottom:10 }}>🎞️</div>
-                        <p style={{ fontSize:12, margin:0 }}>{mode === 'hooks' ? 'Generate alternative transcript-led openings, then load one to try it.' : mode === 'video' ? 'Generate full-video treatments with different pacing and transitions.' : 'Choose a long-form or Reel editing style to start.'}</p>
+                    <div className="variation-panel-empty">
+                        <Clapperboard aria-hidden="true" />
+                        <strong>{t('iterationPanel.emptyTitle')}</strong>
+                        <p>{mode === 'hooks' ? t('iterationPanel.emptyHooks') : mode === 'video' ? t('iterationPanel.emptyVideos') : t('iterationPanel.emptyChooseStyle')}</p>
                     </div>
                 )}
 
-                {isGenerating && (
-                    <div style={{ textAlign:'center', padding:'30px 20px', color:'rgba(255,255,255,0.4)' }}>
-                        <p style={{ fontSize:22 }}>🔄</p>
-                        <p style={{ fontSize:12, margin:0 }}>Building {count} variation{count>1?'s':''}…</p>
-                    </div>
-                )}
+                {isGenerating && <div className="variation-panel-loading"><Loader2 className="animate-spin" aria-hidden="true" /> {t('iterationPanel.building', { count })}</div>}
 
-                {/* Original restore button */}
                 {visibleVariations.length > 0 && activeVariationId && (
-                    <button onClick={handleRestore} style={{ width:'100%', marginBottom:10, padding:'8px', borderRadius:8, border:'1px solid rgba(255,255,255,0.15)', background:'rgba(255,255,255,0.04)', color:'rgba(255,255,255,0.6)', fontSize:12, cursor:'pointer' }}>
-                        ↩ Restore Original
-                    </button>
+                    <button type="button" onClick={handleRestore} className="vl-action-secondary variation-panel-restore"><RotateCcw aria-hidden="true" /> {t('iterationPanel.restore')}</button>
                 )}
 
-                {/* Variation cards */}
-                {visibleVariations.map((v, i) => {
-                    const color = VARIATION_COLORS[i % VARIATION_COLORS.length];
-                    const isActive = activeVariationId === v.id;
-                    const isInCompare = compareIds.includes(v.id);
+                {visibleVariations.map((variation, index) => {
+                    const isActive = activeVariationId === variation.id;
+                    const isInCompare = compareIds.includes(variation.id);
                     return (
-                        <div key={v.id} style={{ marginBottom:10, padding:'12px', borderRadius:10, background:isActive?`${color}15`:'rgba(255,255,255,0.04)', border:`1px solid ${isActive?color:isInCompare?`${color}55`:'rgba(255,255,255,0.07)'}`, transition:'all 0.2s' }}>
-                            <div style={{ display:'flex', alignItems:'flex-start', justifyContent:'space-between', marginBottom:8 }}>
-                                <div>
-                                    <div style={{ display:'flex', alignItems:'center', gap:8 }}>
-                                        <div style={{ width:8, height:8, borderRadius:'50%', background:color }}/>
-                                        <span style={{ fontSize:13, fontWeight:700 }}>{v.name}</span>
-                                        {isActive && <span style={{ fontSize:9, padding:'2px 6px', borderRadius:4, background:`${color}33`, color, fontWeight:700 }}>ACTIVE</span>}
+                        <article key={variation.id} className={`variation-card ${isActive ? 'is-active' : ''} ${isInCompare ? 'is-comparing' : ''}`}>
+                            <div className="variation-card-topline">
+                                <div className="variation-card-title-wrap">
+                                    <span className="variation-card-index">{String(index + 1).padStart(2, '0')}</span>
+                                    <div className="variation-card-title">
+                                        <strong>{variation.name}</strong>
+                                        {isActive && <span className="variation-card-status"><Check aria-hidden="true" /> {t('iterationPanel.active')}</span>}
                                     </div>
-                                    <p style={{ margin:'4px 0 0 16px', fontSize:11, color:'rgba(255,255,255,0.5)' }}>{v.description}</p>
                                 </div>
-                                <div style={{ textAlign:'right', minWidth:42 }}>
-                                    <div style={{ fontSize:18, fontWeight:800, color }}>{v.engagementScore}</div>
-                                    <div style={{ fontSize:9, color:'rgba(255,255,255,0.4)' }}>score</div>
-                                </div>
+                                <div className="variation-card-score"><TrendingUp aria-hidden="true" /><strong>{variation.engagementScore ?? '—'}</strong><span>score</span></div>
                             </div>
-                            <div style={{ display:'flex', gap:6 }}>
+                            {variation.description && <p className="variation-card-description">{variation.description}</p>}
+                            <div className="variation-card-actions">
                                 {!isActive
-                                    ? <button onClick={() => handleLoad(v.id)} style={{ flex:1, padding:'6px', borderRadius:6, border:`1px solid ${color}55`, background:`${color}20`, color, fontSize:11, fontWeight:600, cursor:'pointer' }}>Load</button>
-                                    : <button onClick={handleRestore} style={{ flex:1, padding:'6px', borderRadius:6, border:'1px solid rgba(255,255,255,0.15)', background:'transparent', color:'rgba(255,255,255,0.5)', fontSize:11, cursor:'pointer' }}>Unload</button>
-                                }
+                                    ? <button type="button" onClick={() => handleLoad(variation.id)} className="vl-action-primary variation-card-load">{t('iterationPanel.useVersion')}</button>
+                                    : <button type="button" onClick={handleRestore} className="vl-action-secondary variation-card-load">{t('iterationPanel.unloadVersion')}</button>}
                                 {compareMode && (
-                                    <button onClick={() => toggleCompare(v.id)} style={{ padding:'6px 10px', borderRadius:6, border:`1px solid ${isInCompare?color:'rgba(255,255,255,0.15)'}`, background:isInCompare?`${color}25`:'transparent', color:isInCompare?color:'rgba(255,255,255,0.5)', fontSize:11, cursor:'pointer' }}>
-                                        {isInCompare ? '✓ In compare' : 'Compare'}
+                                    <button type="button" onClick={() => toggleCompare(variation.id)} aria-pressed={isInCompare} className={`vl-action-secondary variation-card-compare ${isInCompare ? 'is-active' : ''}`}>
+                                        <GitCompareArrows aria-hidden="true" /> {isInCompare ? t('iterationPanel.selected') : t('iterationPanel.compare')}
                                     </button>
                                 )}
                             </div>
-                        </div>
+                        </article>
                     );
                 })}
 
-                {/* Comparison result */}
                 {comparison && (
-                    <div style={{ marginTop:12, padding:'12px', background:'rgba(255,255,255,0.04)', borderRadius:10, border:'1px solid rgba(255,255,255,0.08)' }}>
-                        <p style={{ margin:'0 0 10px', fontSize:12, fontWeight:700, color:'rgba(255,255,255,0.6)' }}>📊 Comparison</p>
-                        <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:6, fontSize:11 }}>
-                            {[['Engagement Δ', `${comparison.engagementDelta > 0 ? '+' : ''}${comparison.engagementDelta}`],['Winner', comparison.winner],['Clips A', comparison.clipCountA],['Clips B', comparison.clipCountB]].map(([k,v]) => (
-                                <div key={k} style={{ background:'rgba(255,255,255,0.04)', padding:'6px 10px', borderRadius:6 }}>
-                                    <div style={{ color:'rgba(255,255,255,0.4)', marginBottom:2 }}>{k}</div>
-                                    <div style={{ fontWeight:700, color:'#fff' }}>{v}</div>
-                                </div>
-                            ))}
+                    <section className="variation-comparison" aria-label="Variation comparison">
+                        <div className="variation-comparison-heading"><GitCompareArrows aria-hidden="true" /><strong>{t('iterationPanel.comparison')}</strong></div>
+                        <div className="variation-comparison-grid">
+                            {[
+                                [t('iterationPanel.engagementChange'), `${comparison.engagementDelta > 0 ? '+' : ''}${comparison.engagementDelta}`],
+                                [t('iterationPanel.leadingVersion'), comparison.winner],
+                                [t('iterationPanel.clipsA'), comparison.clipCountA],
+                                [t('iterationPanel.clipsB'), comparison.clipCountB],
+                            ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
                         </div>
-                    </div>
+                    </section>
                 )}
             </div>
-        </div>
+        </section>
     );
 }
 

@@ -334,10 +334,11 @@ export default function ShortsPanel({ onExport }) {
     }, [sorted, handleExport, isFree, t]);
 
     return (
-        <section className="p-4 border-b border-border/50">
-            <div className="flex items-center justify-between mb-3">
-                <div className="text-xs text-muted-foreground uppercase tracking-wider font-bold flex items-center gap-1.5">
-                    <Smartphone className="w-3 h-3" /> {t('shortsPanel.title')}
+        <section className="shorts-panel-shell">
+            <div className="shorts-panel-heading">
+                <div className="shorts-panel-title-wrap">
+                    <span className="shorts-panel-mark"><Smartphone className="h-4 w-4" /></span>
+                    <span className="shorts-panel-title">{t('shortsPanel.title')}</span>
                     {isFree && (
                         <span className="ml-1 px-1.5 py-0.5 rounded text-[9px] bg-primary/20 text-primary border border-primary/30 flex items-center gap-1 font-mono">
                             <Lock className="w-2.5 h-2.5" /> PRO
@@ -346,14 +347,14 @@ export default function ShortsPanel({ onExport }) {
                 </div>
                 {sorted.length > 1 && (
                     <button type="button" onClick={handleExportAll} disabled={Object.keys(busy).length > 0}
-                        className="px-2 py-1 rounded text-[10px] bg-secondary hover:bg-white/10 disabled:opacity-50">
+                        className="vl-action-secondary shorts-panel-export-all">
                         {t('shortsPanel.exportAll')}
                     </button>
                 )}
             </div>
 
             {isFree && (
-                <div className="mb-3.5 p-3.5 rounded-xl border border-primary/30 bg-primary/10 flex flex-col items-center text-center">
+                <div className="shorts-panel-locked">
                     <div className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center mb-2 text-primary border border-primary/40">
                         <Lock className="w-4 h-4" />
                     </div>
@@ -366,7 +367,7 @@ export default function ShortsPanel({ onExport }) {
                     <button
                         type="button"
                         onClick={() => EventBus.emit(EVENT_TYPES.QUOTA_EXCEEDED, { reason: 'paid_feature', feature: 'shorts', upgradeRequired: 'creator' })}
-                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shadow-sm flex items-center gap-1.5"
+                        className="vl-action-primary" style={{ minHeight: 34, padding: '0 12px', fontSize: 12, gap: 6 }}
                     >
                         <Sparkles className="w-3 h-3" />
                         {t('shortsPanel.lockedCta')}
@@ -384,7 +385,7 @@ export default function ShortsPanel({ onExport }) {
             <AgentRunCard />
 
             {!runActive && <button type="button" onClick={() => handleFind(false)} disabled={isFinding}
-                className="w-full mb-3 px-2 py-1.5 rounded text-[11px] bg-primary/15 border border-primary/40 text-primary flex items-center justify-center gap-1.5 disabled:opacity-50 transition-opacity">
+                className="vl-action-primary shorts-panel-find">
                 {isFinding ? (
                     <>
                         <Loader2 className="w-3 h-3 animate-spin text-primary" />
@@ -402,50 +403,58 @@ export default function ShortsPanel({ onExport }) {
             {!runActive && !isFinding && (
                 <button type="button" onClick={() => handleFind(true)}
                     title={t('shortsPanel.findAndScheduleHint', 'Find and finish shorts, then approve one schedule (times and copy) before anything is exported or posted.')}
-                    className="w-full -mt-2 mb-3 px-2 py-1.5 rounded text-[11px] border border-border text-foreground hover:border-primary/40 flex items-center justify-center gap-1.5">
-                    <CalendarClock className="w-3 h-3 text-primary" />
+                    className="vl-action-secondary shorts-panel-schedule">
+                    <CalendarClock className="shorts-panel-option-icon" />
                     <span>{t('shortsPanel.findAndSchedule', 'Find shorts and schedule them')}</span>
                     {!canPublish && <Lock className="w-2.5 h-2.5 ml-1 text-primary" />}
                 </button>
             )}
 
             {/* Finish treatment toggles */}
-            <div className="mb-3 p-2 rounded bg-secondary/20 border border-border/60 space-y-1.5 text-[11px]">
-                <label className="flex items-center justify-between cursor-pointer" title={t('shortsPanel.polishHint')}>
-                    <span className="flex items-center gap-1.5 text-foreground">
-                        <Sparkles className="w-3 h-3 text-primary" /> {t('shortsPanel.polish')}
+            <div className="shorts-panel-options">
+                <label className="shorts-panel-option" title={t('shortsPanel.polishHint')}>
+                    <span className="shorts-panel-option-label">
+                        <Sparkles className="shorts-panel-option-icon" /> {t('shortsPanel.polish')}
                     </span>
-                    <input type="checkbox" checked={polish} onChange={e => setPolish(e.target.checked)} className="rounded" />
+                    <input type="checkbox" checked={polish} onChange={e => setPolish(e.target.checked)} className="shorts-panel-checkbox" />
                 </label>
-                <label className="flex items-center justify-between cursor-pointer" title={t('shortsPanel.sfxHint')}>
-                    <span className="flex items-center gap-1.5 text-foreground">
-                        <Volume2 className="w-3 h-3 text-primary" /> {t('shortsPanel.sfx')}
+                <label className="shorts-panel-option" title={t('shortsPanel.sfxHint')}>
+                    <span className="shorts-panel-option-label">
+                        <Volume2 className="shorts-panel-option-icon" /> {t('shortsPanel.sfx')}
                     </span>
-                    <input type="checkbox" checked={sfx} onChange={e => setSfx(e.target.checked)} className="rounded" />
+                    <input type="checkbox" checked={sfx} onChange={e => setSfx(e.target.checked)} className="shorts-panel-checkbox" />
                 </label>
-                <label className="flex items-center justify-between cursor-pointer" title={t('shortsPanel.popOutHint')}>
-                    <span className="flex items-center gap-1.5 text-foreground">
-                        <UserCheck className="w-3 h-3 text-primary" /> {t('shortsPanel.popOut')}
+                <label className="shorts-panel-option" title={t('shortsPanel.popOutHint')}>
+                    <span className="shorts-panel-option-label">
+                        <UserCheck className="shorts-panel-option-icon" /> {t('shortsPanel.popOut')}
                     </span>
-                    <input type="checkbox" checked={popOut} onChange={e => setPopOut(e.target.checked)} className="rounded" />
+                    <input type="checkbox" checked={popOut} onChange={e => setPopOut(e.target.checked)} className="shorts-panel-checkbox" />
                 </label>
-                <label className="flex items-center justify-between cursor-pointer" title={t('shortsPanel.duoSplitHint')}>
-                    <span className="flex items-center gap-1.5 text-foreground">
-                        <Rows2 className="w-3 h-3 text-primary" /> {t('shortsPanel.duoSplit')}
+                <label className="shorts-panel-option" title={t('shortsPanel.duoSplitHint')}>
+                    <span className="shorts-panel-option-label">
+                        <Rows2 className="shorts-panel-option-icon" /> {t('shortsPanel.duoSplit')}
                     </span>
-                    <input type="checkbox" checked={duo} onChange={e => setDuo(e.target.checked)} className="rounded" />
+                    <input type="checkbox" checked={duo} onChange={e => setDuo(e.target.checked)} className="shorts-panel-checkbox" />
                 </label>
             </div>
 
             {/* R178: post performance lives in the Planner now; a pointer stays here. */}
             {canPublish ? (
                 <button type="button" onClick={() => navigate('/planner?view=performance')}
-                    className="mb-3 w-full px-2 py-1.5 rounded text-[11px] border border-border/70 text-muted-foreground hover:text-foreground flex items-center justify-center gap-1.5">
+                    className="vl-action-secondary shorts-panel-performance">
                     <BarChart3 className="w-3 h-3" /> {t('shortsPanel.seePerformance', 'See how your posts perform in the Planner')}
                 </button>
             ) : !isFree && <ProFeatureLock feature="social" required="pro" variant="inline" />}
 
-            {sorted.length === 0 && <p className="text-[11px] text-muted-foreground">{t('shortsPanel.empty')}</p>}
+            {sorted.length === 0 && (
+                <div className="shorts-panel-empty">
+                    <span className="shorts-panel-empty-mark"><Wand2 className="h-4 w-4" /></span>
+                    <div>
+                        <h3>{t('shortsPanel.noShortsTitle', 'No shorts yet')}</h3>
+                        <p>{t('shortsPanel.empty')}</p>
+                    </div>
+                </div>
+            )}
 
             <ul className="space-y-2">
                 {sorted.map(short => {
@@ -461,13 +470,13 @@ export default function ShortsPanel({ onExport }) {
                     const isPreparing = preparing === short.id;
                     const strength = pickStrength(short.score);
                     return (
-                        <li key={short.id} className={`rounded border p-2 bg-secondary/40 ${isPreviewing ? 'border-primary/70' : 'border-border'}`}>
+                        <li key={short.id} className={`shorts-panel-card ${isPreviewing ? 'is-previewing' : ''}`}>
                             <div className="flex gap-2">
                                 {/* 9:16 picture of the short; click to preview it in the player */}
                                 <button type="button" onClick={() => handlePreview(short)}
                                     aria-label={isPreviewing ? t('shortsPanel.previewStop') : t('shortsPanel.preview')}
                                     title={short.title || ''}
-                                    className="relative shrink-0 w-[54px] h-[96px] rounded overflow-hidden bg-black/60 border border-border group">
+                                    className="shorts-panel-thumbnail relative shrink-0 w-[54px] h-[96px] overflow-hidden group">
                                     {pic
                                         ? <img src={pic} alt="" className="w-full h-full object-cover" draggable={false} />
                                         : pic === undefined
@@ -485,7 +494,7 @@ export default function ShortsPanel({ onExport }) {
                                     <div className="flex items-center justify-between gap-1 mb-1">
                                         <select value={short.platform} aria-label={t('shortsPanel.platform')}
                                             onChange={e => useTimelineStore.getState().updateShort(short.id, { platform: e.target.value })}
-                                            className="bg-background border border-border rounded px-1 py-0.5 text-[11px] min-w-0">
+                                            className="shorts-panel-platform bg-background border border-border rounded px-1 py-0.5 text-[11px] min-w-0">
                                             {PLATFORM_IDS.map(id => <option key={id} value={id}>{PLATFORM_PROFILES[id].label}</option>)}
                                         </select>
                                         <span className="text-[10px] font-mono text-muted-foreground whitespace-nowrap"
@@ -529,7 +538,7 @@ export default function ShortsPanel({ onExport }) {
                                     <div className="flex flex-wrap items-center gap-1">
                                         <button type="button" onClick={() => handleExport(short)} disabled={progress !== undefined || !onExport}
                                             title={t('shortsPanel.export', { platform: profile.label })}
-                                            className="px-2 py-1 rounded text-[10px] bg-primary/15 border border-primary/40 text-primary disabled:opacity-50 flex items-center gap-1">
+                                            className="vl-action-primary shorts-panel-export">
                                             {progress !== undefined ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
                                             {progress !== undefined ? `${progress}%` : profile.label}
                                         </button>

@@ -59,7 +59,7 @@ let helpers = null;
         // scope. This harness strips imports because the pure helpers below
         // do not use the catalogue, so provide the harmless binding first.
         .replace(/^\s*import\s+\{\s*TEMPLATE_KINDS\s*\}\s+from\s+'\.\.\/motion\/TemplateGraphics\.js';\s*$/m, 'const TEMPLATE_KINDS = [];')
-        .replace(/^\s*import\s+\{\s*describeToolCapabilities,\s*validateToolInvocation\s*\}\s+from\s+'\.\/ToolCapabilityCatalog\.js';\s*$/m, 'const describeToolCapabilities = definitions => definitions; const validateToolInvocation = () => ({ success: true });')
+        .replace(/^\s*import\s+\{\s*(?:checkToolApprovalReceipt,\s*)?describeToolCapabilities,\s*validateToolInvocation\s*\}\s+from\s+'\.\/ToolCapabilityCatalog\.js';\s*$/m, 'const checkToolApprovalReceipt = () => ({ ok: true }); const describeToolCapabilities = definitions => definitions; const validateToolInvocation = () => ({ success: true });')
         // VideoEditorTools builds its ROKA effect guide at module scope. This
         // test evaluates only pure timeline helpers, so provide a minimal
         // registry stub rather than importing the browser effect system.

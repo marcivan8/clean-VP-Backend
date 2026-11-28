@@ -91,25 +91,10 @@ export default function LUTCard({ lut, onApply, applied = false }) {
                 {/* Apply / Remove button */}
                 <button
                     onClick={e => { e.stopPropagation(); onApply?.(lut); }}
+                    className={applied ? 'vl-action-secondary' : 'vl-action-primary'}
                     style={{
-                        marginTop:   6,
-                        width:       '100%',
-                        padding:     '4px 0',
-                        border:      'none',
-                        borderRadius: 5,
-                        background:  applied
-                            ? 'rgba(255,255,255,0.06)'
-                            : 'linear-gradient(135deg, var(--accent), var(--violet))',
-                        color:       applied ? 'var(--fg-2)' : '#fff',
-                        fontSize:    10,
-                        fontWeight:  600,
-                        fontFamily:  'var(--f-sans)',
-                        cursor:      'pointer',
-                        display:     'flex',
-                        alignItems:  'center',
-                        justifyContent: 'center',
-                        gap:         4,
-                        letterSpacing: '0.03em',
+                        marginTop: 6, width: '100%', padding: '4px 0', fontSize: 10,
+                        fontWeight: 600, gap: 4, minHeight: 28, letterSpacing: '0.03em',
                     }}
                 >
                     {applied ? <><X size={9} /> Remove</> : 'Apply'}

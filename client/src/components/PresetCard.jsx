@@ -93,23 +93,8 @@ export default function PresetCard({ preset, onApply, onRequestApproval }) {
                 {/* Apply CTA */}
                 <button
                     onClick={handleApply}
-                    style={{
-                        flexShrink:  0,
-                        padding:     '4px 9px',
-                        border:      'none',
-                        borderRadius: 5,
-                        background:  isFullEdit
-                            ? 'rgba(255,58,110,0.12)'
-                            : 'linear-gradient(135deg, var(--accent), var(--violet))',
-                        color:       isFullEdit ? '#ff3a6e' : '#fff',
-                        fontSize:    10,
-                        fontWeight:  700,
-                        fontFamily:  'var(--f-sans)',
-                        cursor:      'pointer',
-                        display:     'flex',
-                        alignItems:  'center',
-                        gap:         4,
-                    }}
+                    className="vl-action-primary"
+                    style={{ flexShrink: 0, padding: '4px 9px', fontSize: 10, minHeight: 28, gap: 4 }}
                 >
                     {isFullEdit ? <Lock size={9} /> : <CheckCircle size={9} />}
                     {isFullEdit ? t('presetCard.review') : t('presetCard.apply')}

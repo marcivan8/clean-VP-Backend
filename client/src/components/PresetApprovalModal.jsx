@@ -116,9 +116,9 @@ export default function PresetApprovalModal({ preset, onApply, onCancel }) {
                 <div style={{ display: 'flex', gap: 8 }}>
                     <button
                         onClick={onCancel}
+                        className="vl-action-secondary"
                         style={{
-                            flex: 1, padding: '9px 0', border: '0.5px solid rgba(255,255,255,0.12)',
-                            borderRadius: 7, background: 'transparent', color: 'var(--fg-2)',
+                            flex: 1, padding: '9px 0', borderRadius: 999,
                             fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'var(--f-sans)',
                             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
                         }}
@@ -127,11 +127,9 @@ export default function PresetApprovalModal({ preset, onApply, onCancel }) {
                     </button>
                     <button
                         onClick={onApply}
+                        className="vl-action-primary"
                         style={{
-                            flex: 2, padding: '9px 0', border: 'none',
-                            borderRadius: 7,
-                            background: 'linear-gradient(135deg, #ff3a6e, #8a2be2)',
-                            color: '#fff',
+                            flex: 2, padding: '9px 0', border: 'none', borderRadius: 999,
                             fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'var(--f-sans)',
                             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
                         }}

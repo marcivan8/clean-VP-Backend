@@ -124,7 +124,7 @@ console.log('\n§4 the run');
     ok(!R.applyRunEvent(run, { type: 'post_result', key: 's1:youtube', publicationId: 'pub-again' }, NOW).ok, 'a post already scheduled is never scheduled twice');
     step({ type: 'post_result', key: 's2:instagram', error: 'QUEUE_UNAVAILABLE' });
     step({ type: 'posting_done' });
-    ok(run.status === R.STATUS.DONE && run.verification.met === false && run.verification.checks.some(c => c.id === 'scheduled' && !c.ok && /1 of 2/.test(c.detail)), 'one of two failed: the run ends and says what was not scheduled');
+    ok(run.status === R.STATUS.BLOCKED && run.verification.met === false && run.verification.checks.some(c => c.id === 'scheduled' && !c.ok && /1 of 2/.test(c.detail)) && /resume/.test(run.stopReason), 'one of two failed: the run is blocked, explains what remains, and can resume');
 
     // Nothing could be scheduled: failed, not done.
     let r2 = R.createRun(goal, { id: 'r2', now: NOW });
@@ -138,7 +138,7 @@ console.log('\n§4 the run');
     s2({ type: 'approve_schedule', posts: r2.posts });
     s2({ type: 'post_result', key: 'a:youtube', error: 'boom' });
     s2({ type: 'posting_done' });
-    ok(r2.status === R.STATUS.FAILED, 'no post scheduled at all: the run failed');
+    ok(r2.status === R.STATUS.BLOCKED && r2.resumeFrom === 'post', 'no post scheduled: the run is blocked at the post step and can resume');
 
     // A plain shorts run is unchanged.
     let r3 = R.createRun(C.createGoal(C.GOAL_KINDS.SHORTS_FROM_LONG_VIDEO, { count: 1 }).goal, { now: NOW });
@@ -156,7 +156,7 @@ console.log('\n§5 server and wiring');
     stub('../middleware/auth.js', { authenticateUser: (req, res, next) => next() });
     const routes = require('../routes/agentRunRoutes.js');
     ok(routes.GOAL_KINDS.includes('shorts_to_posts') && Object.values(R.STATUS).every(s => routes.STATUSES.includes(s)), 'the server accepts the new kind and statuses');
-    const mig = read('supabase/migrations/20240015_agent_run_posting.sql');
+    const mig = read('supabase/migrations/20240017_agent_run_blockers.sql');
     ok(Object.values(R.STATUS).every(s => mig.includes(`'${s}'`)), 'the database accepts every status');
     const ide = read('client/src/layouts/IDELayout.jsx');
     ok(/setShortExporter\(\(settings, override\) => shortExportRef\.current\(settings, override\)\)/.test(ide), 'the editor registers the same export the Shorts panel uses');

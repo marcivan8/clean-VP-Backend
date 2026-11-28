@@ -513,7 +513,7 @@ function ResultStep({ onShare }) {
                 <span style={chip}>{aspect || '9:16'}</span>
             </div>
 
-            <button type="button" onClick={onShare} style={{ width: '100%', minHeight: 54, marginBottom: 11, borderRadius: 999, cursor: 'pointer', background: '#f7f8fb', color: '#080a0e', border: 'none', fontSize: 16, fontWeight: 700, fontFamily: 'var(--f-sans)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            <button type="button" onClick={onShare} className="vl-action-primary" style={{ width: '100%', minHeight: 54, marginBottom: 11, fontSize: 16 }}>
                 <Share2 size={17} /> {t('mobileFlow.share', 'Share it')}
             </button>
 
@@ -526,7 +526,7 @@ function ResultStep({ onShare }) {
                 <button
                     type="button"
                     onClick={toVersions}
-                    style={{ ...btn, width: '100%', marginTop: 0, minHeight: 46, fontSize: 14, borderRadius: 14, background: 'linear-gradient(110deg,rgba(0,190,205,.08),rgba(122,42,190,.12))', borderColor: 'rgba(0,190,205,.38)' }}
+                    className="vl-action-secondary" style={{ width: '100%', marginTop: 0, minHeight: 46, fontSize: 14 }}
                 >
                     <History size={16} />
                     {t('mobileFlow.versionsCount', { count: versionCount, defaultValue: '{{count}} versions' })}
@@ -771,7 +771,7 @@ function VersionsStep() {
                 })}
             </ul>
 
-            <button type="button" onClick={toChange} style={{ width: '100%', minHeight: 54, marginTop: 14, border: 0, borderRadius: 999, background: '#f7f8fb', color: '#080a0e', fontSize: 15.5, fontWeight: 700, fontFamily: 'var(--f-sans)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}><Sparkles size={16} /> {t('mobileFlow.tryAnotherChange', 'Try another change')}</button>
+            <button type="button" onClick={toChange} className="vl-action-primary" style={{ width: '100%', minHeight: 54, marginTop: 14, fontSize: 15.5 }}> <Sparkles size={16} /> {t('mobileFlow.tryAnotherChange', 'Try another change')}</button>
             <p style={{ margin: '12px 0 0', fontFamily: 'var(--f-mono)', fontSize: 10.5, color: 'var(--fg-3)', textAlign: 'center' }}>
                 {t('mobileFlow.versionsFree', 'Going back is free. Only a new edit costs one.')}
             </p>

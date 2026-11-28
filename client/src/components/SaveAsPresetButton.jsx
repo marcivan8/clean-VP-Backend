@@ -112,12 +112,8 @@ export default function SaveAsPresetButton({ presetType, defaultName, buildSetti
                         <button
                             onClick={handleSave}
                             disabled={status === 'saving'}
-                            style={{
-                                flex: 1, padding: '6px 0', borderRadius: 5, border: 'none',
-                                background: 'linear-gradient(135deg, var(--accent), var(--violet))',
-                                color: '#fff', fontSize: 11, fontWeight: 600, cursor: status === 'saving' ? 'not-allowed' : 'pointer',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
-                            }}
+                            className="vl-action-primary"
+                            style={{ flex: 1, minHeight: 36, padding: '0 10px', fontSize: 11, gap: 5 }}
                         >
                             {status === 'saving' ? <Loader2 size={11} style={{ animation: 'spin 1s linear infinite' }} /> : <Bookmark size={11} />}
                             {t('saveAsPreset.save')}

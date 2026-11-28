@@ -141,19 +141,16 @@ function DefaultBar({ activeSheet, onSheetChange, onImport }) {
                 <ScrollText className="w-5 h-5" />
             </ToolbarBtn>
 
-            {/* Add / Import — gradient pill */}
+            {/* Add / Import — compact landing-style white action */}
             <button
                 onClick={onImport}
                 className="flex-1 flex flex-col items-center justify-center gap-0.5 transition-all duration-150 active:scale-95"
             >
                 <span
                     className="w-8 h-8 rounded-full flex items-center justify-center"
-                    style={{
-                        background: 'linear-gradient(135deg, var(--accent), var(--violet))',
-                        boxShadow: '0 0 14px rgba(0,229,255,0.35)',
-                    }}
+                    style={{ background: 'var(--ds-action-primary-bg)', boxShadow: '0 8px 20px -10px rgba(0,0,0,.75)' }}
                 >
-                    <Plus className="w-4 h-4" style={{ color: '#000' }} />
+                    <Plus className="w-4 h-4" style={{ color: 'var(--ds-action-primary-fg)' }} />
                 </span>
                 <span className="text-[9px] font-medium tracking-wide" style={{ fontFamily: 'var(--f-mono)', color: 'var(--fg-3)' }}>
                     {t('mobileUi.add', 'Add')}

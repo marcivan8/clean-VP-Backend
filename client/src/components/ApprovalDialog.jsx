@@ -273,8 +273,11 @@ export function ApprovalDialog() {
                 }
                 
                 .approval-btn.approve {
-                    background: linear-gradient(135deg, #4ade80, #22c55e);
-                    color: #fff;
+                    background: var(--ds-action-primary-bg);
+                    color: var(--ds-action-primary-fg);
+                    border-radius: 999px;
+                    font-family: var(--f-sans);
+                    font-weight: 700;
                 }
                 
                 .approval-btn.approve:hover:not(:disabled) {

@@ -187,25 +187,8 @@ export default function AudioExportPanel({ onClose }) {
             <button
                 onClick={status === 'done' ? onClose : handleExport}
                 disabled={status === 'exporting'}
-                style={{
-                    width:        '100%',
-                    padding:      '10px 0',
-                    border:       'none',
-                    borderRadius: 7,
-                    background:   status === 'done'
-                        ? 'rgba(0,229,255,0.15)'
-                        : 'linear-gradient(135deg, var(--accent), var(--violet))',
-                    color:        status === 'done' ? 'var(--accent)' : '#fff',
-                    fontSize:     12,
-                    fontWeight:   700,
-                    fontFamily:   'var(--f-sans)',
-                    cursor:       status === 'exporting' ? 'not-allowed' : 'pointer',
-                    display:      'flex',
-                    alignItems:   'center',
-                    justifyContent: 'center',
-                    gap:          6,
-                    opacity:      status === 'exporting' ? 0.7 : 1,
-                }}
+                className="vl-action-primary"
+                style={{ width: '100%', minHeight: 40, padding: '0 16px', fontSize: 12, opacity: status === 'exporting' ? 0.7 : 1 }}
             >
                 {status === 'exporting' ? (
                     <><Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /> {t('exportModal.audioExporting')}</>

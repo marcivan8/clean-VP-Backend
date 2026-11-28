@@ -101,12 +101,13 @@ function Steps({ phase }) {
 }
 
 const btnPrimary = {
-    height: 44, padding: '0 16px', borderRadius: 'var(--r-sm)', border: 0, background: 'var(--accent)', color: '#fff',
-    fontFamily: 'var(--f-sans)', fontSize: 14, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer',
+    minHeight: 52, padding: '0 24px', borderRadius: 999, border: 0, background: 'var(--ds-action-primary-bg)', color: 'var(--ds-action-primary-fg)',
+    fontFamily: 'var(--f-sans)', fontSize: 15, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer',
+    boxShadow: '0 12px 30px -12px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,255,255,0.95)',
 };
 const btnGhost = {
-    height: 44, padding: '0 16px', borderRadius: 'var(--r-sm)', border: '1px solid var(--line-strong)', background: 'transparent',
-    color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 14, fontWeight: 600, cursor: 'pointer',
+    minHeight: 52, padding: '0 24px', borderRadius: 999, border: '1px solid rgba(255,255,255,0.13)', background: 'rgba(255,255,255,0.07)',
+    color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 15, fontWeight: 600, cursor: 'pointer',
 };
 
 function FullCard({ item, onRetry, onRemove, onUploadAgain, onMinimize }) {
@@ -236,7 +237,7 @@ function Pill({ items, onRetry }) {
                     : <span className="vibed-upload-anim animate-spin" style={{ width: 12, height: 12, borderRadius: 6, flexShrink: 0, boxSizing: 'border-box', border: '2px solid var(--line-strong)', borderTopColor: 'var(--accent)' }} />}
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{text}</span>
                 {problem && problem.phase === UPLOAD_PHASES.FAILED && (
-                    <button type="button" onClick={() => onRetry?.(problem.id)} style={{ height: 28, padding: '0 10px', borderRadius: 12, border: 0, background: 'var(--accent)', color: '#fff', fontFamily: 'var(--f-sans)', fontSize: 12, fontWeight: 600, flexShrink: 0, cursor: 'pointer' }}>
+                    <button type="button" onClick={() => onRetry?.(problem.id)} style={{ minHeight: 32, padding: '0 12px', borderRadius: 999, border: 0, background: 'var(--ds-action-primary-bg)', color: 'var(--ds-action-primary-fg)', fontFamily: 'var(--f-sans)', fontSize: 12, fontWeight: 700, flexShrink: 0, cursor: 'pointer' }}>
                         {t('mobileUpload.tryAgain')}
                     </button>
                 )}

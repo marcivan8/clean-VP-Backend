@@ -34,7 +34,7 @@ export default function ExportPublish({ result }) {
     const video = useMemo(() => ({ ...parseResolution(result?.metadata?.resolution), duration: duration || undefined }), [result, duration]);
 
     if (!result || loading) return null;
-    if (plan !== 'pro') return <ProFeatureLock feature="social" required="pro" variant="inline" />;
+    if (plan !== 'pro') return <ProFeatureLock feature="social" required="pro" variant="compact" />;
 
     return (
         <div style={{ width: '100%', borderRadius: 'var(--r-md, 12px)', border: '0.5px solid var(--line)', background: 'var(--glass)', padding: '10px 12px', boxSizing: 'border-box', textAlign: 'left' }}>

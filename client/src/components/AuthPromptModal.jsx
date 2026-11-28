@@ -182,8 +182,7 @@ const AuthPromptModal = ({ trigger = 'export', onDismiss, onSuccess }) => {
                             <button
                                 type="submit"
                                 disabled={status === 'loading'}
-                                className="w-full rounded-lg py-2.5 flex items-center justify-center gap-2 text-sm font-semibold transition-all disabled:opacity-60"
-                                style={{ background: `linear-gradient(135deg, ${config.accent}, var(--violet))`, color: '#fff', fontFamily: 'var(--f-sans)' }}
+                                className="vl-action-primary w-full"
                             >
                                 {status === 'loading'
                                     ? <Loader2 className="w-4 h-4 animate-spin" />

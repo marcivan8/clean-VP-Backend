@@ -182,10 +182,10 @@ const StyleEditor = ({ clip, onUpdate, onLiveUpdate, livePos, showContent = true
                                     const r = useTimelineStore.getState().cutDeletedCaptionWords(clip.id, clip.content || '', before);
                                     if (!r.ok) console.warn('[TextPanel] cut not applied:', r.error);
                                     setRemoved(null); setBefore(null);
-                                }} style={{ ...S.input, cursor: 'pointer', background: 'var(--accent)', color: '#fff', border: 0, fontWeight: 600, width: 'auto' }}>
+                                }} className="vl-action-primary" style={{ minHeight: 36, padding: '0 12px', fontSize: 12 }}>
                                     {t('textPanel.cutToo')}
                                 </button>
-                                <button type="button" onClick={() => { setRemoved(null); setBefore(null); }} style={{ ...S.input, cursor: 'pointer', width: 'auto' }}>
+                                <button type="button" onClick={() => { setRemoved(null); setBefore(null); }} className="vl-action-secondary" style={{ minHeight: 36, padding: '0 12px', fontSize: 12 }}>
                                     {t('textPanel.textOnly')}
                                 </button>
                             </div>

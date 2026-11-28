@@ -198,8 +198,8 @@ export default function OnboardingTour({ onDone, plan = 'free' }) {
                             </span>
                             <button
                                 onClick={next}
-                                className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90"
-                                style={{ background: 'linear-gradient(135deg, var(--accent), var(--violet))', color: '#fff', fontFamily: 'var(--f-sans)', border: 'none', cursor: 'pointer' }}
+                                className="vl-action-primary"
+                                style={{ minHeight: 38, padding: '0 16px', fontSize: 13 }}
                             >
                                 {isLast ? t('onboardingTour.done') : t('onboardingTour.next')}
                                 <ArrowRight className="w-3 h-3" />

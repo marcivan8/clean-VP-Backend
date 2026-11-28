@@ -119,7 +119,7 @@ export default function PlanSheet({ open, reason = 'ai_ops', plan = 'free', upgr
                         type="button"
                         onClick={handleUpgrade}
                         disabled={loading}
-                        style={{ minHeight: 50, borderRadius: 14, border: 0, background: 'var(--accent)', color: '#fff', fontSize: 16, fontWeight: 600, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: loading ? 0.7 : 1 }}
+                        style={{ minHeight: 52, padding: '0 24px', borderRadius: 999, border: 0, background: 'var(--ds-action-primary-bg)', color: 'var(--ds-action-primary-fg)', fontFamily: 'var(--f-sans)', fontSize: 16, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: loading ? 0.7 : 1, boxShadow: '0 12px 30px -12px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,255,255,0.95)' }}
                     >
                         {loading ? <Loader2 size={18} className="animate-spin" /> : t('planSheet.upgradeTo', { plan: targetLabel })}
                     </button>
@@ -127,7 +127,7 @@ export default function PlanSheet({ open, reason = 'ai_ops', plan = 'free', upgr
                     <button
                         type="button"
                         onClick={onBilling}
-                        style={{ minHeight: 50, borderRadius: 14, border: 0, background: 'var(--accent)', color: '#fff', fontSize: 16, fontWeight: 600 }}
+                        style={{ minHeight: 52, padding: '0 24px', borderRadius: 999, border: 0, background: 'var(--ds-action-primary-bg)', color: 'var(--ds-action-primary-fg)', fontFamily: 'var(--f-sans)', fontSize: 16, fontWeight: 700, boxShadow: '0 12px 30px -12px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,255,255,0.95)' }}
                     >
                         {t('planSheet.manageBilling')}
                     </button>
@@ -135,7 +135,7 @@ export default function PlanSheet({ open, reason = 'ai_ops', plan = 'free', upgr
                 <button
                     type="button"
                     onClick={onClose}
-                    style={{ minHeight: 46, borderRadius: 14, border: '1px solid var(--line-strong)', background: 'transparent', color: 'var(--fg-2)', fontSize: 15 }}
+                    style={{ minHeight: 52, padding: '0 24px', borderRadius: 999, border: '1px solid rgba(255,255,255,0.13)', background: 'rgba(255,255,255,0.07)', color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 15, fontWeight: 600 }}
                 >
                     {t('planSheet.notNow')}
                 </button>

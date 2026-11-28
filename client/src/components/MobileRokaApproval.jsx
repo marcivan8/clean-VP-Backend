@@ -77,14 +77,16 @@ export default function MobileRokaApproval() {
                 <button
                     type="button"
                     onClick={() => answer(true)}
-                    style={{ flex: 1, height: 48, borderRadius: 'var(--r-sm)', border: 0, background: 'var(--accent)', color: '#fff', fontFamily: 'var(--f-sans)', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}
+                    className="vl-action-primary"
+                    style={{ flex: 1, minHeight: 48, fontSize: 15 }}
                 >
                     {t('mobileRoka.apply')}
                 </button>
                 <button
                     type="button"
                     onClick={() => answer(false)}
-                    style={{ height: 48, padding: '0 18px', borderRadius: 'var(--r-sm)', border: '1px solid var(--line-strong)', background: 'transparent', color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}
+                    className="vl-action-secondary"
+                    style={{ minHeight: 48, padding: '0 18px', fontSize: 15 }}
                 >
                     {t('mobileRoka.notNow')}
                 </button>

@@ -4,7 +4,7 @@ export type ButtonVariant = "primary" | "glass" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  /** Visual style. `primary` = violet fill; `glass` = blurred panel; `ghost` = text-only; `danger` = red. */
+  /** Visual style. `primary` = landing-page light fill; `glass` = blurred panel; `ghost` = text-only; `danger` = red. */
   variant?: ButtonVariant;
   size?: ButtonSize;
   /** Optional leading icon node (e.g. a Lucide <svg/>). */
@@ -19,7 +19,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 }
 
 /**
- * Vibed action button — mono-uppercase label with a soft lift + neon glow on hover.
+ * Vibed action button — sentence-case Geist label and high-contrast light primary fill.
  * @startingPoint section="Core" subtitle="Primary / glass / ghost action button" viewport="700x150"
  */
 export function Button(props: ButtonProps): JSX.Element;

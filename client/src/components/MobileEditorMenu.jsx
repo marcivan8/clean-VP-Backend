@@ -83,7 +83,7 @@ export default function MobileEditorMenu({ onOpenSettings }) {
                         <button
                             type="submit"
                             disabled={saving}
-                            style={{ height: 48, borderRadius: 'var(--r-sm)', border: 0, background: 'var(--accent)', color: '#fff', fontFamily: 'var(--f-sans)', fontSize: 15, fontWeight: 600 }}
+                            style={{ minHeight: 52, padding: '0 24px', borderRadius: 999, border: 0, background: 'var(--ds-action-primary-bg)', color: 'var(--ds-action-primary-fg)', fontFamily: 'var(--f-sans)', fontSize: 15, fontWeight: 700, boxShadow: '0 12px 30px -12px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,255,255,0.95)' }}
                         >
                             {t('mobileUi.save')}
                         </button>

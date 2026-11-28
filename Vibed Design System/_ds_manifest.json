@@ -342,6 +342,24 @@
       "definedIn": "tokens/colors.css"
     },
     {
+      "name": "--ds-action-primary-bg",
+      "value": "#FFFFFF",
+      "kind": "color",
+      "definedIn": "tokens/colors.css"
+    },
+    {
+      "name": "--ds-action-primary-fg",
+      "value": "#05070B",
+      "kind": "color",
+      "definedIn": "tokens/colors.css"
+    },
+    {
+      "name": "--ds-action-primary-hover",
+      "value": "#FFFFFF",
+      "kind": "color",
+      "definedIn": "tokens/colors.css"
+    },
+    {
       "name": "--ds-accent-soft",
       "value": "color-mix(in oklch, var(--ds-accent) 18%, transparent)",
       "kind": "color",
@@ -1448,6 +1466,9 @@
         "--ds-accent-strong": "#6E1FB8",
         "--ds-accent-contrast": "#FFFFFF",
         "--ds-accent-highlight": "#00E5FF",
+        "--ds-action-primary-bg": "#FFFFFF",
+        "--ds-action-primary-fg": "#05070B",
+        "--ds-action-primary-hover": "#FFFFFF",
         "--ds-accent-soft": "color-mix(in oklch, var(--ds-accent) 18%, transparent)",
         "--ds-focus": "#9EF4FF",
         "--ds-success": "#34D399",
@@ -1631,6 +1652,9 @@
         "--ds-accent-strong": "#6E1FB8",
         "--ds-accent-contrast": "#FFFFFF",
         "--ds-accent-highlight": "#00E5FF",
+        "--ds-action-primary-bg": "#FFFFFF",
+        "--ds-action-primary-fg": "#16181B",
+        "--ds-action-primary-hover": "#FFFFFF",
         "--ds-accent-soft": "color-mix(in oklch, var(--ds-accent) 18%, transparent)",
         "--ds-focus": "#6E1FB8",
         "--ds-success": "#34D399",

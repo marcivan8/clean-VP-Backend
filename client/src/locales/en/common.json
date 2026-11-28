@@ -99,6 +99,8 @@
   "planLock": {
     "cta": "Upgrade to {{plan}} · {{price}}/month",
     "back": "Back to my projects",
+    "details": "What Pro includes",
+    "working": "Opening checkout…",
     "failed": "Checkout could not open. Try again in a moment.",
     "designStudio": {
       "title": "Design Studio is a Pro feature",

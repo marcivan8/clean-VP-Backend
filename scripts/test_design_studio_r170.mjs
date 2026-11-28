@@ -80,7 +80,9 @@ ok(e.applied === 0 && e.layers.find(l => l.id === 'head').fill === '#ffffff', 'u
 const many = O.applyDesignOperations([], Array.from({ length: 90 }, () => ({ op: 'add_layer', layer: { type: 'rect', w: 10, h: 10 } })), {});
 ok(many.layers.length === 60, 'at most 60 operations are applied per answer');
 const dir = code(read('../client/src/design-studio/components/DesignStudioAiDirector.jsx'));
-ok(/const build = isBuildRequest\(textToRun\);\s*if \(!build\)/.test(dir), 'a full brief skips the local parser');
+// The outcome-run bookkeeping now sits between the two (444510f1); what
+// matters is that the local parser only runs when it is NOT a build.
+ok(/const build = isBuildRequest\(textToRun\);[\s\S]{0,1500}?if \(!build\)/.test(dir), 'a full brief skips the local parser');
 ok(/applyDesignOperations\(layers, data\.operations/.test(dir) && /result\.applied === 0/.test(dir), 'the AI\'s answer goes through the gate, and "nothing changed" is said');
 ok(/catalog: buildComponentCatalog\(components\)/.test(dir) && /media: media\.map\(m => \(\{ id: m\.id, name: m\.name \}\)\)/.test(dir) && /format: \{ w: format\?\.w/.test(dir), 'the AI gets the library, the media ids and the real format size');
 

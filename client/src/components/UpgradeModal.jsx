@@ -137,8 +137,8 @@ const UpgradeModal = ({ message, upgradeRequired = 'creator', reason = 'ai_ops',
                         <button
                             onClick={handleUpgrade}
                             disabled={loading}
-                            className="w-full rounded-lg py-2.5 flex items-center justify-center gap-2 text-sm font-semibold transition-all disabled:opacity-60"
-                            style={{ background: 'linear-gradient(135deg, var(--accent), var(--violet))', color: '#fff', fontFamily: 'var(--f-sans)', ...(isMobile ? { minHeight: 50, fontSize: 16 } : {}) }}
+                            className="vl-action-primary w-full"
+                            style={isMobile ? { minHeight: 50 } : undefined}
                         >
                             {loading
                                 ? <Loader2 className="w-4 h-4 animate-spin" />
@@ -147,8 +147,8 @@ const UpgradeModal = ({ message, upgradeRequired = 'creator', reason = 'ai_ops',
                         </button>
                         <button
                             onClick={onClose}
-                            className="w-full rounded-lg py-2 text-center text-sm transition-colors"
-                            style={{ color: isMobile ? 'var(--fg-2)' : 'var(--fg-4)', fontFamily: 'var(--f-sans)', ...(isMobile ? { minHeight: 46, fontSize: 15, border: '1px solid var(--line-strong)' } : {}) }}
+                            className="vl-action-secondary w-full"
+                            style={isMobile ? { minHeight: 46 } : undefined}
                         >
                             {t('quotaModal.dismiss')}
                         </button>

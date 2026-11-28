@@ -99,6 +99,8 @@
   "planLock": {
     "cta": "Passer à {{plan}} · {{price}}/mois",
     "back": "Retour à mes projets",
+    "details": "Ce que comprend Pro",
+    "working": "Ouverture du paiement…",
     "failed": "Le paiement n'a pas pu s'ouvrir. Réessayez dans un instant.",
     "designStudio": {
       "title": "Design Studio est réservé au plan Pro",

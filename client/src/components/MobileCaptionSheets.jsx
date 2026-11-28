@@ -70,7 +70,8 @@ function StyleSheet({ onClose }) {
                 <button
                     type="button"
                     onClick={() => { onClose(); submitRokaPrompt('Add captions', t); }}
-                    style={{ height: 48, borderRadius: 'var(--r-sm)', border: 0, background: 'var(--accent)', color: '#fff', fontFamily: 'var(--f-sans)', fontSize: 15, fontWeight: 600 }}
+                    className="vl-action-primary"
+                    style={{ width: '100%', minHeight: 48, fontSize: 15 }}
                 >
                     {t('mobileCaptions.addCaptions')}
                 </button>
@@ -176,12 +177,12 @@ function EditSheet({ placementId, onClose }) {
                         {t('mobileCaptions.cutPrompt', { count: removed.deleted.length, seconds: removed.seconds.toFixed(1) })}
                     </span>
                     <div style={{ display: 'flex', gap: 8 }}>
-                        <button type="button" onClick={cutToo}
-                            style={{ flex: 1, minHeight: 44, borderRadius: 'var(--r-sm)', border: 0, background: 'var(--accent)', color: '#fff', fontFamily: 'var(--f-sans)', fontSize: 14, fontWeight: 600 }}>
+                        <button type="button" onClick={cutToo} className="vl-action-primary"
+                            style={{ flex: 1, minHeight: 44, padding: '0 12px', fontSize: 14 }}>
                             <Scissors size={15} style={{ verticalAlign: '-2px', marginRight: 6 }} />{t('mobileCaptions.cutToo')}
                         </button>
-                        <button type="button" onClick={() => { save(); onClose(); }}
-                            style={{ flex: 1, minHeight: 44, borderRadius: 'var(--r-sm)', border: '1px solid var(--line-strong)', background: 'transparent', color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 14 }}>
+                        <button type="button" onClick={() => { save(); onClose(); }} className="vl-action-secondary"
+                            style={{ flex: 1, minHeight: 44, padding: '0 12px', fontSize: 14 }}>
                             {t('mobileCaptions.textOnly')}
                         </button>
                     </div>
@@ -237,7 +238,8 @@ function EditSheet({ placementId, onClose }) {
                 <button
                     type="button"
                     onClick={save}
-                    style={{ height: 48, borderRadius: 'var(--r-sm)', border: 0, background: 'var(--accent)', color: '#fff', fontFamily: 'var(--f-sans)', fontSize: 15, fontWeight: 600 }}
+                    className="vl-action-primary"
+                    style={{ width: '100%', minHeight: 48, fontSize: 15 }}
                 >
                     {t('mobileCaptions.saveText')}
                 </button>

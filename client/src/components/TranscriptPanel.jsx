@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useTranslation } from 'react-i18next';
 import useTimelineStore from '../store/useTimelineStore';
 import { Scissors } from 'lucide-react';
+import { FileText } from 'lucide-react';
 import classNames from 'classnames';
 import { mapTranscriptToTimeline } from '../timeline/transcriptMap.js';
 import { submitRokaPrompt } from '../agent/rokaPromptQueue.js';
@@ -13,14 +14,14 @@ function fmtTime(s) {
     return `${m}:${sec}`;
 }
 
-// Distinct per-speaker palette — extend if you need more than 6 speakers
+// Distinct speaker tints stay within the studio's cyan/violet visual language.
 const SPEAKER_PALETTE = [
-    { text: '#60a5fa', bg: 'rgba(96,165,250,0.18)'  },  // blue
-    { text: '#34d399', bg: 'rgba(52,211,153,0.18)'  },  // green
-    { text: '#f472b6', bg: 'rgba(244,114,182,0.18)' },  // pink
-    { text: '#fb923c', bg: 'rgba(251,146,60,0.18)'  },  // orange
-    { text: '#a78bfa', bg: 'rgba(167,139,250,0.18)' },  // purple
-    { text: '#fbbf24', bg: 'rgba(251,191,36,0.18)'  },  // amber
+    { text: '#54E7F5', bg: 'rgba(0,229,255,0.12)' },
+    { text: '#C29BFF', bg: 'rgba(138,43,226,0.15)' },
+    { text: '#8FCBD2', bg: 'rgba(72,173,184,0.12)' },
+    { text: '#B6A2DB', bg: 'rgba(138,110,190,0.13)' },
+    { text: '#91B5C4', bg: 'rgba(76,130,151,0.13)' },
+    { text: '#D3B4F5', bg: 'rgba(154,103,207,0.13)' },
 ];
 
 const TranscriptPanel = () => {
@@ -145,11 +146,10 @@ const TranscriptPanel = () => {
     // ── Empty state ───────────────────────────────────────────────────────────
     if (!displayWords || displayWords.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center h-full gap-2 p-6 text-center">
-                <p className="text-xs text-muted-foreground">{t('transcriptPanel.noTranscriptYet')}</p>
-                <p className="text-[10px] text-muted-foreground/60">
-                    {t('transcriptPanel.runAutoCaptionsHint')}
-                </p>
+            <div className="transcript-empty">
+                <span className="transcript-empty-mark"><FileText aria-hidden="true" /></span>
+                <strong>{t('transcriptPanel.noTranscriptYet')}</strong>
+                <span>{t('transcriptPanel.runAutoCaptionsHint')}</span>
             </div>
         );
     }
@@ -158,23 +158,22 @@ const TranscriptPanel = () => {
         <div className="flex flex-col h-full select-none" style={{ minHeight: 0 }}>
 
             {/* Toolbar */}
-            <div className="flex items-center justify-between px-3 py-2 border-b shrink-0"
+            <div className="transcript-toolbar flex items-center justify-between px-3 py-2 border-b shrink-0"
                  style={{ borderColor: 'var(--line-soft)' }}>
-                <span className="text-[10px] uppercase tracking-wider font-bold text-muted-foreground"
-                      style={{ fontFamily: 'var(--f-mono)' }}>
+                <span className="transcript-word-count">
                     {t('transcriptPanel.transcriptWordCount', { count: displayWords.length })}
                 </span>
                 {selRange && (
                     <div className="flex items-center gap-1">
                         <button
                             onClick={() => submitRokaPrompt('Add captions to the selected segment', t)}
-                            className="flex items-center gap-1 text-[10px] px-2 py-1 rounded bg-primary/15 hover:bg-primary/25 text-primary transition-colors"
+                            className="transcript-action"
                         >
                             {t('mobileCaptions.addCaptions')}
                         </button>
                         <button
                             onClick={cutRange}
-                            className="flex items-center gap-1 text-[10px] px-2 py-1 rounded bg-red-500/20 hover:bg-red-500/30 text-red-400 transition-colors"
+                            className="transcript-action transcript-action-danger"
                         >
                             <Scissors className="w-3 h-3" />
                             {t('transcriptPanel.cutWords', { count: selRange[1] - selRange[0] + 1 })}

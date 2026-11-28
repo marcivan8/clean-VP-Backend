@@ -161,17 +161,11 @@ export function ClarificationDialog() {
                     <button
                         onClick={handleSubmit}
                         disabled={isProcessing || Object.keys(answers).length < questions.length}
-                        className="px-4 py-2 flex items-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="vl-action-primary"
                         style={{
-                            fontFamily: 'var(--f-sans)',
+                            minHeight: 40,
+                            padding: '0 16px',
                             fontSize: 12,
-                            fontWeight: 700,
-                            background: 'linear-gradient(135deg, var(--accent), var(--violet))',
-                            color: '#fff',
-                            border: 'none',
-                            borderRadius: 8,
-                            cursor: 'pointer',
-                            boxShadow: '0 2px 12px color-mix(in oklch, var(--accent) 20%, transparent)',
                         }}
                     >
                         {isProcessing ? (

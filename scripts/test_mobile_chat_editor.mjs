@@ -65,7 +65,7 @@ check('the clip hints still have an anchor to find', () => {
 // ── the chat collects the freed height ─────────────────────────────────────
 
 check('the chat is still mounted in the editor column', () => {
-    const mainAt = ide.indexOf('<main className="flex-1 flex flex-col min-w-0 min-h-0 relative">');
+    const mainAt = ide.match(/<main\s+className="flex-1 flex flex-col min-w-0 min-h-0 relative"/)?.index ?? -1;
     const barAt = ide.indexOf('<MobileAIBar');
     const closeAt = ide.indexOf('</main>', mainAt);
     assert.ok(mainAt > 0 && barAt > mainAt && barAt < closeAt,
@@ -73,7 +73,7 @@ check('the chat is still mounted in the editor column', () => {
 });
 
 check('the chat takes the space the timeline had', () => {
-    assert.match(bar, /"md:hidden w-full flex-1 flex flex-col border-t min-h-0"/,
+    assert.match(bar, /'md:hidden w-full flex-1 flex flex-col border-t min-h-0'/,
         'flex-1 is the whole mechanism — without it the chat keeps its old height and the space is simply lost');
 });
 
@@ -100,7 +100,7 @@ check('its header is a header, not a 10.5px strip label', () => {
     const header = bar.slice(bar.indexOf('aria-expanded={expanded}'), bar.indexOf('aria-expanded={expanded}') + 1400);
     const size = Number(/fontSize:\s+([\d.]+),/.exec(header)[1]);
     assert.ok(size >= 12, `${size}px uppercase mono is strip-label type, not the heading of the editing surface`);
-    assert.match(header, /minHeight: 44/, 'it is a tap target that opens the full chat');
+    assert.match(header, /minHeight: 48/, 'it is a tap target that opens the full chat');
     assert.ok(!/color:\s+'var\(--fg-3\)'/.test(header), '--fg-3 on --bg-2 is barely legible at this size');
 });
 

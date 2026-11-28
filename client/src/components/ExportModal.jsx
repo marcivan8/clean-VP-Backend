@@ -448,14 +448,8 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                                 {/* CTA */}
                                 <button
                                     onClick={() => { setProgress(0); onExport(settings); }}
-                                    className="glass-button-pro"
-                                    style={{
-                                        width: '100%', padding: '14px 0',
-                                        borderRadius: 'var(--r-md)',
-                                        fontSize: 13, fontWeight: 700, letterSpacing: '0.06em',
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-                                        marginTop: 4,
-                                    }}
+                                    className="vl-action-primary"
+                                    style={{ width: '100%', minHeight: 48, padding: '0 16px', fontSize: 13, gap: 8, marginTop: 4 }}
                                 >
                                     <Download size={14} />
                                     {['transparent-png-sequence', 'transparent-mov', 'transparent-webm'].includes(settings.format) ? 'Export graphics' : selectedPlatform ? t('exportModal.exportFor', { platform: selectedPlatform.label }) : t('exportModal.exportVideo')}
@@ -677,28 +671,15 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                                                 window.open(exportResult.url, '_blank');
                                             }
                                         }}
-                                        className="glass-button-pro"
-                                        style={{
-                                            flex: 1, padding: '13px 0',
-                                            borderRadius: 'var(--r-md)',
-                                            fontSize: 13, fontWeight: 700, letterSpacing: '0.06em',
-                                            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7,
-                                        }}
+                                        className="vl-action-primary"
+                                        style={{ flex: 1, minHeight: 44, padding: '0 12px', fontSize: 13, gap: 7 }}
                                     >
                                         <Download size={14} /> {t('exportModal.downloadBtn')}
                                     </button>
                                     <button
                                         onClick={() => setStep('configure')}
-                                        style={{
-                                            padding: '13px 18px',
-                                            borderRadius: 'var(--r-md)',
-                                            border: '0.5px solid var(--line)',
-                                            background: 'var(--glass)',
-                                            color: 'var(--fg-3)', fontSize: 12, fontWeight: 500,
-                                            cursor: 'pointer', transition: 'all 0.12s ease',
-                                        }}
-                                        onMouseEnter={e => { e.currentTarget.style.color = 'var(--fg)'; e.currentTarget.style.background = 'var(--glass-2)'; }}
-                                        onMouseLeave={e => { e.currentTarget.style.color = 'var(--fg-3)'; e.currentTarget.style.background = 'var(--glass)'; }}
+                                        className="vl-action-secondary"
+                                        style={{ minHeight: 44, padding: '0 16px', fontSize: 12 }}
                                     >
                                         {t('exportModal.exportAgain')}
                                     </button>

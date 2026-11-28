@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Sparkles, Video, Play, Pause, Layers, Settings, Share, Upload, Palette, Move, X, ChevronLeft, ChevronRight, Zap, Smartphone, Lock, Wand2 } from 'lucide-react';
+import { Sparkles, Video, Play, Pause, Layers, Settings, Share, Upload, Palette, Move, X, ChevronLeft, ChevronRight, Zap, Smartphone, Lock, Wand2, FileText, GitCompareArrows, Mic2 } from 'lucide-react';
 import classNames from 'classnames';
 import { Player } from '@revideo/player-react';
 import { Video as RevideoVideo, Audio as RevideoAudio, Media as RevideoMedia } from '@revideo/2d';
@@ -2883,7 +2883,7 @@ const IDELayout = ({ mode = 'editor' }) => {
                                                 This strip is phone-only. */}
                                             {tab === 'media'      && <Layers   className="w-4 h-4" />}
                                             {tab === 'captions'   && <Type     className="w-4 h-4" />}
-                                            {tab === 'transcript' && <span style={{ fontSize: 14 }}>📝</span>}
+                                            {tab === 'transcript' && <FileText className="w-4 h-4" />}
                                             {tab === 'color'      && <Palette  className="w-4 h-4" />}
                                             {tab === 'motion'     && <Zap      className="w-4 h-4" />}
                                             {tab === 'shorts'     && (
@@ -2892,9 +2892,9 @@ const IDELayout = ({ mode = 'editor' }) => {
                                                     {isFree && <Lock className="w-3 h-3 text-primary" />}
                                                 </>
                                             )}
-                                            {tab === 'iterations' && <span style={{ fontSize: 14 }}>🔁</span>}
+                                            {tab === 'iterations' && <GitCompareArrows className="w-4 h-4" />}
                                             {tab === 'assets'     && <Sparkles className="w-4 h-4" />}
-                                            {tab === 'audio'      && <span style={{ fontSize: 14 }}>🎤</span>}
+                                            {tab === 'audio'      && <Mic2 className="w-4 h-4" />}
                                             {tab === 'effects'    && <Wand2    className="w-4 h-4" />}
                                             {tab === 'transform'  && <Move     className="w-4 h-4" />}
                                             {tab === 'settings'   && <Settings className="w-4 h-4" />}
@@ -2957,12 +2957,12 @@ const IDELayout = ({ mode = 'editor' }) => {
 
                         <div className={classNames("flex-1 overflow-y-auto pb-24 md:pb-20", (activeTab === 'transcript' || activeTab === 'assets') && "hidden")}>
                             {activeTab === 'media' && (
-                                <section className="p-4 border-b" style={{ borderColor: "var(--line-soft)" }}>
-                                    <div className="flex items-center justify-between mb-4">
+                                <section className="media-intake-shell">
+                                    <div className="media-intake-heading">
                                         <div className="studio-mono-label" style={{ color: 'var(--fg-2)' }}>{t('ideLayout.bin', { count: assets.filter(asset => !asset.assistantReference).length })}</div>
                                         <div className="flex items-center gap-1.5">
                                             {/* Import button — input overlaid directly so Android taps hit the input itself */}
-                                            <div className="relative text-[10px] bg-primary/10 hover:bg-primary/20 text-primary px-2 py-1 rounded transition-colors flex items-center gap-1" style={{ fontFamily: "var(--f-mono)" }}>
+                                            <div className="media-intake-import vl-action-primary">
                                                 <Upload className="w-3 h-3" /> {t('ideLayout.import')}
                                                 <input
                                                     type="file"
@@ -2978,10 +2978,10 @@ const IDELayout = ({ mode = 'editor' }) => {
                                     <div className="grid grid-cols-2 gap-2">
                                         {assets.filter(asset => !asset.assistantReference).length === 0 && (
                                             /* Dropzone — same overlay trick: invisible input fills the entire card */
-                                            <div className="relative aspect-video border border-dashed border-border rounded-md flex flex-col items-center justify-center text-muted-foreground hover:bg-secondary/30 transition-colors p-4 text-center col-span-2">
-                                                <Upload className="w-6 h-6 mb-2 opacity-50" />
-                                                <span className="text-xs">{t('ideLayout.tapOrDropMedia')}</span>
-                                                <span className="text-[10px] opacity-50 mt-1">{t('ideLayout.mediaTypes')}</span>
+                                            <div className="media-intake-dropzone">
+                                                <Upload aria-hidden="true" />
+                                                <strong>{t('ideLayout.tapOrDropMedia')}</strong>
+                                                <span>{t('ideLayout.mediaTypes')}</span>
                                                 <input
                                                     type="file"
                                                     onChange={handleFileImport}
@@ -3031,7 +3031,7 @@ const IDELayout = ({ mode = 'editor' }) => {
                             {activeTab === 'shorts' && <ShortsPanel onExport={(settings, override) => handleFfmpegExport(settings, override)} />}
 
                             {activeTab === 'captions' && <section className="p-4 border-b border-border/50"><TextPanel /></section>}
-                            {activeTab === 'audio' && <section className="p-4 border-b border-border/50"><MixerPanel /></section>}
+                            {activeTab === 'audio' && <section className="p-2"><MixerPanel /></section>}
 
                             {activeTab === 'effects' && <EffectsPanelHost />}
 
@@ -3053,7 +3053,10 @@ const IDELayout = ({ mode = 'editor' }) => {
                     )}
 
                     {/* Center — Viewport & Timeline (always visible on all screen sizes) */}
-                    <main className="flex-1 flex flex-col min-w-0 min-h-0 relative">
+                    <main
+                        className="flex-1 flex flex-col min-w-0 min-h-0 relative"
+                        style={{ paddingBottom: isMobile && !mobileShortPreviewMode ? 'calc(3.5rem + env(safe-area-inset-bottom))' : undefined }}
+                    >
                         <div
                             ref={previewStageRef}
                             className={classNames(

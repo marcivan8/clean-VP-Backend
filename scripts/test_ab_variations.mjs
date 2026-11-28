@@ -172,13 +172,21 @@ await check('editing styles route to hook iterations for long form and video ite
 
 await check('the panel label, guidance, transcript gate and action reflect the selected iteration mode', () => {
     const panel = readCode('client/src/components/ABTestPanel.jsx');
-    assert.match(panel, /Hook variations/);
-    assert.match(panel, /Video variations/);
+    assert.match(panel, /t\('iterationPanel\.hookTitle'\)/);
+    assert.match(panel, /t\('iterationPanel\.videoTitle'\)/);
+    for (const locale of ['en', 'fr']) {
+        const messages = JSON.parse(readCode(`client/src/locales/${locale}/editor.json`));
+        assert.ok(messages.iterationPanel.hookTitle && messages.iterationPanel.videoTitle, `${locale} iteration mode titles are translated`);
+    }
     assert.match(panel, /captions\.length === 0/);
-    assert.match(panel, /Generate hooks/);
-    assert.match(panel, /Generate videos/);
-    assert.match(panel, /compare transcript-grounded opening hooks/i);
-    assert.match(panel, /compare full-video pacing and transition treatments/i);
+    assert.match(panel, /t\('iterationPanel\.generateHooks'\)/);
+    assert.match(panel, /t\('iterationPanel\.generateVariations'\)/);
+    assert.match(panel, /t\('iterationPanel\.hookDescription'\)/);
+    assert.match(panel, /t\('iterationPanel\.videoDescription'\)/);
+    for (const locale of ['en', 'fr']) {
+        const messages = JSON.parse(readCode(`client/src/locales/${locale}/editor.json`));
+        assert.ok(messages.iterationPanel.hookDescription && messages.iterationPanel.videoDescription, `${locale} iteration guidance is translated`);
+    }
 });
 
 await check('long-form iterations create distinct, animated transcript hook cards without altering the original edit', async () => {

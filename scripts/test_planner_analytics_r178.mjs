@@ -120,7 +120,7 @@ console.log('\n§3 wiring');
 {
     const planner = read('client/src/pages/PlannerPage.jsx');
     ok(/import PerformanceDashboard from '\.\.\/components\/planner\/PerformanceDashboard\.jsx'/.test(planner), 'the Planner imports the dashboard');
-    ok(/role="tablist"/.test(planner) && /'performance', <BarChart3/.test(planner) && /get\('view'\) === 'performance'/.test(planner), 'a Calendar / Performance switch, also reachable as ?view=performance');
+    ok(/role="tablist"/.test(planner) && /'performance', <BarChart3/.test(planner) && /new URLSearchParams\(window\.location\.search\)\.get\('view'\)/.test(planner), 'a Calendar / Performance switch, also reachable as ?view=performance');
     ok(/isPro\s*\?\s*<PerformanceDashboard/.test(planner) && /<ProFeatureLock feature="social"/.test(planner), 'Pro only, with the lock below Pro');
     const dash = read('client/src/components/planner/PerformanceDashboard.jsx');
     ok(/authFetch\('\/api\/social\/analytics'\)/.test(dash) && /periodTotals\(/.test(dash) && /dailySeries\(/.test(dash) && /rankPosts\(/.test(dash), 'the dashboard uses the tested calculations on the real endpoint');

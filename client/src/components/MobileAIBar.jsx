@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from 'react';
-import { ArrowRight, ChevronUp, ChevronDown, Loader2, Check, Undo2, Clock, Zap, Play, Pause } from 'lucide-react';
+import { ArrowRight, ChevronUp, ChevronDown, Loader2, Check, Undo2, Clock, Zap, Play, Pause, Captions, Scissors, WandSparkles } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useTranslation } from 'react-i18next';
 import useAIStore from '../store/useAIStore';
@@ -269,14 +269,20 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
             : uploadHeadline === 'waiting'
                 ? t('mobileUpload.rokaWaiting')
                 : 'ROKA';
+    const quickPrompts = [
+        { key: 'cleanup', label: 'starterCleanup', icon: Scissors },
+        { key: 'captions', label: 'starterCaptions', icon: Captions },
+        { key: 'dynamic', label: 'starterDynamic', icon: WandSparkles },
+    ];
+    const panelModeClass = expanded
+        ? `md:hidden fixed inset-x-0 ${flowMode ? 'z-[70]' : 'z-40'} flex flex-col`
+        : flowMode
+            ? 'md:hidden fixed inset-x-0 bottom-0 z-[60] flex flex-col border-t min-h-0'
+            : 'md:hidden w-full flex-1 flex flex-col border-t min-h-0';
 
     return (
         <div
-            className={expanded
-                ? `md:hidden fixed inset-x-0 ${flowMode ? 'z-[70]' : 'z-40'} flex flex-col`
-                : flowMode
-                    ? "md:hidden fixed inset-x-0 bottom-0 z-[60] flex flex-col border-t min-h-0"
-                    : "md:hidden w-full flex-1 flex flex-col border-t min-h-0"}
+            className={`${panelModeClass} mobile-roka-panel${expanded ? ' mobile-roka-panel--expanded' : ''}`}
             role={expanded ? 'dialog' : undefined}
             aria-label={expanded ? t('mobileRoka.inputLabel') : undefined}
             style={{
@@ -304,7 +310,7 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
                 // timeline is gone, so its header is a header. It was 10.5px
                 // mono in --fg-3 on a 36px row — sized for a strip you glance
                 // at, not the thing you work in.
-                style={{ borderBottom: '0.5px solid var(--line-soft)', minHeight: 44 }}
+                style={{ borderBottom: '0.5px solid var(--line-soft)', minHeight: 48 }}
             >
                 {isAnalyzing ? (
                     <RokaWorkingIndicator />
@@ -337,16 +343,24 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
             {/* ── Chat log / empty state — fills available space ── */}
             <div className="flex-1 overflow-y-auto min-h-0 px-3 py-2">
                 {isEmpty && queuedCount === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center gap-3 pb-2">
-                        <SparklesIcon style={{ color: 'var(--accent)', opacity: 0.45 }} />
-                        <p style={{ margin: 0, fontFamily: 'var(--f-sans)', fontSize: 14, color: 'var(--fg-2)', textAlign: 'center' }}>
-                            {expanded && !uploadHeadline ? t('mobileRoka.readyTitle') : t('mobileRoka.emptyTitle')}
-                        </p>
-                        {expanded && (
-                            <p style={{ margin: '8px 0 0', fontFamily: 'var(--f-sans)', fontSize: 12, color: 'var(--fg-3)', textAlign: 'center' }}>
-                                {t('mobileRoka.footnote')}
-                            </p>
-                        )}
+                    <div className="mobile-roka-empty">
+                        <div className="mobile-roka-empty__intro">
+                            <span className="mobile-roka-empty__mark"><SparklesIcon /></span>
+                            <div className="mobile-roka-empty__copy">
+                                <span className="mobile-roka-empty__eyebrow">{t('mobileRoka.assistantLabel')}</span>
+                                <p>{expanded && !uploadHeadline ? t('mobileRoka.readyTitle') : t('mobileRoka.emptyTitle')}</p>
+                                {expanded && <span className="mobile-roka-empty__note">{t('mobileRoka.footnote')}</span>}
+                            </div>
+                        </div>
+                        <div className="mobile-roka-starters" role="group" aria-label={t('mobileRoka.startersLabel')}>
+                            {quickPrompts.map(({ key, label, icon: Icon }) => (
+                                <button key={key} type="button" onClick={() => handleSubmit(t(`mobileRoka.prompt_${key}`))} disabled={isAnalyzing}>
+                                    <Icon size={15} aria-hidden="true" />
+                                    <span>{t(`mobileRoka.${label}`)}</span>
+                                    <ArrowRight size={14} aria-hidden="true" />
+                                </button>
+                            ))}
+                        </div>
                     </div>
                 ) : (
                     <>
@@ -441,7 +455,7 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
             <div className="px-3 pb-3 pt-1 shrink-0">
                 <label htmlFor="mobile-roka-input" className="sr-only">{t('mobileRoka.inputLabel')}</label>
                 <div
-                    className="flex items-end"
+                    className="mobile-roka-composer flex items-end"
                     style={{
                         gap: 10,
                         padding: '6px 6px 6px 16px',
