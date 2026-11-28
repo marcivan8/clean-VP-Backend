@@ -273,12 +273,31 @@ check('with no clip selected it renders its empty state, not a crash', () => {
     assert.ok(html.length > 100, `rendered only ${html.length} chars`);
 });
 
+// R185: the panel reads the clip's own effects (useClipEffects), so the probe
+// must be a real video clip on the timeline.
+const { default: probeStore } = await import('../client/src/store/useTimelineStore.js');
+probeStore.getState().loadProject({ tracks: [
+    { id: 'probe-v', type: 'video', name: 'Video', clips: [{ id: 'clip-probe-1', type: 'video', start: 0, duration: 10, offset: 0, url: '/p.mp4' }] },
+    { id: 'probe-t', type: 'text', name: 'Text', clips: [{ id: 'clip-probe-text', type: 'text', content: 'Hi', start: 0, duration: 2 }] },
+], duration: 10 });
+// renderToStaticMarkup reads a zustand store through its server snapshot,
+// which is the state object the store was CREATED with (later setState calls
+// replace the state, they do not touch it). Copy the probe tracks into that
+// object so the server render sees the probe clip. Test-only.
+Object.assign(probeStore.getInitialState(), { tracks: probeStore.getState().tracks });
+
 check('with a clip selected the whole hook chain runs', () => {
-    // Exercises useEffects -> timelineManager.getEffectsForTarget and the
-    // registry, which the empty state never touches.
+    // Exercises useClipEffects (the clip's effects) and the registry catalog,
+    // which the empty state never touches.
     const html = renderQuiet(React.createElement(EffectsPanel, { targetId: 'clip-probe-1', playhead: 2.5 }));
     assert.ok(html.length > 1000, `rendered only ${html.length} chars with a clip`);
     assert.ok(/<svg/.test(html), 'no icons rendered');
+    assert.ok(/Vignette/.test(html) && /Gaussian Blur/.test(html), 'the tap-to-add catalog is not shown');
+});
+
+check('a text clip is told effects apply to video clips', () => {
+    const html = renderQuiet(React.createElement(EffectsPanel, { targetId: 'clip-probe-text', playhead: 0 }));
+    assert.ok(/video clip/i.test(html), 'no explanation for a non-video selection');
 });
 
 check('the reorder handle is wired, not decoration', () => {

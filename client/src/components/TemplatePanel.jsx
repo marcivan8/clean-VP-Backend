@@ -143,6 +143,12 @@ const TemplateEditor = ({ trackId, clip }) => {
     const [keyframeEasing, setKeyframeEasing] = useState('easeInOutCubic');
     const currentTime = useTimelineStore(state => state.currentTime);
     const audioReactiveAssets = useTimelineStore(useShallow(state => (state.assets || []).filter(asset => ['audio', 'video'].includes(asset.type))));
+    // Declared BEFORE the effects below: their dependency lists read
+    // objects3d during render, and reading a const before its line runs throws
+    // ("Cannot access 'objects3d' before initialization"), which blanked the
+    // whole editor the moment any template was selected (R185).
+    const scene3d = draft.scene || {};
+    const objects3d = Array.isArray(scene3d.objects) ? scene3d.objects : [];
     useEffect(() => {
         setDraft(templateParams(kind, clip.template.params));
         setNumberDrafts({});
@@ -194,8 +200,6 @@ const TemplateEditor = ({ trackId, clip }) => {
                 className="w-7 h-7 rounded border border-border bg-transparent p-0.5 cursor-pointer" />
         </label>
     );
-    const scene3d = draft.scene || {};
-    const objects3d = Array.isArray(scene3d.objects) ? scene3d.objects : [];
     const particles3d = scene3d.particles || {};
     const emitter3d = particles3d.emitter || {};
     const object3d = objects3d[selected3DObject] || {};
@@ -642,7 +646,7 @@ const TemplateEditor = ({ trackId, clip }) => {
                     <span>{t('templates.scene3d.playheadValue', { value: Number(cameraValue3D.toFixed(3)) })}</span>
                     <span>{t('templates.scene3d.cameraKeyframeCount', { count: cameraTrack3D?.keyframes?.length || 0 })}</span>
                 </div>
-                <button type="button" className="px-2 py-1 rounded border border-border text-xs" onClick={add3DCameraKeyframe}>{t('templates.scene3d.addCameraKeyframe')}</button>
+                <button type="button" className="px-2 py-1 rounded border border-border text-xs" onClick={() => add3DCameraKeyframe()}>{t('templates.scene3d.addCameraKeyframe')}</button>
                 <div className="rounded border border-border p-2 space-y-2">
                     <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Camera expression</div>
                     <input key={`${selected3DCameraProperty}:${paramsKey}`} className={`${field} font-mono ${expressionError3D ? 'border-destructive' : ''}`} aria-invalid={!!expressionError3D} aria-describedby={expressionError3D ? 'scene3d-expression-error' : undefined} defaultValue={camera3d.expressions?.[selected3DCameraProperty] || ''} placeholder="0.5 * sin(2 * pi * t)" onChange={() => setExpressionError3D('')} onBlur={e => {
@@ -739,7 +743,7 @@ const TemplateEditor = ({ trackId, clip }) => {
                                 <span>{t('templates.scene3d.playheadValue', { value: Number(lightValue3D.toFixed(3)) })}</span>
                                 <span>{t('templates.scene3d.cameraKeyframeCount', { count: lightTrack3D?.keyframes?.length || 0 })}</span>
                             </div>
-                            <button type="button" className="px-2 py-1 rounded border border-border text-xs" onClick={add3DLightKeyframe}>{t('templates.scene3d.addLightKeyframe')}</button>
+                            <button type="button" className="px-2 py-1 rounded border border-border text-xs" onClick={() => add3DLightKeyframe()}>{t('templates.scene3d.addLightKeyframe')}</button>
                             <label className="block space-y-1">
                                 <span className="text-[10px] uppercase tracking-wider text-muted-foreground">{t('templates.scene3d.lightExpression')}</span>
                                 <input key={`${selected3DLight}:${selected3DLightProperty}:${paramsKey}`} className={`${field} font-mono ${expressionError3D ? 'border-destructive' : ''}`} aria-invalid={!!expressionError3D} aria-describedby={expressionError3D ? 'scene3d-expression-error' : undefined}

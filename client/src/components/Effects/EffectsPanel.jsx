@@ -27,7 +27,10 @@ import {
     Film,
     SparklesIcon
 } from 'lucide-react';
-import { useEffects, useEffectRegistry } from '../../hooks/useEffects';
+import { useEffectRegistry } from '../../hooks/useEffects';
+// R185: effects live on the clip (clip.effects), where the preview and the
+// export read them; useEffects wrote to engine entities nothing rendered.
+import { useClipEffects } from '../../hooks/useClipEffects.js';
 import { isHandAppliableEffect } from '../../effects/handAppliable.js';
 import EffectControls from './EffectControls';
 import PresetBrowser from './PresetBrowser';
@@ -168,7 +171,7 @@ const EffectItem = ({
 /**
  * Add effect dropdown/modal
  */
-const AddEffectMenu = ({ onAdd, onClose }) => {
+const AddEffectMenu = ({ onAdd, onClose, inline = false }) => {
     const { t } = useTranslation('editor');
     const [search, setSearch] = useState('');
     const { categories, search: searchEffects } = useEffectRegistry();
@@ -202,7 +205,9 @@ const AddEffectMenu = ({ onAdd, onClose }) => {
     }, [search, categories, searchEffects]);
 
     return (
-        <div className="absolute z-50 top-full left-0 right-0 mt-2 bg-card border border-border rounded-xl shadow-2xl overflow-hidden max-h-[400px] flex flex-col">
+        <div className={inline
+            ? 'bg-card/40 border border-border rounded-xl overflow-hidden flex flex-col'
+            : 'absolute z-50 top-full left-0 right-0 mt-2 bg-card border border-border rounded-xl shadow-2xl overflow-hidden max-h-[400px] flex flex-col'}>
             {/* Search */}
             <div className="p-3 border-b border-border">
                 <div className="relative">
@@ -213,14 +218,16 @@ const AddEffectMenu = ({ onAdd, onClose }) => {
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder={t('effects.searchEffects')}
                         className="w-full bg-secondary border border-border rounded-lg pl-9 pr-8 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
-                        autoFocus
+                        autoFocus={!inline}
                     />
-                    <button
-                        onClick={onClose}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-white/10 rounded"
-                    >
-                        <X className="w-4 h-4" />
-                    </button>
+                    {!inline && (
+                        <button
+                            onClick={onClose}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-white/10 rounded"
+                        >
+                            <X className="w-4 h-4" />
+                        </button>
+                    )}
                 </div>
             </div>
 
@@ -239,7 +246,8 @@ const AddEffectMenu = ({ onAdd, onClose }) => {
                                 {(Array.isArray(effects) ? effects : []).map((def) => (
                                     <button
                                         key={def.type}
-                                        onClick={() => { onAdd(def.type); onClose(); }}
+                                        onClick={() => { onAdd(def.type); if (!inline) onClose?.(); }}
+                                        title={inline ? t('effects.tapToAdd', 'Add to this clip') : undefined}
                                         className="flex items-center gap-2 px-3 py-2 text-sm text-left rounded-lg hover:bg-white/5 transition-colors"
                                     >
                                         <span className="flex-1 truncate">{def.name}</span>
@@ -273,7 +281,6 @@ const EffectsPanel = ({
 }) => {
     const { t } = useTranslation('editor');
     const [expandedEffects, setExpandedEffects] = useState(new Set());
-    const [showAddMenu, setShowAddMenu] = useState(false);
     const [showPresets, setShowPresets] = useState(false);
 
     const {
@@ -284,8 +291,10 @@ const EffectsPanel = ({
         toggleEffect,
         addKeyframe,
         reorderEffects,
-        clearEffects
-    } = useEffects(targetId, { playbackEngine });
+        clearEffects,
+        applyPreset,
+        isVideoClip,
+    } = useClipEffects(targetId);
 
     const moveTo = useCallback((from, to) => {
         const ids = effects.map(e => e.id);
@@ -330,16 +339,19 @@ const EffectsPanel = ({
     const handleAddEffect = (type) => {
         const newEffect = addEffect(type);
         if (newEffect) {
-            setExpandedEffects(prev => new Set([...prev, newEffect.id]));
+            // Only the newest effect opens, so the list of effects to add
+            // stays close by instead of sliding further down with every tap.
+            setExpandedEffects(new Set([newEffect.id]));
         }
     };
 
-    // No target selected
-    if (!targetId) {
+    // No target selected, or not a video clip (footage effects apply to video,
+    // like the AI's apply_motion_effect_stack).
+    if (!targetId || !isVideoClip) {
         return (
             <div className={`flex flex-col items-center justify-center h-full text-muted-foreground ${className}`}>
                 <Sparkles className="w-10 h-10 mb-3 opacity-30" />
-                <p className="text-sm">{t('effects.selectClipToAddEffects')}</p>
+                <p className="text-sm">{targetId ? t('effects.selectVideoClip', 'Effects apply to video clips. Select a video clip on the timeline.') : t('effects.selectClipToAddEffects')}</p>
             </div>
         );
     }
@@ -387,17 +399,14 @@ const EffectsPanel = ({
                     <PresetBrowser
                         targetId={targetId}
                         playbackEngine={playbackEngine}
+                        onApplyPreset={applyPreset}
                         onClose={() => setShowPresets(false)}
                     />
                 ) : (
                     <div className="p-4 space-y-2">
-                        {/* Effects list */}
+                        {/* Effects on this clip */}
                         {effects.length === 0 ? (
-                            <div className="text-center py-8 text-muted-foreground">
-                                <Grid3X3 className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                                <p className="text-sm">{t('effects.noEffectsApplied')}</p>
-                                <p className="text-xs opacity-60 mt-1">{t('effects.clickToAddEffect')}</p>
-                            </div>
+                            <p className="text-xs text-muted-foreground px-1">{t('effects.noEffectsApplied')}</p>
                         ) : (
                             effects.map((effect, index) => (
                                 <EffectItem
@@ -417,22 +426,13 @@ const EffectsPanel = ({
                             ))
                         )}
 
-                        {/* Add effect button */}
-                        <div className="relative">
-                            <button
-                                onClick={() => setShowAddMenu(!showAddMenu)}
-                                className="w-full flex items-center justify-center gap-2 px-4 py-3 border-2 border-dashed border-border rounded-lg hover:border-primary/50 hover:bg-primary/5 transition-all text-muted-foreground hover:text-primary"
-                            >
-                                <Plus className="w-5 h-5" />
-                                <span className="text-sm font-medium">{t('effects.addEffect')}</span>
-                            </button>
-
-                            {showAddMenu && (
-                                <AddEffectMenu
-                                    onAdd={handleAddEffect}
-                                    onClose={() => setShowAddMenu(false)}
-                                />
-                            )}
+                        {/* R185: the catalog is always shown; a tap adds the effect to
+                            the selected clip, visible in the preview and the export. */}
+                        <div className="pt-2">
+                            <div className="flex items-center gap-1.5 px-1 pb-2 text-xs text-muted-foreground">
+                                <Plus className="w-3.5 h-3.5" /> {t('effects.tapToAddHint', 'Tap an effect to add it to the selected clip.')}
+                            </div>
+                            <AddEffectMenu inline onAdd={handleAddEffect} />
                         </div>
                     </div>
                 )}

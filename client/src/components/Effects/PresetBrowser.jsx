@@ -202,6 +202,7 @@ const CategorySection = ({
 const PresetBrowser = ({
     targetId,
     playbackEngine,
+    onApplyPreset,
     onClose
 }) => {
     const { t } = useTranslation('editor');
@@ -231,6 +232,10 @@ const PresetBrowser = ({
     };
 
     const handleApply = (presetId) => {
+        // R185: the Effects panel passes onApplyPreset so a preset's effects
+        // land on the clip; the hook's own applyPreset wrote engine entities
+        // nothing renders.
+        if (onApplyPreset) { onApplyPreset(presetId); return; }
         applyPreset(presetId, targetId);
         // Optionally close after apply
         // onClose?.();

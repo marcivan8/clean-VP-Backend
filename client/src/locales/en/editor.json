@@ -387,7 +387,10 @@
     "animatedParams": "{{count}} animated",
     "effectsCount": "{{count}} effects",
     "keyframeCount": "{{count}} keyframes",
-    "reorderEffect": "Reorder {{name}}"
+    "reorderEffect": "Reorder {{name}}",
+    "selectVideoClip": "Effects apply to video clips. Select a video clip on the timeline.",
+    "tapToAddHint": "Tap an effect to add it to the selected clip.",
+    "tapToAdd": "Add to this clip"
   },
   "player": {
     "pacingAlert": "Pacing Alert",
