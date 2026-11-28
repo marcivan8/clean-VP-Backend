@@ -11,7 +11,7 @@
  * Strictly zero emojis.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
     Sparkles, ArrowUp, CheckCircle2, AlertCircle,
     ChevronDown, ChevronUp, Bot, CornerDownLeft, Plus, Loader2
@@ -20,6 +20,7 @@ import { executeDesignCommand } from '../../agent/DesignStudioCommandRegistry.js
 import { authFetch } from '../../utils/authFetch.js';
 import { STARTER_COMPONENTS } from '../designSystem.js';
 import { applyDesignOperations, buildComponentCatalog, isBuildRequest } from '../designOperations.js';
+import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore.js';
 
 const QUICK_SUGGESTIONS = [
     'Create a bold YouTube thumbnail: big two-line headline, my photo on the right, a red badge',
@@ -52,6 +53,7 @@ export default function DesignStudioAiDirector({
     brandKit = null,
     mediaAssets = [],
     customComponents = [],
+    projectId = null,
 }) {
     const [isExpanded, setIsExpanded] = useState(false);
     const [promptText, setPromptText] = useState('');
@@ -63,8 +65,20 @@ export default function DesignStudioAiDirector({
         },
     ]);
     const [statusMessage, setStatusMessage] = useState(null);
+    const [recoverableRun, setRecoverableRun] = useState(null);
 
-    const handleExecute = async (customPrompt = null) => {
+    useEffect(() => {
+        let live = true;
+        if (!projectId) return () => { live = false; };
+        useProjectOutcomeRunStore.getState().loadLatest(projectId).then(() => {
+            if (!live) return;
+            const run = useProjectOutcomeRunStore.getState().run;
+            if (run?.status === 'blocked' && run.stage === 'design_studio' && run.retrySafe) setRecoverableRun(run);
+        });
+        return () => { live = false; };
+    }, [projectId]);
+
+    const handleExecute = async (customPrompt = null, resumeRun = null) => {
         const textToRun = (customPrompt || promptText).trim();
         if (!textToRun || isExecuting) return;
 
@@ -99,12 +113,21 @@ export default function DesignStudioAiDirector({
         // used to claim a long brief whenever it recognised every clause, and
         // the AI was never asked.
         const build = isBuildRequest(textToRun);
+        const outcome = resumeRun ? { ok: true, run: resumeRun } : await useProjectOutcomeRunStore.getState().start(textToRun, projectId);
+        const checkpoint = async (patch) => {
+            if (outcome?.run?.id) await useProjectOutcomeRunStore.getState().update(patch);
+        };
+        setRecoverableRun(null);
+        if (resumeRun) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Resuming the saved design request', stopReason: null });
+        else if (outcome?.run?.id) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Planning the design change' });
 
         // Tier 1: fast local parser for single edits (instant, free).
         if (!build) {
             const localResult = executeDesignCommand(textToRun, ctx);
             const hasUnrecognized = Array.isArray(localResult.results) && localResult.results.some(r => !r.success || /unrecognized/i.test(r.message || ''));
             if (localResult.success && !hasUnrecognized) {
+                await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+                    result: { success: true, verified: true, domain: 'design_studio', message: localResult.message } });
                 setHistory(prev => [...prev, { role: 'assistant', text: localResult.message, success: true }]);
                 setStatusMessage({ type: 'success', text: localResult.message });
                 setTimeout(() => setStatusMessage(null), 5000);
@@ -121,6 +144,15 @@ export default function DesignStudioAiDirector({
         const fail = (text) => {
             setHistory(prev => [...prev, { role: 'assistant', text, success: false }]);
             setStatusMessage({ type: 'error', text });
+            // The AI response is applied only after it validates into concrete
+            // design operations; this failure path runs before setLayers, so the
+            // saved request can be replayed without duplicating canvas changes.
+            const canRetry = true;
+            void checkpoint({ status: 'blocked', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+                retrySafe: canRetry, stopReason: text, result: { success: false, verified: false, domain: 'design_studio', message: text } }).then(() => {
+                const run = useProjectOutcomeRunStore.getState().run;
+                if (canRetry && run?.stage === 'design_studio') setRecoverableRun(run);
+            });
         };
         try {
             const res = await authFetch('/api/ai/design-copilot', {
@@ -150,6 +182,8 @@ export default function DesignStudioAiDirector({
             if (typeof setSelectedLayerIds === 'function' && result.selectIds.length) setSelectedLayerIds(result.selectIds.slice(0, 40));
             const note = result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : '';
             const replyMessage = `${data.message || 'Updated the design.'}${note} One undo reverts it.`;
+            await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+                result: { success: true, verified: result.applied > 0, domain: 'design_studio', message: replyMessage, applied: result.applied, skipped: result.skipped } });
             setHistory(prev => [...prev, { role: 'assistant', text: replyMessage, success: true }]);
             setStatusMessage({ type: 'success', text: replyMessage });
             if (typeof showToast === 'function') showToast(data.message || 'Updated the design.');
@@ -315,6 +349,18 @@ export default function DesignStudioAiDirector({
                     </div>
                 ))}
             </div>
+
+            {recoverableRun && (
+                <div role="status" style={{ margin: '0 14px 8px', padding: '10px 12px', borderRadius: 12,
+                    background: 'rgba(245, 158, 11, 0.10)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#334155', fontSize: 11.5 }}>
+                    <div style={{ fontWeight: 700, marginBottom: 4 }}>Design task paused</div>
+                    <div style={{ marginBottom: 8 }}>{recoverableRun.stopReason || 'The saved design request can be retried safely.'}</div>
+                    <button type="button" disabled={isExecuting} onClick={() => handleExecute(recoverableRun.goal?.request, recoverableRun)}
+                        style={{ border: 0, borderRadius: 999, padding: '7px 12px', background: '#FFFFFF', color: '#111827', fontWeight: 700, cursor: isExecuting ? 'wait' : 'pointer' }}>
+                        Resume saved request
+                    </button>
+                </div>
+            )}
 
             {/* Quick Prompt Suggestions */}
             <div style={{

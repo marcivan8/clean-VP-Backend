@@ -36,11 +36,94 @@ const evaluation = require('../services/tracing/langfuseEval');
 
 // Keep in step with client/src/agent/runs/goalContract.js and runState.js
 // (scripts/test_agent_runs.mjs checks they agree).
-const GOAL_KINDS = ['shorts_from_long_video', 'shorts_to_posts'];
-const STATUSES = ['awaiting_plan_approval', 'finding', 'awaiting_short_review', 'finishing', 'preparing_posts', 'awaiting_schedule_approval', 'posting', 'interrupted', 'done', 'stopped', 'failed'];
+const GOAL_KINDS = ['shorts_from_long_video', 'shorts_to_posts', 'project_outcome', 'post_export'];
+const STATUSES = ['awaiting_plan_approval', 'finding', 'awaiting_short_review', 'finishing', 'preparing_posts', 'awaiting_schedule_approval', 'posting', 'interrupted', 'blocked', 'done', 'stopped', 'failed'];
 const TERMINAL = ['done', 'stopped', 'failed'];
 const MAX_BYTES = 64 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Server-side mirror of the run FSM. Same-status writes are allowed because
+// each completed short/post is checkpointed individually; status changes must
+// follow the same ordered path as client/src/agent/runs/runState.js.
+const TRANSITIONS = Object.freeze({
+    awaiting_plan_approval: ['finding', 'preparing_posts', 'stopped', 'failed'],
+    finding: ['awaiting_short_review', 'interrupted', 'blocked', 'stopped', 'failed'],
+    awaiting_short_review: ['finishing', 'stopped', 'failed'],
+    finishing: ['preparing_posts', 'done', 'interrupted', 'blocked', 'stopped', 'failed'],
+    preparing_posts: ['awaiting_schedule_approval', 'interrupted', 'blocked', 'stopped', 'failed'],
+    awaiting_schedule_approval: ['posting', 'stopped', 'failed'],
+    posting: ['done', 'interrupted', 'blocked', 'stopped', 'failed'],
+    interrupted: ['finding', 'finishing', 'preparing_posts', 'posting', 'stopped', 'failed'],
+    blocked: ['finding', 'finishing', 'preparing_posts', 'posting', 'stopped', 'failed'],
+});
+
+function validateProjectOutcomeTransition(prev, next) {
+    const allowed = {
+        awaiting_plan_approval: ['finding', 'blocked', 'interrupted', 'stopped', 'failed'],
+        finding: ['done', 'blocked', 'interrupted', 'stopped', 'failed'],
+        blocked: ['finding', 'stopped', 'failed'],
+        interrupted: ['finding', 'stopped', 'failed'],
+    };
+    if (next.status !== prev.status && !(allowed[prev.status] || []).includes(next.status)) {
+        return { error: `Project task cannot move from ${prev.status} to ${next.status}.` };
+    }
+    const approvals = Array.isArray(next.state?.approvals) ? next.state.approvals : [];
+    if (next.status === 'finding' && !approvals.some(a => a?.kind === 'plan' && a?.decision === 'approved')) {
+        return { error: 'An approved project request is required before work starts.' };
+    }
+    return { value: true };
+}
+
+function approvalOf(state, kind) {
+    return (Array.isArray(state?.approvals) ? state.approvals : []).find(a => a?.kind === kind && a?.decision === 'approved') || null;
+}
+
+function matchesApprovedSchedule(state) {
+    const approval = approvalOf(state, 'schedule');
+    if (!approval || !Array.isArray(approval.posts) || !Array.isArray(state?.posts)) return false;
+    const going = state.posts.filter(p => p && p.skip !== true);
+    const skipped = state.posts.filter(p => p && p.skip === true).map(p => p.key).sort();
+    if (going.length !== approval.posts.length) return false;
+    const approved = new Map(approval.posts.map(p => [p.key, p]));
+    if (skipped.join('|') !== [...(approval.skipped || [])].sort().join('|')) return false;
+    return going.every(p => {
+        const a = approved.get(p.key);
+        return a && a.provider === p.provider && a.scheduledAt === p.scheduledAt
+            && a.title === p.title && a.caption === p.caption;
+    });
+}
+
+/** Validate a persisted transition and the approvals guarding it. */
+function validateRunTransition(prev, next) {
+    if (!prev || !next) return { error: 'The run transition is incomplete.' };
+    if (TERMINAL.includes(prev.status)) return { error: 'This run has ended and can no longer change.' };
+    if (prev.goal?.kind === 'project_outcome' && next.goal && next.goal.kind !== 'project_outcome') return { error: 'A project task cannot change goal type.' };
+    if (prev.goal?.kind === 'project_outcome') return validateProjectOutcomeTransition(prev, next);
+    const allowed = TRANSITIONS[prev.status] || [];
+    if (next.status !== prev.status && !allowed.includes(next.status)) return { error: `Run cannot move from ${prev.status} to ${next.status}.` };
+
+    const before = Array.isArray(prev.state?.approvals) ? prev.state.approvals : [];
+    const after = Array.isArray(next.state?.approvals) ? next.state.approvals : [];
+    if (after.length < before.length || before.some((entry, index) => JSON.stringify(entry) !== JSON.stringify(after[index]))) {
+        return { error: 'Recorded approvals cannot be removed or rewritten.' };
+    }
+    if (next.status === 'finding' && !approvalOf(next.state, 'plan')) return { error: 'Approve the plan before finding clips.' };
+    if (prev.goal?.kind === 'post_export' && next.status === 'preparing_posts' && !approvalOf(next.state, 'plan')) return { error: 'Approve the post plan before drafting copy.' };
+    if (prev.goal?.kind === 'post_export' && next.status === 'awaiting_schedule_approval' && !(next.state?.posts || []).some(p => p && p.skip !== true)) return { error: 'A prepared post is required before schedule review.' };
+    if (next.status === 'finishing' && !approvalOf(next.state, 'each_short')) return { error: 'Review and approve the selected shorts before finishing them.' };
+    if ((next.status === 'posting' || prev.status === 'posting') && !matchesApprovedSchedule(next.state)) {
+        return { error: 'The exact schedule and post copy must be approved before export or scheduling.' };
+    }
+
+    if (['interrupted', 'blocked'].includes(next.status) && !['find', 'finish', 'prepare_posts', 'post'].includes(next.state?.resumeFrom)) {
+        return { error: 'A paused run needs a valid checkpoint to resume.' };
+    }
+    if (['interrupted', 'blocked'].includes(prev.status) && next.status !== 'stopped' && next.status !== 'failed') {
+        const expected = { find: 'finding', finish: 'finishing', prepare_posts: 'preparing_posts', post: 'posting' }[prev.state?.resumeFrom];
+        if (next.status !== expected) return { error: 'Resume must continue from the saved checkpoint.' };
+    }
+    return { value: true };
+}
 
 const runLimiter = rateLimit({
     windowMs: 60_000, max: 120,
@@ -72,6 +155,7 @@ router.post('/', async (req, res) => {
     try {
         const v = validateRunBody(req.body);
         if (v.error) return res.status(400).json({ error: v.error });
+        if (v.value.status !== 'awaiting_plan_approval') return res.status(400).json({ error: 'A new run must wait for plan approval.' });
         const used = await budget.monthlyUsed(supabaseAdmin, req.user.id);
         const runBudget = budget.budgetFor(used);
         if (used >= runBudget.monthlyAiCalls) {
@@ -101,14 +185,43 @@ router.post('/', async (req, res) => {
     }
 });
 
+// The Planner shares the user's in-flight ROKA tasks with the editor, so
+// publishing blockers and approval waits remain visible across the platform.
+router.get('/active', async (req, res) => {
+    try {
+        const activeStatuses = ['awaiting_plan_approval', 'finding', 'awaiting_short_review', 'finishing', 'preparing_posts', 'awaiting_schedule_approval', 'posting', 'interrupted', 'blocked'];
+        const { data, error } = await supabaseAdmin.from('agent_runs')
+            .select('id,project_id,goal,status,state,updated_at')
+            .eq('user_id', req.user.id).in('status', activeStatuses)
+            .order('updated_at', { ascending: false }).limit(10);
+        if (error) throw error;
+        const runs = (data || []).map(row => ({
+            id: row.id, projectId: row.project_id, goal: row.goal, status: row.status,
+            stage: row.state?.stage || null, progress: Number(row.state?.progress) || 0,
+            stopReason: row.state?.stopReason || null, retrySafe: row.state?.retrySafe === true,
+            currentDomain: row.state?.currentDomain || null, currentActivity: row.state?.currentActivity || null,
+            activities: Array.isArray(row.state?.activities) ? row.state.activities.slice(-3) : [],
+            updatedAt: row.updated_at,
+        }));
+        return res.json({ runs });
+    } catch (err) {
+        console.error('[agentRuns] active list failed:', err.message);
+        return res.status(503).json({ error: 'Active tasks could not be read.' });
+    }
+});
+
 router.get('/latest', async (req, res) => {
     try {
         const projectId = String(req.query.projectId || '');
         if (!UUID.test(projectId)) return res.status(400).json({ error: 'Unknown project.' });
-        const { data, error } = await supabaseAdmin
+        const kind = req.query.kind ? String(req.query.kind) : null;
+        if (kind && kind !== 'shorts' && !GOAL_KINDS.includes(kind)) return res.status(400).json({ error: 'Unknown goal type.' });
+        let query = supabaseAdmin
             .from('agent_runs').select('*')
-            .eq('user_id', req.user.id).eq('project_id', projectId)
-            .order('created_at', { ascending: false }).limit(1);
+            .eq('user_id', req.user.id).eq('project_id', projectId);
+        if (kind === 'shorts') query = query.or('goal->>kind.eq.shorts_from_long_video,goal->>kind.eq.shorts_to_posts');
+        else if (kind) query = query.eq('goal->>kind', kind);
+        const { data, error } = await query.order('created_at', { ascending: false }).limit(1);
         if (error) throw error;
         const row = data?.[0] || null;
         return res.json({ run: row ? { ...row, cost: costFor(row) } : null });
@@ -187,6 +300,8 @@ router.patch('/:id', async (req, res) => {
         if (!prev) return res.status(404).json({ error: 'Run not found.' });
         if (TERMINAL.includes(prev.status)) return res.status(409).json({ error: 'This run has ended and can no longer change.' });
         const cost = costFor(prev);
+        const transition = validateRunTransition(prev, { ...v.value, state: v.value.state });
+        if (transition.error) return res.status(409).json({ error: transition.error });
         const { data, error } = await supabaseAdmin
             .from('agent_runs')
             .update({ status: v.value.status, state: v.value.state, cost, updated_at: new Date().toISOString() })
@@ -212,3 +327,4 @@ module.exports = router;
 module.exports.validateRunBody = validateRunBody;
 module.exports.GOAL_KINDS = GOAL_KINDS;
 module.exports.STATUSES = STATUSES;
+module.exports.validateRunTransition = validateRunTransition;

@@ -15,8 +15,10 @@ import { runAutopilot, stopAutopilot, isAutopilotRunning } from './StyleAutopilo
 import { isQuestion, isReferenceGuidedEditRequest } from './EditingStyles.js';
 import { timelineFacts } from './EditRecap.js'; // R92 round B: measured impact per edit
 import { parseShortsGoal } from './runs/goalParser.js'; // R176b: a typed shorts request becomes a goal
+import { projectOutcomeCompletion } from './runs/projectOutcomeVerification.js';
 import { autoShortCount } from './PlatformProfiles.js';
 import useMobileFlowStore from '../store/useMobileFlowStore.js';
+import { domainForTool } from './ToolCapabilityCatalog.js';
 
 // Per-operation editorial descriptions and next-step suggestions.
 // Keys must match the `operation` field returned by IntentParser / EditJobManager.
@@ -99,6 +101,15 @@ function getOperationMeta(operation) {
 // Silence + filler on a 12-min video takes ~5 min combined; 15 min gives ample margin.
 const PROCESSING_TIMEOUT_MS = 15 * 60 * 1000;
 
+function activityDomain(action) {
+    const normalized = String(action || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+    const aliases = { remove_silence: 'silence_removal', remove_fillers: 'remove_filler_words', add_music: 'add_sfx', apply_color_grade: 'color_grade_clip', make_captions: 'auto_captions', render_video: 'export_video' };
+    const canonical = aliases[normalized] || normalized;
+    if (/^(?:export|render|download|queue_export)/.test(canonical)) return 'export';
+    if (/^(?:schedule|publish|post)/.test(canonical)) return 'publishing';
+    return domainForTool(canonical);
+}
+
 const SLOW_AI_COMMAND_MS = 60 * 1000;
 
 function trackAICommandOutcome(attrs, durationMs) {
@@ -107,6 +118,22 @@ function trackAICommandOutcome(attrs, durationMs) {
         duration_ms: Math.round(durationMs),
         slow: durationMs >= SLOW_AI_COMMAND_MS,
     });
+}
+
+async function checkpointClarifiedProjectTask(result, needsClarification = false) {
+    try {
+        const { default: store } = await import('../store/useProjectOutcomeRunStore.js');
+        const { projectOutcomeCompletion } = await import('./runs/projectOutcomeVerification.js');
+        const run = store.getState().run;
+        if (run?.goal?.kind !== 'project_outcome' || (run.jobId && result?.jobId && run.jobId !== result.jobId)) return;
+        const patch = projectOutcomeCompletion(result);
+        if (needsClarification) {
+            patch.status = 'blocked'; patch.stage = 'clarification'; patch.retrySafe = false;
+        }
+        await store.getState().update(patch);
+    } catch (error) {
+        console.error('[Workflow] could not checkpoint the clarified project task:', error);
+    }
 }
 
 /**
@@ -144,6 +171,7 @@ const workflowMachine = createMachine({
     initial: 'idle',
     context: {
         userPrompt: '',
+        resumeProjectOutcomeId: null,
         currentJobId: null,
         lastResult: null,
         initialHistoryLen: 0
@@ -160,6 +188,7 @@ const workflowMachine = createMachine({
                         console.log('[Workflow] Starting new job:', event.prompt);
                         useAIStore.getState().setIsAnalyzing(true);
                         context.userPrompt = event.prompt;
+                        context.resumeProjectOutcomeId = event.resumeProjectOutcomeId || null;
                         context.initialHistoryLen = useTimelineStore.getState().past.length;
                         context.preJobFacts = timelineFacts(useTimelineStore.getState());
                         context.wasPlaying = useTimelineStore.getState().isPlaying;
@@ -171,7 +200,7 @@ const workflowMachine = createMachine({
         processing: {
             invoke: {
                 src: fromPromise(async ({ input }) => {
-                    const { userPrompt } = input;
+                    const { userPrompt, resumeProjectOutcomeId } = input;
                     console.log('[Workflow] Processing via EditJobManager...');
 
                     // R91: Auto mode runs the editing style's whole playbook
@@ -184,13 +213,119 @@ const workflowMachine = createMachine({
                     const auto = !isQuestion(userPrompt)
                         && (editingMode === 'auto' || isReferenceGuidedEditRequest(userPrompt));
                     // Use the new pipeline
-                    const result = await measureAICommand(auto ? 'auto' : 'prompt',
-                        () => (auto ? runAutopilot(userPrompt) : editJobManager.processEditRequest(userPrompt)));
+                    const outcomeTracked = !isQuestion(userPrompt);
+                    const result = await measureAICommand(auto ? 'auto' : 'prompt', async () => {
+                        if (!outcomeTracked) return auto ? runAutopilot(userPrompt) : editJobManager.processEditRequest(userPrompt);
+                        const { default: outcomeStore } = await import('../store/useProjectOutcomeRunStore.js');
+                        const projectId = useTimelineStore.getState().projectId;
+                        let taskStart;
+                        if (resumeProjectOutcomeId) {
+                            const savedRun = outcomeStore.getState().run;
+                            if (savedRun?.id !== resumeProjectOutcomeId || !['blocked', 'interrupted'].includes(savedRun.status) || !savedRun.retrySafe) {
+                                return { success: false, message: 'This saved task is no longer safe to retry. Review the project and start a new request.' };
+                            }
+                            await outcomeStore.getState().update({ status: 'finding', stage: 'apply', progress: 0, stopReason: null,
+                                currentDomain: savedRun.currentDomain || 'editing', currentActivity: 'Retrying the saved request', retrySafe: false });
+                            taskStart = { ok: true, run: outcomeStore.getState().run };
+                        } else taskStart = await outcomeStore.getState().start(userPrompt, projectId);
+                        if (!taskStart?.ok || !taskStart.run?.id) {
+                            // The edit remains available when task persistence is
+                            // unavailable, but do not attach its events to a stale
+                            // task from a previously opened project.
+                            useAIStore.getState().addLog({
+                                id: `project-task-unsaved-${Date.now()}`,
+                                type: 'warning',
+                                message: `I couldn't save this task for progress tracking or recovery${taskStart?.error ? `: ${taskStart.error}` : '.'} I'll still try the edit, but this task may not be resumable if it stops.`,
+                                timestamp: new Date().toLocaleTimeString(),
+                            });
+                            return auto ? runAutopilot(userPrompt) : editJobManager.processEditRequest(userPrompt);
+                        }
+                        let writeChain = Promise.resolve();
+                        let observedJobId = null;
+                        let executionStarted = false;
+                        const startedAt = Date.now();
+                        const pendingActivities = new Map();
+                        let activityFlushTimer = null;
+                        let activityWriteChain = Promise.resolve();
+                        const flushActivities = () => {
+                            if (activityFlushTimer) { clearTimeout(activityFlushTimer); activityFlushTimer = null; }
+                            if (!pendingActivities.size) return activityWriteChain;
+                            const batch = [...pendingActivities.values()];
+                            pendingActivities.clear();
+                            activityWriteChain = activityWriteChain.then(async () => {
+                                const latest = outcomeStore.getState().run;
+                                if (!latest || latest.goal?.kind !== 'project_outcome') return;
+                                const activities = [...(latest.activities || [])];
+                                for (const item of batch) {
+                                    const at = activities.findIndex(existing => existing.key === item.key);
+                                    if (at >= 0) activities[at] = { ...activities[at], ...item };
+                                    else activities.push(item);
+                                }
+                                const currentActivity = batch[batch.length - 1];
+                                await outcomeStore.getState().update({ activities: activities.slice(-60), currentDomain: currentActivity.domain,
+                                    currentActivity: currentActivity.label || currentActivity.action || null, stage: 'apply' });
+                            });
+                            return activityWriteChain;
+                        };
+                        const unsubscribeEditSteps = EventBus.on(EVENT_TYPES.EDIT_STEP, (event = {}) => {
+                            if (!executionStarted || !event.jobId || !Number.isFinite(Number(event.index))) return;
+                            const normalizedAction = String(event.action || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+                            const key = `${event.jobId}:${event.index}`;
+                            const pending = pendingActivities.get(key);
+                            pendingActivities.set(key, {
+                                key, jobId: String(event.jobId), index: Number(event.index), action: normalizedAction,
+                                domain: activityDomain(event.action), label: String(event.label || normalizedAction || 'Working'),
+                                state: event.state || 'running', message: event.message || pending?.message || null,
+                                durationMs: Number.isFinite(Number(event.durationMs)) ? Number(event.durationMs) : pending?.durationMs || null,
+                            });
+                            if (!activityFlushTimer) activityFlushTimer = setTimeout(() => {
+                                flushActivities().catch(error => console.error('[Workflow] activity checkpoint failed:', error));
+                            }, 300);
+                        });
+                        const unsubscribe = useJobStore.subscribe((state) => {
+                            const jobs = Object.values(state.jobs || {});
+                            const job = jobs.find(candidate => candidate.userPrompt === userPrompt && candidate.createdAt >= startedAt);
+                            if (!job || job.id === observedJobId) {
+                                if (job) observedJobId = job.id;
+                            }
+                            if (!job) return;
+                            observedJobId = job.id;
+                            const stageByState = { IDLE: 'queued', PLANNING: 'plan', CLARIFYING: 'clarification', WAITING_APPROVAL: 'approval', EXECUTING: 'apply', VERIFYING: 'verify', DONE: 'complete', FAILED: 'blocked', TIMEOUT: 'blocked' };
+                            if (['EXECUTING', 'VERIFYING'].includes(job.state)) executionStarted = true;
+                            const patch = { stage: stageByState[job.state] || 'working', progress: job.progress || 0, jobId: job.id,
+                                plan: job.plan || null, intent: job.intent?.operation || null };
+                            if (['EXECUTING', 'VERIFYING'].includes(job.state)) patch.status = 'finding';
+                            else if (job.state === 'FAILED' || job.state === 'TIMEOUT') {
+                                patch.status = 'blocked'; patch.stopReason = job.error || 'The editing job stopped before completion.'; patch.retrySafe = false;
+                            }
+                            writeChain = writeChain.then(() => outcomeStore.getState().update(patch));
+                        });
+                        try {
+                            const output = await (auto ? runAutopilot(userPrompt) : editJobManager.processEditRequest(userPrompt));
+                            const patch = projectOutcomeCompletion(output, { auto });
+                            if (patch.status === 'blocked' && !output?.partialResult && !output?.success && !output?.requiresClarification) {
+                                patch.retrySafe = !executionStarted;
+                            }
+                            await flushActivities();
+                            await Promise.all([writeChain, activityWriteChain]);
+                            await outcomeStore.getState().update(patch);
+                            return output;
+                        } catch (error) {
+                            await flushActivities();
+                            await Promise.all([writeChain, activityWriteChain]);
+                            await outcomeStore.getState().update({ status: 'blocked', stage: 'blocked', stopReason: error.message || 'The request failed.', retrySafe: false });
+                            throw error;
+                        } finally {
+                            unsubscribe();
+                            unsubscribeEditSteps?.();
+                            if (activityFlushTimer) clearTimeout(activityFlushTimer);
+                        }
+                    });
 
                     console.log('[Workflow] Job completed:', result);
                     return result;
                 }),
-                input: ({ context }) => ({ userPrompt: context.userPrompt }),
+                input: ({ context }) => ({ userPrompt: context.userPrompt, resumeProjectOutcomeId: context.resumeProjectOutcomeId }),
                 onDone: [
                     {
                         target: 'clarifying',
@@ -198,6 +333,7 @@ const workflowMachine = createMachine({
                         actions: ({ context, event }) => {
                             console.log('[Workflow] Clarification required:', event.output.message);
                             context.lastResult = event.output;
+                            checkpointClarifiedProjectTask(event.output, true);
                             context.currentJobId = event.output.jobId;
 
                             // Emit first so any dialog subscriber can mount before the log appears
@@ -476,6 +612,7 @@ const workflowMachine = createMachine({
                         actions: ({ context, event }) => {
                             // Same success logic
                             context.lastResult = event.output;
+                            checkpointClarifiedProjectTask(event.output, false);
                             useAIStore.getState().setIsAnalyzing(false);
 
                             if (event.output.success) {
@@ -572,7 +709,7 @@ export class WorkflowController {
      * Process a user prompt through the full pipeline
      * @param {string} prompt - User's edit request
      */
-    processUserPrompt(prompt) {
+    processUserPrompt(prompt, { resumeProjectOutcomeId = null } = {}) {
         if (!prompt || prompt.trim() === '') {
             console.warn('[Workflow] Empty prompt ignored');
             return;
@@ -614,13 +751,13 @@ export class WorkflowController {
         // criteria, whose plan waits for approval in the Shorts tab. Normal
         // mode on desktop only (the run UI is not on mobile yet, and Auto mode
         // keeps running its own playbook).
-        const goal = this._shortsGoalFor(prompt);
+        const goal = resumeProjectOutcomeId ? null : this._shortsGoalFor(prompt);
         if (goal) {
             this._startShortsRun(goal);
             return;
         }
 
-        this.actor.send({ type: 'START', prompt: prompt.trim() });
+        this.actor.send({ type: 'START', prompt: prompt.trim(), resumeProjectOutcomeId });
     }
 
     /** The shorts goal a prompt asks for, or null when it should run as a normal edit. */
@@ -684,13 +821,69 @@ export class WorkflowController {
      * @param {object} answers - Map of parameter keys to values
      */
     submitClarification(answers) {
+        EventBus.emit(EVENT_TYPES.CLARIFICATION_PROVIDED, {});
         if (this.getState() !== 'clarifying') {
             console.warn('[Workflow] Not in clarifying state, ignoring answers');
             return;
         }
         useAIStore.getState().clearClarificationLogs();
-        EventBus.emit(EVENT_TYPES.CLARIFICATION_PROVIDED, {});
+        const run = import('../store/useProjectOutcomeRunStore.js').then(({ default: store }) => {
+            const current = store.getState().run;
+            if (current?.status === 'blocked' && current.stage === 'clarification') {
+                return store.getState().update({ status: 'finding', stage: 'apply', stopReason: null, retrySafe: false });
+            }
+            return null;
+        }).catch(error => console.error('[Workflow] could not resume the persisted project task:', error));
+        void run;
         this.actor.send({ type: 'RESUME', answers });
+    }
+
+    /** Resume only the commands left by the verified-edit executor. */
+    async resumeBlockedProjectOutcome() {
+        const [{ default: outcomeStore }, { getResumableJob }, { VideoEditorTools }] = await Promise.all([
+            import('../store/useProjectOutcomeRunStore.js'),
+            import('./longFormJobMemory.js'),
+            import('./VideoEditorTools.js'),
+        ]);
+        const store = outcomeStore.getState();
+        const run = store.run;
+        const projectId = useTimelineStore.getState().projectId;
+        if (!run || run.projectId !== projectId || !['blocked', 'interrupted'].includes(run.status)
+            || run.stage === 'clarification') {
+            return { success: false, message: 'There is no saved edit step to resume for this project.' };
+        }
+
+        if (!getResumableJob(projectId) && run.retrySafe) {
+            this.processUserPrompt(run.goal.request, { resumeProjectOutcomeId: run.id });
+            return { success: true, message: 'Retrying the saved request from its persisted task.' };
+        }
+        if (!getResumableJob(projectId)) return { success: false, message: 'This task may have already changed the timeline. Review it before continuing.' };
+
+        await store.update({ status: 'finding', stage: 'apply', progress: Math.max(1, run.progress || 0),
+            stopReason: null, retrySafe: false, currentDomain: 'editing', currentActivity: 'Resuming the remaining edit steps' });
+        const unsubscribe = EventBus.on(EVENT_TYPES.EDIT_STEP, event => {
+            if (!event?.jobId || !Number.isFinite(Number(event.index))) return;
+            outcomeStore.getState().recordActivity({ ...event, domain: activityDomain(event.action) })
+                .catch(error => console.error('[Workflow] resumed edit activity checkpoint failed:', error));
+        });
+        try {
+            const result = await new VideoEditorTools().resumeFailedJob();
+            const latest = outcomeStore.getState().run;
+            if (!latest || latest.id !== run.id) return result;
+            await outcomeStore.getState().update(result?.success
+                ? { status: 'done', stage: 'complete', progress: 100, currentActivity: null,
+                    result: { message: result.message || null, operation: 'resume_failed_job' }, stopReason: null, retrySafe: false }
+                : { status: 'blocked', stage: 'blocked', currentActivity: null,
+                    stopReason: result?.message || 'The remaining edit steps could not be resumed.', retrySafe: false });
+            return result;
+        } catch (error) {
+            const latest = outcomeStore.getState().run;
+            if (latest?.id === run.id) await outcomeStore.getState().update({ status: 'blocked', stage: 'blocked',
+                currentActivity: null, stopReason: error.message || 'The remaining edit steps could not be resumed.', retrySafe: false });
+            return { success: false, message: error.message || 'The remaining edit steps could not be resumed.' };
+        } finally {
+            unsubscribe();
+        }
     }
 
     /**

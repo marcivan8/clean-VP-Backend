@@ -20,6 +20,66 @@ const EXPENSIVE = new Set([
     'macro_multicam', 'apply_style_recipe'
 ]);
 
+export const PLATFORM_AGENT_DOMAINS = Object.freeze(['editing', 'media', 'audio', 'motion', 'design_studio', 'export', 'planner', 'publishing', 'account']);
+
+const MEDIA_TOOLS = new Set([
+    'search_uploaded_assets', 'search_assets', 'fetch_stock_broll', 'place_contextual_broll',
+    'locate_visual_targets', 'identify_quotable_moments',
+]);
+const AUDIO_TOOLS = new Set([
+    'silence_removal', 'remove_filler_words', 'denoise_audio', 'normalize_audio',
+    'sync_clips_to_beat', 'sync_audio_tracks', 'align_audio_waveform', 'add_sfx', 'export_audio',
+]);
+const MOTION_TOOLS = new Set([
+    'design_scene', 'open_design_studio', 'add_motion_component', 'compose_motion',
+    'apply_motion_effect_stack', 'apply_motion_expression', 'set_track_matte',
+    'set_layer_parent', 'set_vector_trim', 'apply_aesthetic_preset',
+]);
+
+/** Assign a declared tool to the platform area whose outcome it advances. */
+export function domainForTool(name) {
+    const id = String(name || '').toLowerCase();
+    if (/design_(copilot|studio|project)|designstudio/.test(id)) return 'design_studio';
+    if (/publish|schedule|post_to|social_post/.test(id)) return 'publishing';
+    if (/planner|calendar|analytics/.test(id)) return 'planner';
+    if (/export|download|render/.test(id)) return 'export';
+    if (MEDIA_TOOLS.has(id)) return 'media';
+    if (AUDIO_TOOLS.has(id)) return 'audio';
+    if (MOTION_TOOLS.has(id) || /motion|scene|layout|transition|template|lut|preset|zoom|caption|text_overlay|keyword/.test(id)) return 'motion';
+    if (/account|billing|subscription|upgrade|purchase|checkout/.test(id)) return 'account';
+    return 'editing';
+}
+
+/** Explicit human gates for effects that leave the app or spend money. */
+export function approvalForTool(name) {
+    const id = String(name || '').toLowerCase();
+    if (/publish|schedule|post_to|social_post/.test(id)) return 'publish';
+    if (/buy|purchase|checkout|charge|subscribe|upgrade_plan/.test(id)) return 'spend';
+    return null;
+}
+
+/** A small reusable gate for goal executors. */
+export function checkToolApproval(name, approvals = {}) {
+    const required = approvalForTool(name);
+    if (!required || approvals[required] === true) return { ok: true, required };
+    return {
+        ok: false,
+        required,
+        reason: required === 'publish'
+            ? 'Show the destination, content, and timing and ask the user to approve before publishing.'
+            : 'Show the charge and ask the user to approve before spending money.',
+    };
+}
+
+/** Check an approval receipt supplied by trusted UI code, never by a model action. */
+export function checkToolApprovalReceipt(name, receipt = null) {
+    const required = approvalForTool(name);
+    if (!required) return { ok: true, required: null };
+    const valid = receipt?.kind === required && receipt?.decision === 'approved'
+        && receipt?.action === name && receipt?.confirmedByUser === true;
+    return checkToolApproval(name, valid ? { [required]: true } : {});
+}
+
 /** Attach a machine-readable execution contract to every callable tool. */
 export function describeToolCapabilities(definitions = []) {
     return definitions.map(definition => {
@@ -131,8 +191,10 @@ export function describeToolCapabilities(definitions = []) {
         }
 
         const params = definition.parameters || {};
+        const approval = approvalForTool(name);
         return {
             name,
+            domain: domainForTool(name),
             description: definition.description || '',
             inputs: params,
             preconditions,
@@ -140,6 +202,8 @@ export function describeToolCapabilities(definitions = []) {
             cost: NETWORK.has(name) ? 'network' : EXPENSIVE.has(name) ? 'analysis_or_compute' : analysis ? 'analysis' : 'local',
             verification,
             mutatesProject: !readOnly,
+            approval,
+            requiresApproval: approval !== null,
         };
     });
 }

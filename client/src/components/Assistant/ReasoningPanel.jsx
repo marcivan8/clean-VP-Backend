@@ -20,6 +20,7 @@ import ChatComposer from './ChatComposer.jsx';
 import { withAssistantDocuments } from './assistantDocuments.js';
 import { withAssistantMedia } from './assistantDocuments.js';
 import RokaWorkingIndicator from './RokaWorkingIndicator.jsx';
+import AgentRunPresence from './AgentRunPresence.jsx';
 
 
 // --- Sub-components ---
@@ -339,13 +340,8 @@ const AgentPlanCard = ({ suggestion, onAccept, onReject }) => {
                 <div className="flex gap-2">
                     <button
                         onClick={() => onAccept(suggestion)}
-                        className="flex-1 text-xs py-1.5 rounded-md transition-all font-semibold flex items-center justify-center gap-1"
-                        style={{
-                            background: 'linear-gradient(135deg, var(--accent), var(--violet))',
-                            color: '#fff',
-                            border: 'none',
-                            boxShadow: '0 2px 12px color-mix(in oklch, var(--accent) 15%, transparent)',
-                        }}
+                        className="vl-action-primary flex-1"
+                        style={{ minHeight: 38, padding: '0 12px', fontSize: 12 }}
                     >
                         <Check className="w-3 h-3" /> {t('assistant.approvePlan')}
                     </button>
@@ -1123,6 +1119,8 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
                 {proxying.map(asset => (
                     <UploadStatusCard key={asset.id} asset={asset} />
                 ))}
+
+                <AgentRunPresence />
 
                 {/* Empty state with contextual suggestion + quick chips */}
                 {isEmpty && proxying.length === 0 && (

@@ -2633,6 +2633,20 @@ export class MediaExecutionEngine {
             // main edit is not changed.
             case 'repurpose_shorts': {
                 const st = useTimelineStore.getState();
+                // A goal run may resume after the picker created shorts but
+                // before its checkpoint was persisted. Reuse those results
+                // instead of generating a duplicate set on retry.
+                const runId = typeof args.runId === 'string' ? args.runId : null;
+                const existingRunShorts = runId
+                    ? (st.shorts || []).filter(short => short?.runId === runId)
+                    : [];
+                if (existingRunShorts.length) {
+                    return {
+                        action, success: true,
+                        message: `Reused ${existingRunShorts.length} short(s) already found for this run.`,
+                        details: { count: existingRunShorts.length, shortIds: existingRunShorts.map(short => short.id), resumed: true },
+                    };
+                }
                 // A copy: the fallbacks below must never push into the store's array.
                 let words = Array.isArray(st.captions) ? [...st.captions] : [];
 
@@ -2742,6 +2756,7 @@ export class MediaExecutionEngine {
                 const now = Date.now();
                 const shorts = found.map((f, i) => ({
                     id: `short-${now.toString(36)}-${i}`,
+                    ...(runId ? { runId } : {}),
                     platform: f.platform,
                     start: Math.round(f.start * 100) / 100,
                     end: Math.round(f.end * 100) / 100,

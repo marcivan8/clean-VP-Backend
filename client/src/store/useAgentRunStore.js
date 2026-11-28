@@ -23,7 +23,7 @@ import { create } from 'zustand';
 import useTimelineStore from './useTimelineStore';
 import { GOAL_KINDS, createGoal, postsAfterFinish, POST_PROVIDER } from '../agent/runs/goalContract.js';
 import { STATUS, RUNNING, TERMINAL, createRun, applyRunEvent, pendingFinish, pendingPosts, overBudget } from '../agent/runs/runState.js';
-import { createRunRemote, saveRunRemote, latestRunRemote, runHistoryRemote, resetLearningRemote } from '../agent/runs/runsApi.js';
+import { createRunRemote, saveRunRemote, latestRunRemote, getRunRemote, runHistoryRemote, resetLearningRemote } from '../agent/runs/runsApi.js';
 import { learnFromRuns, applyLearning, learnedSummary, pickWithLearning, factsOfShort } from '../agent/runs/runLearning.js';
 import { enterAgentStep, leaveAgentStep } from '../agent/runs/agentRunContext.js';
 import { putFinishedShort, getFinishedShort } from '../agent/finishedShortCache.js';
@@ -129,25 +129,47 @@ const useAgentRunStore = create((set, get) => ({
         if (!projectId || get().loadedFor === projectId) return;
         set({ loadedFor: projectId });
         if (get().run?.projectId === projectId) return;
-        const res = await latestRunRemote(projectId);
-        if (!res.ok || !res.run || get().run) return;
-        let run = res.run;
+        const [shortsRes, postRes] = await Promise.all([
+            latestRunRemote(projectId, 'shorts'), latestRunRemote(projectId, 'post_export'),
+        ]);
+        const run = [shortsRes, postRes].filter(result => result.ok && result.run)
+            .map(result => result.run).sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))[0];
+        if (!run || get().run) return;
+        let restored = run;
         // A step that was running when the page closed did not finish.
-        if (RUNNING.includes(run.status)) {
-            const r = applyRunEvent(run, { type: 'interrupt' });
-            if (r.ok) run = r.run;
-            set({ run });
+        if (RUNNING.includes(restored.status)) {
+            const r = applyRunEvent(restored, { type: 'interrupt' });
+            if (r.ok) restored = r.run;
+            set({ run: restored });
             await get()._save();
             return;
         }
-        set({ run });
+        set({ run: restored });
+    },
+
+    /** Load a Planner task from its persisted id so a blocked post can resume after navigation. */
+    loadRunById: async (id) => {
+        if (!id || get().run?.id === id) return { ok: !!get().run };
+        const res = await getRunRemote(id);
+        if (!res.ok || !res.run) return { ok: false, error: res.error || 'The saved ROKA task could not be reopened.' };
+        let run = res.run;
+        if (RUNNING.includes(run.status)) {
+            const interrupted = applyRunEvent(run, { type: 'interrupt' });
+            if (interrupted.ok) {
+                run = interrupted.run;
+                set({ run, saved: false });
+                await get()._save();
+            }
+        }
+        set({ run, error: null });
+        return { ok: true, run };
     },
 
     /**
      * Propose a plan. Nothing happens until it is approved.
      * Pass a ready goal (from goalParser, i.e. a typed request) or plain params.
      */
-    start: async ({ goal = null, kind = GOAL_KINDS.SHORTS_FROM_LONG_VIDEO, count, platforms, finish } = {}) => {
+    start: async ({ goal = null, kind = GOAL_KINDS.SHORTS_FROM_LONG_VIDEO, count, platforms, finish, projectId: projectIdOverride } = {}) => {
         const existing = get().run;
         if (existing && !TERMINAL.includes(existing.status)) {
             set({ error: 'A run is already in progress. Stop it first.' });
@@ -166,10 +188,11 @@ const useAgentRunStore = create((set, get) => ({
             const targets = connected.length ? connected : Object.keys(POST_PROVIDER).filter(p => POST_PROVIDER[p]);
             built.goal = { ...built.goal, params: { ...built.goal.params, platforms: targets } };
         }
-        const projectId = useTimelineStore.getState().projectId || null;
+        const projectId = projectIdOverride !== undefined ? (projectIdOverride || null) : (useTimelineStore.getState().projectId || null);
         let run = createRun(built.goal, { projectId });
         // R180: what earlier runs taught, for what this request left open.
         try {
+            if (built.goal.kind !== GOAL_KINDS.POST_EXPORT) {
             const [history, analytics] = await Promise.all([runHistoryRemote(), fetchAnalyticsPosts()]);
             const learned = learnFromRuns(history.runs, analytics);
             const { plan, adjusted } = applyLearning(built.goal, learned);
@@ -178,13 +201,19 @@ const useAgentRunStore = create((set, get) => ({
                 const r = applyRunEvent(run, { type: 'apply_learning', learned: summary, plan });
                 if (r.ok) run = r.run;
             }
+            }
         } catch (err) {
             console.warn('[agentRun] learning skipped:', err?.message);
         }
-        const res = projectId ? await createRunRemote(run) : { ok: false, error: 'Save the project first to keep this run.' };
+        const independentExportGoal = built.goal.kind === GOAL_KINDS.POST_EXPORT;
+        const res = projectId || independentExportGoal ? await createRunRemote(run) : { ok: false, error: 'Save the project first to keep this run.' };
         if (!res.ok && res.code === 'AGENT_MONTHLY_BUDGET') {
             set({ run: null, error: res.error });
             return { ok: false };
+        }
+        if (independentExportGoal && (!res.ok || !res.run?.id)) {
+            set({ run: null, saved: false, saveError: res.error || 'This Planner task could not be saved for recovery.', error: res.error || 'This Planner task could not be saved for recovery.' });
+            return { ok: false, error: res.error || 'This Planner task could not be saved for recovery.' };
         }
         set({ run, error: null, saved: false });
         if (res.ok && res.run?.id) {
@@ -203,8 +232,52 @@ const useAgentRunStore = create((set, get) => ({
 
     approvePlan: async (edits = {}, reason = '') => {
         const res = await get()._apply({ type: 'approve_plan', plan: edits, reason });
-        if (res.ok) await get()._runFind();
+        if (res.ok && get().run?.goal?.kind !== GOAL_KINDS.POST_EXPORT) await get()._runFind();
         return res;
+    },
+
+    /** Begin a persisted Planner task for one already-uploaded cloud export. */
+    startExportPost: async ({ sourceId, projectId = null, provider, request = '' } = {}) => {
+        const built = createGoal(GOAL_KINDS.POST_EXPORT, { sourceId, provider, request });
+        if (!built.ok) return { ok: false, error: built.error };
+        const started = await get().start({ goal: built.goal, projectId });
+        if (!started.ok) return started;
+        const approved = await get()._apply({ type: 'approve_plan', reason: 'User asked ROKA to prepare this post.' });
+        return approved.ok ? { ok: true, run: get().run } : approved;
+    },
+
+    /** Persist the generated draft before showing the schedule approval control. */
+    recordExportPostDraft: async ({ provider, sourceId, title, caption, scheduledAt } = {}) => {
+        const run = get().run;
+        if (run?.goal?.kind !== GOAL_KINDS.POST_EXPORT || run.status !== STATUS.PREPARING_POSTS
+            || sourceId !== run.goal.params?.sourceId || provider !== run.goal.params?.provider) return { ok: false, error: 'This post draft no longer matches the active ROKA task.' };
+        return get()._apply({ type: 'posts_prepared', note: 'ROKA drafted one post for review.', posts: [{
+            key: 'export-post', shortId: sourceId, platform: provider === 'youtube' ? 'shorts' : 'reels', provider,
+            title: String(title || '').slice(0, 100), caption: String(caption || '').slice(0, 2200),
+            scheduledAt, copyFromAI: true,
+        }] });
+    },
+
+    failExportPost: async (error) => {
+        const run = get().run;
+        if (run?.goal?.kind !== GOAL_KINDS.POST_EXPORT) return { ok: false };
+        if (run.status === STATUS.PREPARING_POSTS || run.status === STATUS.POSTING) {
+            if (run.status === STATUS.POSTING) return get().finishExportPost(null, error);
+            return get()._apply({ type: 'step_failed', error: error || 'ROKA could not prepare the post.' });
+        }
+        return { ok: false };
+    },
+
+    /** Mark the one existing-export post after the SocialPublisher's explicit Schedule click. */
+    finishExportPost: async (publication, error = null) => {
+        const run = get().run;
+        if (run?.goal?.kind !== GOAL_KINDS.POST_EXPORT || run.status !== STATUS.POSTING) return { ok: false, error: 'There is no approved export post to finish.' };
+        const key = run.posts.find(post => !post.skip)?.key;
+        if (!key) return { ok: false, error: 'The approved post draft is missing.' };
+        const result = await get()._apply({ type: 'post_result', key,
+            ...(publication?.id ? { publicationId: publication.id } : { error: error || 'Scheduling did not complete.' }) });
+        if (!result.ok) return result;
+        return get()._apply({ type: 'posting_done' });
     },
 
     rejectPlan: (reason = '') => get()._apply({ type: 'reject_plan', reason }),
@@ -256,7 +329,8 @@ const useAgentRunStore = create((set, get) => ({
     /** The one approval of the whole schedule: every post, its time and copy. */
     approveSchedule: async (posts, reason = '') => {
         const res = await get()._apply({ type: 'approve_schedule', posts, reason });
-        if (res.ok) await get()._runPost();
+        if (res.ok && !get().saved) return { ok: false, error: get().saveError || 'The approved schedule could not be saved. Nothing was sent.' };
+        if (res.ok && get().run?.goal?.kind !== GOAL_KINDS.POST_EXPORT) await get()._runPost();
         return res;
     },
 
@@ -267,9 +341,9 @@ const useAgentRunStore = create((set, get) => ({
         if (!res.ok) return res;
         if (get().run.status === STATUS.FINDING) await get()._runFind();
         else if (get().run.status === STATUS.FINISHING) await get()._runFinish();
-        else if (get().run.status === STATUS.PREPARING_POSTS) await get()._runPreparePosts();
-        else if (get().run.status === STATUS.POSTING) await get()._runPost();
-        if (get().run?.status === STATUS.PREPARING_POSTS) await get()._runPreparePosts();
+        else if (get().run.status === STATUS.PREPARING_POSTS && get().run.goal?.kind !== GOAL_KINDS.POST_EXPORT) await get()._runPreparePosts();
+        else if (get().run.status === STATUS.POSTING && get().run.goal?.kind !== GOAL_KINDS.POST_EXPORT) await get()._runPost();
+        if (get().run?.status === STATUS.PREPARING_POSTS && get().run.goal?.kind !== GOAL_KINDS.POST_EXPORT) await get()._runPreparePosts();
         return res;
     },
 
@@ -287,7 +361,7 @@ const useAgentRunStore = create((set, get) => ({
             const execution = await mediaExecutionEngine.execute([{
                 engine: 'STORE',
                 action: 'repurpose_shorts',
-                args: { count: run.plan.count + (run.learned?.usable ? LEARNING_EXTRA : 0), platforms: run.plan.platforms, maxSeconds: run.plan.maxSeconds || null, brief: run.goal.request || '' },
+                args: { count: run.plan.count + (run.learned?.usable ? LEARNING_EXTRA : 0), platforms: run.plan.platforms, maxSeconds: run.plan.maxSeconds || null, brief: run.goal.request || '', runId: run.id },
                 meta: { source_step_id: 'find', description: 'Find shorts for an agent run' },
             }]);
             if (get().run?.status !== STATUS.FINDING) return; // stopped meanwhile
@@ -296,7 +370,7 @@ const useAgentRunStore = create((set, get) => ({
                 await get()._apply({ type: 'step_failed', error: result.message || execution?.error || 'No shorts could be found.' });
                 return;
             }
-            let shorts = useTimelineStore.getState().shorts || [];
+            let shorts = (useTimelineStore.getState().shorts || []).filter(short => short?.runId === run.id);
             const tl = useTimelineStore.getState();
             // R180: with learning, a couple of extra candidates were found;
             // keep the planned number, ranked by the picker plus what you keep.
@@ -423,8 +497,14 @@ const useAgentRunStore = create((set, get) => ({
             let existing = [];
             try {
                 const res = await authFetch('/api/social/publications');
-                if (res.ok) existing = (await readJson(res)).publications || [];
-            } catch (err) { console.warn('[agentRun] could not read existing publications:', err?.message); }
+                if (!res.ok) throw new Error(`publication lookup ${res.status}`);
+                existing = (await readJson(res)).publications || [];
+            } catch (err) {
+                // This lookup prevents a retry from duplicating a post when
+                // the previous request succeeded but its run checkpoint did
+                // not reach storage. Fail closed until we can verify.
+                throw new Error(`Could not check for posts already scheduled. Retry when the Planner is reachable. (${err?.message || 'lookup failed'})`);
+            }
             const { opts } = finishOptsFor(run, useTimelineStore.getState());
             for (const post of pendingPosts(run)) {
                 if (get().run?.status !== STATUS.POSTING) return; // stopped meanwhile

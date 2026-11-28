@@ -23,10 +23,13 @@ export const EFFECT = Object.freeze({
 });
 
 export const GOAL_KINDS = Object.freeze({
+    PROJECT_OUTCOME: 'project_outcome',
     SHORTS_FROM_LONG_VIDEO: 'shorts_from_long_video',
     // R179: the same shorts, then exported and scheduled on the user's
     // connected accounts after ONE explicit approval of the whole schedule.
     SHORTS_TO_POSTS: 'shorts_to_posts',
+    // Planner workflow for an export that already exists in cloud storage.
+    POST_EXPORT: 'post_export',
 });
 
 /** Where a short of each platform profile can be posted, or null when posting is not supported. */
@@ -42,6 +45,16 @@ export const POST_CAPTION_MAX = 2200;
  * step waits for BEFORE it runs.
  */
 export const CAPABILITY_CONTRACT = Object.freeze({
+    [GOAL_KINDS.PROJECT_OUTCOME]: Object.freeze({
+        label: 'Complete a project task', stopAt: 'verified',
+        steps: Object.freeze([
+            Object.freeze({ id: 'understand', effect: EFFECT.READ, approval: null, label: 'Understand the request and project' }),
+            Object.freeze({ id: 'plan', effect: EFFECT.READ, approval: null, label: 'Plan the work' }),
+            Object.freeze({ id: 'apply', effect: EFFECT.PROJECT, approval: 'plan', label: 'Apply the approved project changes' }),
+            Object.freeze({ id: 'verify', effect: EFFECT.READ, approval: null, label: 'Verify the outcome' }),
+        ]),
+        refused: Object.freeze(['publish', 'schedule_post', 'purchase', 'subscribe']),
+    }),
     [GOAL_KINDS.SHORTS_FROM_LONG_VIDEO]: Object.freeze({
         label: 'Turn this video into shorts',
         stopAt: 'finished',
@@ -72,6 +85,15 @@ export const CAPABILITY_CONTRACT = Object.freeze({
         // Never "publish now": every post goes out at an approved time and can
         // still be cancelled from the Planner until then.
         refused: Object.freeze(['publish_now', 'edit_main_timeline']),
+    }),
+    [GOAL_KINDS.POST_EXPORT]: Object.freeze({
+        label: 'Prepare and schedule an existing export', stopAt: 'scheduled',
+        steps: Object.freeze([
+            Object.freeze({ id: 'plan', effect: EFFECT.READ, approval: null, label: 'Understand the post request' }),
+            Object.freeze({ id: 'prepare_posts', effect: EFFECT.READ, approval: 'plan', label: 'Write and review the post copy' }),
+            Object.freeze({ id: 'post', effect: EFFECT.OUTWARD, approval: 'schedule', label: 'Schedule the approved post' }),
+        ]),
+        refused: Object.freeze(['publish_now', 'purchase', 'subscribe', 'edit_main_timeline']),
     }),
 });
 
@@ -152,6 +174,21 @@ function cleanCriteria(c = {}, params) {
 export function createGoal(kind, params = {}) {
     const contract = contractFor(kind);
     if (!contract) return { ok: false, error: `Unknown goal "${kind}".` };
+    if (kind === GOAL_KINDS.PROJECT_OUTCOME) {
+        const request = typeof params.request === 'string' ? params.request.trim().slice(0, 1200) : '';
+        if (!request) return { ok: false, error: 'A project request is required.' };
+        return { ok: true, goal: { kind, label: contract.label, stopAt: contract.stopAt, request, params: {}, criteria: {} } };
+    }
+    if (kind === GOAL_KINDS.POST_EXPORT) {
+        const sourceId = typeof params.sourceId === 'string' ? params.sourceId.trim().slice(0, 500) : '';
+        const provider = ['youtube', 'instagram'].includes(params.provider) ? params.provider : null;
+        if (!sourceId || !provider) return { ok: false, error: 'Choose a cloud export and a supported publishing destination.' };
+        return { ok: true, goal: {
+            kind, label: contract.label, stopAt: contract.stopAt,
+            request: typeof params.request === 'string' ? params.request.trim().slice(0, 500) : null,
+            params: { sourceId, provider }, criteria: { scheduled: true, provider },
+        } };
+    }
     const count = Math.max(1, Math.min(MAX_SHORTS, Math.round(Number(params.count) || 3)));
     const platforms = (Array.isArray(params.platforms) ? params.platforms : [])
         .filter((p, i, a) => PLATFORMS.includes(p) && a.indexOf(p) === i);

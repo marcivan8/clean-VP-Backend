@@ -53,7 +53,8 @@ function formatNote(provider, format, t) {
     return null;
 }
 
-export default function SocialPublisher({ short, mediaUrl, editContext, sourceId, defaultTitle, video, onScheduled }) {
+export default function SocialPublisher({ short, mediaUrl, editContext, sourceId, defaultTitle, video, onScheduled,
+    rokaSourceId, rokaDraft = null, onRokaStarted, onRokaPrepared, beforeSubmit, onGoalScheduled, onGoalFailure, allowPublishNow = true }) {
     const { t } = useTranslation('editor');
     const sourceKey = sourceId || short?.id || null;
     const format = useMemo(() => postFormat(video), [video]);
@@ -63,6 +64,8 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
     const [title, setTitle] = useState(short?.title || defaultTitle || '');
     const [caption, setCaption] = useState(short?.description || '');
     const [context, setContext] = useState(short?.description || short?.title || defaultTitle || '');
+    const [rokaRequest, setRokaRequest] = useState('');
+    const [rokaGoalActive, setRokaGoalActive] = useState(false);
     const [scheduledAt, setScheduledAt] = useState(() => localInputValue(new Date(Date.now() + 60 * 60_000)));
     const [busy, setBusy] = useState('');
     const [message, setMessage] = useState(null);
@@ -97,6 +100,22 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
     }, []);
 
     useEffect(() => {
+        if (!rokaDraft) return;
+        setRokaGoalActive(rokaDraft.status === 'awaiting_schedule_approval' || rokaDraft.status === 'posting'
+            || (['blocked', 'interrupted'].includes(rokaDraft.status) && rokaDraft.resumeFrom === 'post'));
+        setProvider(rokaDraft.provider || 'youtube');
+        setTitle(rokaDraft.title || '');
+        setCaption(rokaDraft.caption || '');
+        if (rokaDraft.scheduledAt && Number.isFinite(Date.parse(rokaDraft.scheduledAt))) setScheduledAt(localInputValue(new Date(rokaDraft.scheduledAt)));
+        setRokaRequest(rokaDraft.request || '');
+        setMessage(rokaDraft.stopReason ? { type: 'error', text: rokaDraft.stopReason } : { type: 'ok', text: rokaDraft.status === 'awaiting_schedule_approval'
+            ? t('socialPublisher.rokaResumeReview', 'Saved ROKA draft restored. Review the copy and schedule; nothing is sent until you approve.')
+            : rokaDraft.resumeFrom === 'prepare_posts'
+                ? t('socialPublisher.rokaResumePreparation', 'ROKA restored the interrupted preparation. Resume it to draft the post again.')
+                : t('socialPublisher.rokaResumePost', 'ROKA restored this blocked schedule. Retry only after the original approved details are still correct.') });
+    }, [rokaDraft]);
+
+    useEffect(() => {
         const timer = setInterval(() => { load().catch(err => console.warn('[SocialPublisher] refresh failed:', err.message)); }, 60_000);
         return () => clearInterval(timer);
     }, [load]);
@@ -114,17 +133,47 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
         }
     };
 
-    const generate = async () => {
-        setBusy('generate'); setMessage(null);
+    const generate = async ({ goalRequest = '' } = {}) => {
+        setBusy(goalRequest ? 'roka' : 'generate'); setMessage(null);
         try {
+            const requestedContext = [context.trim(), goalRequest.trim() ? `ROKA post direction: ${goalRequest.trim()}` : ''].filter(Boolean).join('\n\n');
             const response = await authFetch('/api/social/copy/generate', {
-                method: 'POST', body: JSON.stringify({ provider, title, context, language: navigator.language || 'English' }),
+                method: 'POST', body: JSON.stringify({ provider, title, context: requestedContext, language: navigator.language || 'English' }),
             });
             const body = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(body.error || 'COPY_GENERATION_FAILED');
-            setTitle(body.title || title); setCaption(body.caption || '');
-        } catch (err) { setMessage({ type: 'error', text: err.message }); }
+            const nextTitle = body.title || title;
+            const nextCaption = body.caption || '';
+            setTitle(nextTitle); setCaption(nextCaption);
+            if (goalRequest) {
+                const result = await onRokaPrepared?.({ provider, sourceId: rokaSourceId || sourceKey, title: nextTitle, caption: nextCaption, scheduledAt, request: goalRequest });
+                if (result && !result.ok) throw new Error(result.error || 'The ROKA draft could not be saved for review.');
+                setMessage({ type: 'ok', text: t('socialPublisher.rokaDraftReady', 'ROKA drafted the post. Review the copy and schedule below; nothing is sent until you approve it.') });
+            }
+        } catch (err) {
+            if (goalRequest) { setRokaGoalActive(false); await onGoalFailure?.(err.message); }
+            setMessage({ type: 'error', text: err.message });
+        }
         finally { setBusy(''); }
+    };
+
+    const prepareWithRoka = async () => {
+        if (!rokaRequest.trim()) {
+            setMessage({ type: 'error', text: t('socialPublisher.rokaRequestRequired', 'Tell ROKA how you want this post prepared first.') });
+            return;
+        }
+        setBusy('roka'); setMessage(null);
+        try {
+            const started = await onRokaStarted?.({ sourceId: rokaSourceId || sourceKey, provider, request: rokaRequest.trim() });
+            if (!started?.ok) throw new Error(started?.error || t('socialPublisher.rokaStartFailed', 'ROKA could not save this posting task.'));
+            setRokaGoalActive(true);
+            await generate({ goalRequest: rokaRequest });
+        } catch (err) {
+            setRokaGoalActive(false);
+            if (rokaGoalActive) await onGoalFailure?.(err.message);
+            setMessage({ type: 'error', text: err.message });
+            setBusy('');
+        }
     };
 
     const submit = async (publishNow) => {
@@ -134,6 +183,9 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
         }
         setBusy(publishNow ? 'now' : 'schedule'); setMessage(null);
         try {
+            if (rokaGoalActive && publishNow) throw new Error(t('socialPublisher.rokaScheduleOnly', 'ROKA needs you to review a scheduled time. Choose a time and press Schedule.'));
+            const gate = await beforeSubmit?.({ provider, title, caption, scheduledAt, publishNow, sourceId: rokaSourceId || sourceKey });
+            if (gate && !gate.ok) throw new Error(gate.error || 'Review and approve the exact post before scheduling.');
             const response = await authFetch('/api/social/publications', {
                 method: 'POST',
                 body: JSON.stringify({
@@ -148,8 +200,13 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
                 : t('socialPublisher.scheduled', 'Publication scheduled.') });
             socialSnapshotAt = 0;
             await load();
+            if (rokaGoalActive) await onGoalScheduled?.(body.publication);
             onScheduled?.(body.publication);
-        } catch (err) { setMessage({ type: 'error', text: err.message }); }
+            setRokaGoalActive(false);
+        } catch (err) {
+            if (rokaGoalActive) await onGoalFailure?.(err.message);
+            setMessage({ type: 'error', text: err.message });
+        }
         finally { setBusy(''); }
     };
     const schedule = (event) => { event.preventDefault(); submit(false); };
@@ -177,7 +234,7 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
                 <CalendarClock className="w-3.5 h-3.5 text-primary" /> {t('socialPublisher.title', 'Publish or schedule')}
             </div>
             <div className="flex gap-1.5">
-                <select value={provider} onChange={event => setProvider(event.target.value)} className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground">
+                <select value={provider} disabled={rokaGoalActive} onChange={event => setProvider(event.target.value)} className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground">
                     {PROVIDERS.map(item => <option key={item.id} value={item.id}>
                         {item.id === 'youtube' && format.youtube === 'video' ? t('socialPublisher.youtubeVideo', 'YouTube') : t(`socialPublisher.${item.id}`, item.label)}
                     </option>)}
@@ -199,6 +256,13 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
                 {provider === 'youtube' && <input value={title} onChange={event => setTitle(event.target.value)} maxLength={100} placeholder={t('socialPublisher.youtubeTitle', 'YouTube title')} className="w-full rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" required />}
                 <textarea value={caption} onChange={event => setCaption(event.target.value)} maxLength={5000} rows={3} placeholder={provider === 'youtube' ? t('socialPublisher.description', 'Description') : t('socialPublisher.reelCaption', 'Reel caption')} className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" />
                 <textarea value={context} onChange={event => setContext(event.target.value)} maxLength={5000} rows={2} placeholder={t('socialPublisher.context', 'What is this video about?')} className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" />
+                {onRokaStarted && <div className="rounded-lg border border-primary/25 bg-primary/5 p-2 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[.12em] text-primary"><Sparkles className="h-3 w-3" /> ROKA · {t('socialPublisher.rokaGoal', 'Post goal')}</div>
+                    {!rokaGoalActive && <><textarea value={rokaRequest} onChange={event => setRokaRequest(event.target.value)} maxLength={500} rows={2} placeholder={t('socialPublisher.rokaPlaceholder', 'Describe the post you want ROKA to prepare…')} className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" />
+                    <button type="button" onClick={prepareWithRoka} disabled={!!busy || !mediaUrl} className="flex items-center gap-1 rounded bg-primary/15 px-2 py-1.5 text-[10px] font-semibold text-primary disabled:opacity-50">
+                        {busy === 'roka' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} {t('socialPublisher.rokaPrepare', 'Prepare with ROKA')}
+                    </button></>}
+                </div>}
                 <div className="flex gap-1.5">
                     <button type="button" onClick={generate} disabled={!!busy} className="flex items-center gap-1 rounded border border-primary/40 px-2 py-1.5 text-[10px] text-primary disabled:opacity-50">
                         {busy === 'generate' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} {t('socialPublisher.generate', 'Generate copy')}
@@ -210,13 +274,13 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
                 {!connected && <p className="text-[10px] text-muted-foreground">{t('socialPublisher.connectToSchedule', 'Connect the account above to schedule or publish. You can already write the copy and paste it when you post by hand.')}</p>}
                 {connected && <><div className="flex gap-1.5">
                     <input type="datetime-local" value={scheduledAt} onChange={event => setScheduledAt(event.target.value)} min={localInputValue(new Date(Date.now() + 60_000))} className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1.5 text-[10px] text-foreground" required />
-                    <button type="submit" disabled={!!busy || !mediaUrl || blocked} className="rounded bg-primary px-2.5 py-1.5 text-[10px] font-semibold text-primary-foreground disabled:opacity-50">
+                    <button type="submit" disabled={!!busy || !mediaUrl || blocked} className="vl-action-primary" style={{ minHeight: 32, padding: '0 10px', fontSize: 10 }}>
                         {busy === 'schedule' ? <Loader2 className="h-3 w-3 animate-spin" /> : t('socialPublisher.schedule', 'Schedule')}
                     </button>
                 </div>
-                <button type="button" onClick={() => submit(true)} disabled={!!busy || !mediaUrl || blocked} className="w-full rounded border border-primary/40 px-2.5 py-1.5 text-[10px] font-semibold text-primary disabled:opacity-50">
+                {allowPublishNow && !rokaGoalActive && <button type="button" onClick={() => submit(true)} disabled={!!busy || !mediaUrl || blocked} className="w-full rounded border border-primary/40 px-2.5 py-1.5 text-[10px] font-semibold text-primary disabled:opacity-50">
                     {busy === 'now' ? <Loader2 className="mx-auto h-3 w-3 animate-spin" /> : t('socialPublisher.publishNow', 'Publish now')}
-                </button></>}
+                </button>}</>}
             </form>
             {message && <p role={message.type === 'error' ? 'alert' : 'status'} className={`flex items-start gap-1 text-[10px] ${message.type === 'error' ? 'text-amber-400' : 'text-emerald-400'}`}>
                 {message.type === 'error' ? <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> : <Check className="mt-0.5 h-3 w-3 shrink-0" />}{message.text}

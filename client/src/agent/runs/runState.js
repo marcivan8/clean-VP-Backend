@@ -23,6 +23,7 @@ export const STATUS = Object.freeze({
     AWAITING_SCHEDULE: 'awaiting_schedule_approval',
     POSTING: 'posting',
     INTERRUPTED: 'interrupted',
+    BLOCKED: 'blocked',
     DONE: 'done',
     STOPPED: 'stopped',
     FAILED: 'failed',
@@ -129,7 +130,7 @@ function endStep(run, stepId, status, note, now, extra = {}) {
  *   approve_plan { plan?, reason? }      AWAITING_PLAN -> FINDING
  *   reject_plan  { reason }              AWAITING_PLAN -> STOPPED
  *   shorts_found { shortIds, note }      FINDING -> AWAITING_REVIEW (or DONE with none)
- *   step_failed  { stepId, error }       FINDING/FINISHING -> FAILED
+ *   step_failed  { stepId, error }       running step -> BLOCKED, resumable at that step
  *   decide_short { shortId, decision, reason? }   while AWAITING_REVIEW
  *   start_finish {}                      AWAITING_REVIEW -> FINISHING (needs every short decided)
  *   short_finished { shortId, applied }  while FINISHING
@@ -139,9 +140,9 @@ function endStep(run, stepId, status, note, now, extra = {}) {
  *   approve_schedule { posts, reason? }  AWAITING_SCHEDULE -> POSTING (every kept post valid)
  *   reject_schedule { reason }           AWAITING_SCHEDULE -> STOPPED (shorts stay finished)
  *   post_result  { key, publicationId | error }   while POSTING
- *   posting_done {}                      POSTING -> DONE (or FAILED when nothing was scheduled)
- *   interrupt    {}                      FINDING/FINISHING -> INTERRUPTED (page reloaded)
- *   resume       {}                      INTERRUPTED -> the step it was on
+ *   posting_done {}                      POSTING -> DONE or resumable BLOCKED
+ *   interrupt    {}                      running step -> INTERRUPTED (page reloaded)
+ *   resume       {}                      INTERRUPTED/BLOCKED -> the step it was on
  *   stop         { reason }              any non-terminal -> STOPPED
  */
 export function applyRunEvent(run, event, now = Date.now()) {
@@ -152,6 +153,16 @@ export function applyRunEvent(run, event, now = Date.now()) {
     switch (type) {
         case 'approve_plan': {
             if (run.status !== STATUS.AWAITING_PLAN) return refuse('The plan is not waiting for approval.');
+            if (run.goal.kind === 'post_export') {
+                const allowed = checkStep(run.goal.kind, 'prepare_posts');
+                if (!allowed.ok) return refuse(allowed.reason);
+                return accept({
+                    ...run,
+                    status: STATUS.PREPARING_POSTS,
+                    approvals: [...run.approvals, { kind: 'plan', decision: 'approved', reason: text(event.reason) || null, at: now }],
+                    steps: startStep(run, 'prepare_posts', now),
+                }, now);
+            }
             const allowed = checkStep(run.goal.kind, 'find');
             if (!allowed.ok) return refuse(allowed.reason);
             const plan = cleanPlan(run.goal, event.plan || {});
@@ -261,7 +272,7 @@ export function applyRunEvent(run, event, now = Date.now()) {
             const posts = (Array.isArray(event.posts) ? event.posts : []).map(cleanPost).filter(Boolean).slice(0, MAX_POSTS);
             const steps = endStep(run, 'prepare_posts', 'done', event.note || `${posts.length} post(s) drafted`, now, { drafted: posts.length });
             if (!steps) return refuse('The prepare step was not running.');
-            if (!posts.length) return accept({ ...run, steps, posts, status: STATUS.STOPPED, stopReason: 'There was no finished short to schedule.' }, now);
+            if (!posts.length) return accept({ ...run, steps, posts, status: STATUS.STOPPED, stopReason: run.goal.kind === 'post_export' ? 'The post draft could not be prepared.' : 'There was no finished short to schedule.' }, now);
             return accept({ ...run, steps, posts, status: STATUS.AWAITING_SCHEDULE }, now);
         }
         case 'update_posts': {
@@ -292,7 +303,10 @@ export function applyRunEvent(run, event, now = Date.now()) {
                 status: STATUS.POSTING,
                 approvals: [...run.approvals, {
                     kind: 'schedule', decision: 'approved', reason: text(event.reason) || null, at: now,
-                    posts: going.map(p => ({ key: p.key, provider: p.provider, scheduledAt: p.scheduledAt })),
+                    // Keep the complete externally visible payload as the
+                    // approval receipt. The server checks each export/post
+                    // against this snapshot before allowing the outward step.
+                    posts: going.map(p => ({ key: p.key, provider: p.provider, scheduledAt: p.scheduledAt, title: p.title, caption: p.caption })),
                     skipped: posts.filter(p => p.skip).map(p => p.key),
                 }],
                 steps: startStep(run, 'post', now),
@@ -335,16 +349,21 @@ export function applyRunEvent(run, event, now = Date.now()) {
                     : `${going.length - scheduled} of ${going.length} post(s) could not be scheduled`,
             };
             const prev = run.verification || { met: true, checks: [] };
-            const verification = { met: prev.met && check.ok, checks: [...prev.checks.filter(c => c.id !== 'scheduled'), check].slice(0, 10) };
-            if (!scheduled) return accept({ ...run, steps, verification, status: STATUS.FAILED, stopReason: 'No post could be scheduled.' }, now);
-            return accept({ ...run, steps, verification, status: STATUS.DONE }, now);
+            const verification = {
+                met: prev.checks.filter(c => c.id !== 'scheduled').every(c => c.ok) && check.ok,
+                checks: [...prev.checks.filter(c => c.id !== 'scheduled'), check].slice(0, 10),
+            };
+            if (scheduled < going.length) {
+                return accept({ ...run, steps, verification, status: STATUS.BLOCKED, stopReason: `${going.length - scheduled} approved post(s) could not be scheduled. Fix the blocker and resume to retry only the remaining posts.`, resumeFrom: 'post' }, now);
+            }
+            return accept({ ...run, steps, verification, status: STATUS.DONE, stopReason: null, resumeFrom: null }, now);
         }
         case 'step_failed': {
             if (!RUNNING.includes(run.status)) return refuse('No step is running.');
             const stepId = STEP_OF[run.status];
             const reason = text(event.error) || 'The step failed.';
             const steps = endStep(run, stepId, 'failed', reason, now) || run.steps;
-            return accept({ ...run, steps, status: STATUS.FAILED, stopReason: reason }, now);
+            return accept({ ...run, steps, status: STATUS.BLOCKED, stopReason: reason, resumeFrom: stepId }, now);
         }
         case 'interrupt': {
             if (!RUNNING.includes(run.status)) return refuse('Nothing was running.');
@@ -353,11 +372,12 @@ export function applyRunEvent(run, event, now = Date.now()) {
             return accept({ ...run, steps, status: STATUS.INTERRUPTED, resumeFrom: stepId }, now);
         }
         case 'resume': {
-            if (run.status !== STATUS.INTERRUPTED) return refuse('The run was not interrupted.');
+            if (run.status !== STATUS.INTERRUPTED && run.status !== STATUS.BLOCKED) return refuse('The run is not waiting to resume.');
             const stepId = STATUS_OF[run.resumeFrom] ? run.resumeFrom : 'find';
             return accept({
                 ...run,
                 status: STATUS_OF[stepId],
+                stopReason: null,
                 resumeFrom: null,
                 steps: startStep(run, stepId, now),
             }, now);

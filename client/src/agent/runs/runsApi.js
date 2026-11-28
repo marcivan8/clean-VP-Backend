@@ -12,10 +12,19 @@ export function runPayload(run) {
         goal: run.goal,
         status: run.status,
         state: {
+            stage: run.stage || null,
+            jobId: run.jobId || null,
+            progress: run.progress || 0,
+            retrySafe: run.retrySafe === true,
+            result: run.result || null,
+            stopReason: run.stopReason || null,
             plan: run.plan,
             criteria: run.criteria,
             verification: run.verification,
             steps: run.steps,
+            activities: run.activities,
+            currentDomain: run.currentDomain,
+            currentActivity: run.currentActivity,
             approvals: run.approvals,
             decisions: run.decisions,
             shortIds: run.shortIds,
@@ -37,6 +46,7 @@ export function runFromRow(row) {
     if (!row || typeof row !== 'object') return null;
     const s = row.state || {};
     return {
+        ...s,
         id: row.id,
         projectId: row.project_id || null,
         goal: row.goal,
@@ -45,6 +55,9 @@ export function runFromRow(row) {
         criteria: s.criteria || row.goal?.criteria || {},
         verification: s.verification || null,
         steps: Array.isArray(s.steps) ? s.steps : [],
+        activities: Array.isArray(s.activities) ? s.activities : [],
+        currentDomain: s.currentDomain || null,
+        currentActivity: s.currentActivity || null,
         approvals: Array.isArray(s.approvals) ? s.approvals : [],
         decisions: s.decisions && typeof s.decisions === 'object' ? s.decisions : {},
         shortIds: Array.isArray(s.shortIds) ? s.shortIds : [],
@@ -75,7 +88,8 @@ async function call(url, options) {
 
 export const createRunRemote = (run) => call('/api/agent-runs', { method: 'POST', body: JSON.stringify(runPayload(run)) });
 export const saveRunRemote = (run) => call(`/api/agent-runs/${encodeURIComponent(run.id)}`, { method: 'PATCH', body: JSON.stringify(runPayload(run)) });
-export const latestRunRemote = (projectId) => call(`/api/agent-runs/latest?projectId=${encodeURIComponent(projectId)}`, { method: 'GET' });
+export const latestRunRemote = (projectId, kind = 'shorts') => call(`/api/agent-runs/latest?projectId=${encodeURIComponent(projectId)}${kind ? `&kind=${encodeURIComponent(kind)}` : ''}`, { method: 'GET' });
+export const getRunRemote = (id) => call(`/api/agent-runs/${encodeURIComponent(id)}`, { method: 'GET' });
 
 /** R180: the user's last ended runs that still teach, oldest first. Never throws. */
 export async function runHistoryRemote() {
@@ -100,4 +114,4 @@ export async function resetLearningRemote() {
     }
 }
 
-export default { runPayload, runFromRow, createRunRemote, saveRunRemote, latestRunRemote, runHistoryRemote, resetLearningRemote };
+export default { runPayload, runFromRow, createRunRemote, saveRunRemote, latestRunRemote, getRunRemote, runHistoryRemote, resetLearningRemote };

@@ -13,7 +13,7 @@ import { pollJobResult } from '../utils/jobPoller.js';
 import { TEMPLATE_KINDS } from '../motion/TemplateGraphics.js';
 import { iconFromText } from '../motion/IconLibrary.js';
 import { applyPresetToClip } from '../motion/ClipAdapter.js';
-import { describeToolCapabilities, validateToolInvocation } from './ToolCapabilityCatalog.js';
+import { checkToolApprovalReceipt, describeToolCapabilities, validateToolInvocation } from './ToolCapabilityCatalog.js';
 import { effectRegistry } from '../effects/EffectRegistry.js';
 import { isHandAppliableEffect } from '../effects/handAppliable.js';
 import { PARAM_TYPES } from '../effects/EffectNode.js';
@@ -1227,7 +1227,7 @@ export class VideoEditorTools {
         return { track, clip };
     }
 
-    async execute(action) {
+    async execute(action, executionContext = {}) {
         console.log(`\n🔧 [VideoEditorTools] Executing Tool: ${action.name}`, JSON.stringify(action.args));
 
         // Let the operation return its specific, user-facing empty-script
@@ -1238,6 +1238,10 @@ export class VideoEditorTools {
 
         const invocation = validateToolInvocation(TOOL_DEFINITION_BY_NAME.get(action.name), action.args || {});
         if (!invocation.success) return { success: false, error: invocation.error };
+        // Approval is supplied by the trusted UI executor as a second
+        // argument. Never accept it from the model-generated action payload.
+        const approval = checkToolApprovalReceipt(action.name, executionContext?.approvalReceipt);
+        if (!approval.ok) return { success: false, requiresApproval: approval.required, error: approval.reason };
 
         // Helper to get main filename
         const getFilename = () => {

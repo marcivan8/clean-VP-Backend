@@ -18,8 +18,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Film, Loader2, Plus, X } from 'lucide-react';
+import { ArrowLeft, BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Film, List, Loader2, Plus, X } from 'lucide-react';
 import SocialPublisher from '../components/SocialPublisher.jsx';
+import useAgentRunStore from '../store/useAgentRunStore.js';
 import { probeVideo } from '../lib/socialFormat.js';
 import { authFetch } from '../utils/authFetch.js';
 import { useUserPlan } from '../hooks/useUserPlan.js';
@@ -37,11 +38,47 @@ const STATUS_COLOR = {
 };
 const PROVIDER_LABEL = { youtube: 'YouTube', instagram: 'Instagram', tiktok: 'TikTok' };
 
-const surface = { background: 'rgba(255,255,255,0.04)', border: '0.5px solid rgba(255,255,255,0.09)', borderRadius: 12 };
+const surface = { background: 'var(--ds-surface-marketing)', border: '1px solid var(--line)', borderRadius: 18 };
 const ghostBtn = {
-    background: 'transparent', color: 'var(--fg-2)', border: '0.5px solid var(--line-strong)', borderRadius: 999,
-    padding: '6px 12px', fontSize: 13, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
+    background: 'rgba(255,255,255,0.07)', color: 'var(--fg)', border: '1px solid rgba(255,255,255,0.13)', borderRadius: 999,
+    minHeight: 44, padding: '0 16px', fontFamily: 'var(--f-sans)', fontSize: 14, fontWeight: 600,
+    cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8,
 };
+const primaryBtn = {
+    ...ghostBtn,
+    minHeight: 52,
+    padding: '0 24px',
+    border: '1px solid transparent',
+    background: 'var(--ds-action-primary-bg)',
+    color: 'var(--ds-action-primary-fg)',
+    fontSize: 15,
+    fontWeight: 700,
+    boxShadow: '0 12px 30px -12px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,255,255,0.95)',
+};
+const filterLabel = {
+    display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 42, padding: '0 12px',
+    border: '1px solid var(--line)', borderRadius: 999, background: 'rgba(255,255,255,.025)',
+    color: 'var(--fg-3)', fontSize: 12,
+};
+const filterSelect = {
+    maxWidth: 142, border: 0, outline: 0, color: 'var(--fg)', background: 'transparent',
+    font: '600 12px var(--f-sans)', cursor: 'pointer', colorScheme: 'dark',
+};
+
+function SummaryCard({ label, value, detail, color, icon }) {
+    return (
+        <div style={{ ...surface, padding: '14px 16px', minHeight: 74, boxSizing: 'border-box' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ color: 'var(--fg-3)', fontSize: 11 }}>{label}</span>
+                <span style={{ color, display: 'inline-flex', alignItems: 'center' }}>{icon}</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 7 }}>
+                <strong style={{ fontFamily: 'var(--f-display)', fontSize: 24, lineHeight: 1, letterSpacing: '-.04em' }}>{value}</strong>
+                <span style={{ color: 'var(--fg-4)', fontSize: 10 }}>{detail}</span>
+            </div>
+        </div>
+    );
+}
 
 async function readError(response, fallback) {
     const body = await response.json().catch(() => ({}));
@@ -59,6 +96,7 @@ export default function PlannerPage() {
     const today = new Date();
     const [cursor, setCursor] = useState({ year: today.getFullYear(), month: today.getMonth() });
     const [posts, setPosts] = useState([]);
+    const [agentRuns, setAgentRuns] = useState([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
     const [selectedDay, setSelectedDay] = useState(dayKey(today));
@@ -67,21 +105,31 @@ export default function PlannerPage() {
     const [dragId, setDragId] = useState(null);
     const [hasAnyPosts, setHasAnyPosts] = useState(null);
     const [newPostOpen, setNewPostOpen] = useState(false);
+    const [newPostSourceId, setNewPostSourceId] = useState(null);
+    const [platformFilter, setPlatformFilter] = useState('all');
+    const [statusFilter, setStatusFilter] = useState('all');
     // R178: the Planner has two views; ?view=performance opens the second.
     const [view, setView] = useState(() => {
-        try { return new URLSearchParams(window.location.search).get('view') === 'performance' ? 'performance' : 'calendar'; } catch { return 'calendar'; }
+        try {
+            const requestedView = new URLSearchParams(window.location.search).get('view');
+            return ['calendar', 'list', 'performance'].includes(requestedView) ? requestedView : 'calendar';
+        } catch { return 'calendar'; }
     });
     const switchView = (next) => {
         setView(next);
         try {
             const url = new URL(window.location.href);
-            if (next === 'performance') url.searchParams.set('view', 'performance'); else url.searchParams.delete('view');
+            if (next === 'calendar') url.searchParams.delete('view'); else url.searchParams.set('view', next);
             window.history.replaceState(null, '', url.toString());
         } catch { /* the view still switches without the URL */ }
     };
 
     const grid = useMemo(() => monthGrid(cursor.year, cursor.month), [cursor]);
-    const byDay = useMemo(() => groupByDay(posts), [posts]);
+    const filteredPosts = useMemo(() => posts.filter(post =>
+        (platformFilter === 'all' || post.provider === platformFilter)
+        && (statusFilter === 'all' || post.status === statusFilter)
+    ), [posts, platformFilter, statusFilter]);
+    const byDay = useMemo(() => groupByDay(filteredPosts), [filteredPosts]);
 
     const load = useCallback(async () => {
         setLoading(true); setLoadError(null);
@@ -100,6 +148,23 @@ export default function PlannerPage() {
     }, [cursor, t]);
 
     useEffect(() => { load(); }, [load]);
+
+    useEffect(() => {
+        let cancelled = false;
+        const refreshRuns = async () => {
+            try {
+                const response = await authFetch('/api/agent-runs/active');
+                if (!response.ok) return;
+                const body = await response.json();
+                if (!cancelled) setAgentRuns(Array.isArray(body.runs) ? body.runs : []);
+            } catch (error) {
+                console.warn('[Planner] active ROKA tasks could not be refreshed:', error.message);
+            }
+        };
+        refreshRuns();
+        const timer = setInterval(refreshRuns, 15_000);
+        return () => { cancelled = true; clearInterval(timer); };
+    }, []);
 
     // Below Pro, only open the planner when there is something to manage.
     useEffect(() => {
@@ -175,10 +240,11 @@ export default function PlannerPage() {
         if (target && dayKey(target) !== dayKey(post.scheduledAt)) reschedule(post, target);
     };
 
-    const shiftMonth = (delta) => setCursor(c => {
-        const d = new Date(c.year, c.month + delta, 1);
-        return { year: d.getFullYear(), month: d.getMonth() };
-    });
+    const shiftMonth = (delta) => {
+        const d = new Date(cursor.year, cursor.month + delta, 1);
+        setCursor({ year: d.getFullYear(), month: d.getMonth() });
+        setSelectedDay(dayKey(d));
+    };
 
     if (!planLoading && !isPro && hasAnyPosts === false) {
         return <ProFeatureLock feature="planner" required="pro" />;
@@ -191,6 +257,18 @@ export default function PlannerPage() {
     const selectedPosts = byDay.get(selectedDay) || [];
     const todayKey = dayKey(today);
     const counts = posts.reduce((acc, p) => { acc[p.status] = (acc[p.status] || 0) + 1; return acc; }, {});
+    const monthPosts = posts.filter(post => {
+        const date = new Date(postTime(post));
+        return date.getFullYear() === cursor.year && date.getMonth() === cursor.month;
+    });
+    const scheduledCount = monthPosts.filter(post => ['scheduled', 'publishing'].includes(post.status)).length;
+    const publishedCount = monthPosts.filter(post => post.status === 'published').length;
+    const attentionCount = monthPosts.filter(post => ['manual_reminder', 'failed'].includes(post.status)).length;
+    const visibleMonthPosts = filteredPosts.filter(post => {
+        const date = new Date(postTime(post));
+        return date.getFullYear() === cursor.year && date.getMonth() === cursor.month;
+    });
+    const orderedPosts = [...visibleMonthPosts].sort((a, b) => new Date(postTime(a)) - new Date(postTime(b)));
 
     return (
         <>
@@ -198,9 +276,11 @@ export default function PlannerPage() {
             <NewPostDialog
                 t={t}
                 isMobile={isMobile}
-                onClose={() => setNewPostOpen(false)}
+                initialExportId={newPostSourceId}
+                onClose={() => { setNewPostOpen(false); setNewPostSourceId(null); }}
                 onScheduled={(post) => {
                     setNewPostOpen(false);
+                    setNewPostSourceId(null);
                     setHasAnyPosts(true);
                     if (post?.scheduledAt) {
                         const d = new Date(post.scheduledAt);
@@ -213,52 +293,112 @@ export default function PlannerPage() {
             />
         )}
         <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--fg)', fontFamily: 'var(--f-sans)', padding: isMobile ? '20px 16px 64px' : '36px 24px 80px', boxSizing: 'border-box' }}>
-            <div style={{ maxWidth: 1080, margin: '0 auto' }}>
-                <div style={{ height: 1, background: 'linear-gradient(90deg, var(--accent), var(--violet))', marginBottom: 20, borderRadius: 1 }} />
-                <button type="button" onClick={() => navigate('/dashboard')} style={{ ...ghostBtn, border: 'none', padding: '4px 0', marginBottom: 12 }}>
-                    <ArrowLeft size={14} /> {t('planner.back', 'Projects')}
+            <div style={{ maxWidth: 1240, margin: '0 auto' }}>
+                <div style={{ height: 1, background: 'linear-gradient(90deg, var(--accent), var(--violet), transparent)', marginBottom: 22, borderRadius: 1 }} />
+                <button type="button" onClick={() => navigate('/dashboard')} style={{ ...ghostBtn, minHeight: 34, border: 'none', padding: '0 4px', marginBottom: 10, color: 'var(--fg-3)', fontSize: 12 }}>
+                    <ArrowLeft size={14} /> {t('planner.back', 'Projects')} <span style={{ opacity: .5 }}>/</span> {t('planner.title', 'Planner')}
                 </button>
 
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
+                <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', marginBottom: 22 }}>
                     <div>
-                        <h1 style={{ fontSize: isMobile ? 24 : 28, fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <CalendarDays size={isMobile ? 22 : 26} color="var(--accent)" /> {t('planner.title', 'Planner')}
+                        <p style={{ margin: '0 0 8px', fontFamily: 'var(--f-mono)', fontSize: 10, letterSpacing: '.16em', color: 'var(--accent)', textTransform: 'uppercase' }}>{t('planner.eyebrow', 'PUBLISHING WORKSPACE')}</p>
+                        <h1 style={{ fontFamily: 'var(--f-display)', fontSize: isMobile ? 28 : 36, lineHeight: 1.08, fontWeight: 700, letterSpacing: '-.04em', margin: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
+                            {t('planner.title', 'Planner')}
                         </h1>
-                        <p style={{ margin: '6px 0 0', fontSize: 13.5, color: 'var(--fg-3)' }}>
+                        <p style={{ margin: '8px 0 0', fontSize: 14, color: 'var(--fg-3)' }}>
                             {t('planner.subtitle', 'Every scheduled and published post, across all your projects.')}
                         </p>
                     </div>
-                    {view === 'calendar' && <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <button type="button" aria-label={t('planner.prev', 'Previous month')} onClick={() => shiftMonth(-1)} style={{ ...ghostBtn, padding: 8 }}><ChevronLeft size={16} /></button>
-                        <span style={{ minWidth: 150, textAlign: 'center', fontWeight: 600, textTransform: 'capitalize' }}>{monthLabel}</span>
-                        <button type="button" aria-label={t('planner.next', 'Next month')} onClick={() => shiftMonth(1)} style={{ ...ghostBtn, padding: 8 }}><ChevronRight size={16} /></button>
-                        <button type="button" onClick={() => { setCursor({ year: today.getFullYear(), month: today.getMonth() }); setSelectedDay(todayKey); }} style={ghostBtn}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        {view !== 'performance' && <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: 4, border: '1px solid var(--line)', borderRadius: 999, background: 'rgba(255,255,255,.025)' }}>
+                            <button type="button" aria-label={t('planner.prev', 'Previous month')} onClick={() => shiftMonth(-1)} style={{ ...ghostBtn, minHeight: 36, width: 36, justifyContent: 'center', padding: 0, border: 'none', background: 'transparent' }}><ChevronLeft size={16} /></button>
+                            <span style={{ minWidth: isMobile ? 124 : 150, textAlign: 'center', fontWeight: 650, textTransform: 'capitalize', fontSize: 14 }}>{monthLabel}</span>
+                            <button type="button" aria-label={t('planner.next', 'Next month')} onClick={() => shiftMonth(1)} style={{ ...ghostBtn, minHeight: 36, width: 36, justifyContent: 'center', padding: 0, border: 'none', background: 'transparent' }}><ChevronRight size={16} /></button>
+                        </div>}
+                        {view !== 'performance' && <button type="button" onClick={() => { setCursor({ year: today.getFullYear(), month: today.getMonth() }); setSelectedDay(todayKey); }} style={{ ...ghostBtn, minHeight: 44 }}>
                             {t('planner.today', 'Today')}
-                        </button>
-                        {isPro && (
-                            <button type="button" onClick={() => setNewPostOpen(true)} style={{ ...ghostBtn, background: 'var(--accent)', color: '#fff', border: 'none', fontWeight: 600 }}>
-                                <Plus size={14} /> {t('planner.newPost', 'New post')}
-                            </button>
-                        )}
-                    </div>}
+                        </button>}
+                        {isPro && <button type="button" onClick={() => setNewPostOpen(true)} style={primaryBtn}>
+                            <Plus size={15} /> {t('planner.newPost', 'New post')}
+                        </button>}
+                    </div>
                 </div>
 
-                <div role="tablist" aria-label={t('planner.views', 'Planner views')} style={{ display: 'inline-flex', gap: 4, padding: 3, borderRadius: 999, border: '0.5px solid rgba(255,255,255,0.09)', background: 'rgba(255,255,255,0.03)', marginBottom: 16 }}>
-                    {[['calendar', <CalendarDays key="i" size={14} />, t('planner.tabCalendar', 'Calendar')], ['performance', <BarChart3 key="i" size={14} />, t('planner.tabPerformance', 'Performance')]].map(([id, icon, label]) => (
+                {agentRuns.length > 0 && <section aria-label="ROKA active tasks" data-testid="planner-agent-runs" style={{ ...surface, padding: 16, marginBottom: 18, background: 'color-mix(in oklch, var(--accent) 6%, var(--ds-surface-marketing))' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 10 }}>
+                        <div><div style={{ color: 'var(--accent)', font: '600 10px var(--f-mono)', letterSpacing: '.14em' }}>ROKA · ACTIVE TASKS</div><div style={{ marginTop: 4, color: 'var(--fg-3)', fontSize: 12 }}>Progress and approval waits stay visible while you work in the Planner.</div></div>
+                        <span style={{ color: 'var(--fg-3)', font: '11px var(--f-mono)' }}>{agentRuns.length}</span>
+                    </div>
+                    <div style={{ display: 'grid', gap: 8 }}>
+                        {agentRuns.map(run => {
+                            const isBlocked = ['blocked', 'interrupted'].includes(run.status);
+                            const title = String(run.goal?.request || run.goal?.label || 'ROKA task');
+                            const status = run.status === 'awaiting_schedule_approval' ? 'Waiting for schedule approval'
+                                : run.status === 'awaiting_short_review' ? 'Shorts ready for review'
+                                    : run.status === 'blocked' ? 'Needs attention' : run.status === 'interrupted' ? 'Paused after interruption'
+                                        : run.currentActivity || run.stage || 'Working';
+                            return <div key={run.id} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '11px 12px', border: '1px solid var(--line)', borderRadius: 12, background: 'rgba(0,0,0,.16)' }}>
+                                <div style={{ width: 8, height: 8, borderRadius: 99, background: isBlocked ? 'var(--warning, #f5a524)' : 'var(--accent)', boxShadow: `0 0 12px ${isBlocked ? 'var(--warning, #f5a524)' : 'var(--accent)'}`, flex: '0 0 auto' }} />
+                                <div style={{ minWidth: 0, flex: '1 1 240px' }}><div style={{ color: 'var(--fg)', fontSize: 13, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</div><div style={{ color: isBlocked ? 'var(--warning, #f5a524)' : 'var(--fg-3)', fontSize: 11, marginTop: 3 }}>{status}{run.currentDomain ? ` · ${run.currentDomain}` : ''}{run.progress > 0 && run.progress < 100 ? ` · ${run.progress}%` : ''}</div>{run.stopReason && <div style={{ color: 'var(--fg-3)', fontSize: 11, marginTop: 4 }}>{run.stopReason}</div>}</div>
+                                {run.goal?.kind === 'post_export' && <button type="button" onClick={() => { setNewPostSourceId(run.goal?.params?.sourceId || null); setNewPostOpen(true); }} style={{ ...ghostBtn, minHeight: 34, fontSize: 11, padding: '0 12px' }}>Resume post</button>}
+                                {run.projectId && run.goal?.kind !== 'post_export' && <button type="button" onClick={() => navigate(`/editor/${run.projectId}`)} style={{ ...ghostBtn, minHeight: 34, fontSize: 11, padding: '0 12px' }}>Open in editor</button>}
+                            </div>;
+                        })}
+                    </div>
+                </section>}
+
+                {view !== 'performance' && <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2,minmax(0,1fr))' : 'repeat(4,minmax(0,1fr))', gap: 10, marginBottom: 18 }}>
+                    <SummaryCard label={t('planner.monthScheduled', 'Scheduled')} value={scheduledCount} detail={t('planner.thisMonth', 'this month')} color="var(--accent)" icon={<CalendarDays size={16} />} />
+                    <SummaryCard label={t('planner.monthPublished', 'Published')} value={publishedCount} detail={t('planner.thisMonth', 'this month')} color="var(--mint, #34d399)" icon={<Check size={16} />} />
+                    <SummaryCard label={t('planner.needsAttention', 'Needs attention')} value={attentionCount} detail={t('planner.manualFallback', 'manual or failed')} color="var(--warning, #f5a524)" icon={<BarChart3 size={16} />} />
+                    <div style={{ ...surface, padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, gridColumn: isMobile ? '1 / -1' : 'auto' }}>
+                        <div><div style={{ color: 'var(--fg-3)', fontSize: 11 }}>{t('planner.queueHealth', 'Queue health')}</div><div style={{ marginTop: 5, fontWeight: 650, fontSize: 14 }}>{attentionCount ? t('planner.reviewQueue', 'Review your queue') : t('planner.queueReady', 'Looking good')}</div></div>
+                        <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 99, background: attentionCount ? 'var(--warning, #f5a524)' : 'var(--mint, #34d399)', boxShadow: `0 0 16px ${attentionCount ? 'var(--warning, #f5a524)' : 'var(--mint, #34d399)'}` }} />
+                    </div>
+                </div>}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
+                <div role="tablist" aria-label={t('planner.views', 'Planner views')} style={{ display: 'inline-flex', gap: 4, padding: 4, borderRadius: 999, border: '1px solid var(--line)', background: 'rgba(255,255,255,0.025)' }}>
+                    {[
+                        ['calendar', <CalendarDays key="i" size={14} />, t('planner.tabCalendar', 'Calendar')],
+                        ['list', <List key="i" size={14} />, t('planner.tabList', 'List')],
+                        ['performance', <BarChart3 key="i" size={14} />, t('planner.tabPerformance', 'Performance')],
+                    ].map(([id, icon, label]) => (
                         <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => switchView(id)}
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 14px', borderRadius: 999, border: 'none', cursor: 'pointer', fontSize: 13,
-                                background: view === id ? 'color-mix(in oklch, var(--accent) 18%, transparent)' : 'transparent',
-                                color: view === id ? 'var(--fg)' : 'var(--fg-3)', fontWeight: view === id ? 600 : 400 }}>
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minHeight: 36, padding: '0 14px', borderRadius: 999, border: 'none', cursor: 'pointer', fontFamily: 'var(--f-sans)', fontSize: 13,
+                                background: view === id ? 'var(--ds-surface-marketing-raised)' : 'transparent',
+                                color: view === id ? 'var(--fg)' : 'var(--fg-3)', fontWeight: view === id ? 650 : 500, boxShadow: view === id ? 'inset 0 0 0 1px var(--line)' : 'none' }}>
                             {icon} {label}
                         </button>
                     ))}
+                </div>
+                {view !== 'performance' && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <label style={filterLabel}><span>{t('planner.platform', 'Platform')}</span><select value={platformFilter} onChange={e => setPlatformFilter(e.target.value)} style={filterSelect}>
+                        <option value="all">{t('planner.allPlatforms', 'All platforms')}</option>
+                        {Object.entries(PROVIDER_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </select></label>
+                    <label style={filterLabel}><span>{t('planner.statusFilter', 'Status')}</span><select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} style={filterSelect}>
+                        <option value="all">{t('planner.allStatuses', 'All statuses')}</option>
+                        {['scheduled', 'publishing', 'published', 'manual_reminder', 'failed'].map(status => <option key={status} value={status}>{t(`planner.status.${status}`, status)}</option>)}
+                    </select></label>
+                </div>}
                 </div>
 
                 {view === 'performance' ? (
                     planLoading ? null : isPro
                         ? <PerformanceDashboard t={t} isMobile={isMobile} />
                         : <ProFeatureLock feature="social" required="pro" variant="inline" />
-                ) : (<>
+                ) : view === 'list' ? (<>
+                    {!isPro && !planLoading && <div style={{ marginBottom: 14 }}><ProFeatureLock feature="planner" required="pro" variant="inline" /></div>}
+                    {notice && <div role={notice.type === 'error' ? 'alert' : 'status'} style={{ ...surface, padding: '12px 14px', marginBottom: 12, fontSize: 13, color: notice.type === 'error' ? 'var(--coral, #ff6b6b)' : 'var(--fg-2)' }}>{notice.text}</div>}
+                    {loadError && <div role="alert" style={{ ...surface, padding: 14, color: 'var(--coral, #ff6b6b)' }}>{loadError} <button type="button" onClick={load} style={ghostBtn}>{t('planner.retry', 'Retry')}</button></div>}
+                    <section aria-label={t('planner.scheduledPosts', 'Scheduled posts')} style={{ ...surface, padding: isMobile ? 12 : 18 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 14 }}><h2 style={{ margin: 0, fontFamily: 'var(--f-display)', fontSize: 18, textTransform: 'capitalize' }}>{monthLabel}</h2><span style={{ color: 'var(--fg-3)', fontSize: 12 }}>{orderedPosts.length} {t('planner.postsLabel', 'posts')}</span></div>
+                        {loading && <p style={{ color: 'var(--fg-3)', fontSize: 13 }}><Loader2 size={14} className="animate-spin" /> {t('planner.loadingPosts', 'Loading posts…')}</p>}
+                        {!loading && orderedPosts.length === 0 && <p style={{ color: 'var(--fg-3)', fontSize: 13 }}>{posts.length ? t('planner.filtersEmpty', 'No posts match these filters for this month.') : t('planner.empty', 'Nothing planned this month. Schedule a post from the Shorts panel of a project.')}</p>}
+                        <div style={{ display: 'grid', gap: 10 }}>{orderedPosts.map(post => <PostCard key={post.id} post={post} isPro={isPro} busy={busy === post.id} timeFmt={timeFmt} t={t} onReschedule={iso => reschedule(post, iso)} onCancel={() => cancel(post)} onMarkPosted={() => markPosted(post)} />)}</div>
+                    </section>
+                </>) : (<>
 
                 {!isPro && !planLoading && <div style={{ marginBottom: 14 }}><ProFeatureLock feature="planner" required="pro" variant="inline" /></div>}
 
@@ -303,14 +443,14 @@ export default function PlannerPage() {
                                         onDragOver={e => { if (dragId) e.preventDefault(); }}
                                         onDrop={e => { e.preventDefault(); onDropDay(day.key); }}
                                         style={{
-                                            minHeight: isMobile ? 46 : 96, padding: isMobile ? 4 : 6, borderRadius: 8, cursor: 'pointer',
+                                            minHeight: isMobile ? 52 : 112, padding: isMobile ? 5 : 8, borderRadius: 12, cursor: 'pointer',
                                             opacity: day.inMonth ? 1 : 0.4,
-                                            background: selected ? 'color-mix(in oklch, var(--accent) 12%, transparent)' : 'rgba(255,255,255,0.02)',
-                                            border: selected ? '0.5px solid color-mix(in oklch, var(--accent) 45%, transparent)' : '0.5px solid transparent',
+                                            background: selected ? 'color-mix(in oklch, var(--accent) 9%, var(--ds-surface-marketing))' : 'rgba(255,255,255,0.018)',
+                                            border: selected ? '1px solid color-mix(in oklch, var(--accent) 42%, transparent)' : '1px solid rgba(255,255,255,0.035)',
                                             display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0,
                                         }}
                                     >
-                                        <span style={{ fontSize: 12, fontWeight: day.key === todayKey ? 700 : 400, color: day.key === todayKey ? 'var(--accent)' : 'var(--fg-2)' }}>{day.date.getDate()}</span>
+                                            <span style={{ width: 24, height: 24, display: 'grid', placeItems: 'center', borderRadius: 99, fontSize: 12, fontWeight: day.key === todayKey ? 700 : 500, color: day.key === todayKey ? 'var(--ds-action-primary-fg)' : 'var(--fg-2)', background: day.key === todayKey ? 'var(--ds-action-primary-bg)' : 'transparent' }}>{day.date.getDate()}</span>
                                         {isMobile ? (
                                             <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
                                                 {list.slice(0, 4).map(p => <span key={p.id} style={{ width: 6, height: 6, borderRadius: 999, background: STATUS_COLOR[p.status] || 'var(--fg-3)' }} />)}
@@ -327,7 +467,7 @@ export default function PlannerPage() {
                                                             onDragEnd={() => setDragId(null)}
                                                             title={p.title || PROVIDER_LABEL[p.provider]}
                                                             style={{
-                                                                fontSize: 11, lineHeight: 1.3, padding: '2px 5px', borderRadius: 4, cursor: movable ? 'grab' : 'pointer',
+                                                                fontSize: 11, lineHeight: 1.35, padding: '4px 6px', borderRadius: 7, cursor: movable ? 'grab' : 'pointer',
                                                                 background: 'rgba(255,255,255,0.05)', borderLeft: `2px solid ${STATUS_COLOR[p.status] || 'var(--fg-3)'}`,
                                                                 whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--fg-2)',
                                                                 opacity: busy === p.id ? 0.5 : 1,
@@ -344,17 +484,23 @@ export default function PlannerPage() {
                                 );
                             })}
                         </div>
-                        {!loading && !loadError && posts.length === 0 && (
-                            <p style={{ margin: '14px 6px 6px', fontSize: 13, color: 'var(--fg-3)', textAlign: 'center' }}>
-                                {t('planner.empty', 'Nothing planned this month. Schedule a post from the Shorts panel of a project.')}
-                            </p>
+                        {!loading && !loadError && visibleMonthPosts.length === 0 && (
+                            <div style={{ margin: '14px 6px 6px', padding: '18px 12px', textAlign: 'center', borderRadius: 14, background: 'rgba(255,255,255,.02)' }}>
+                                <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--fg-3)' }}>
+                                    {posts.length ? t('planner.filtersEmpty', 'No posts match these filters for this month.') : t('planner.empty', 'Nothing planned this month. Schedule a post from the Shorts panel of a project.')}
+                                </p>
+                                {isPro && <button type="button" onClick={() => setNewPostOpen(true)} style={{ ...primaryBtn, minHeight: 42, fontSize: 13 }}><Plus size={14} /> {t('planner.newPost', 'New post')}</button>}
+                            </div>
                         )}
                     </div>
 
                     {/* ── The selected day ── */}
-                    <div style={{ marginTop: isMobile ? 16 : 0 }}>
-                        <h2 style={{ fontSize: 15, fontWeight: 600, margin: '0 0 10px', textTransform: 'capitalize' }}>{dayFmt.format(new Date(`${selectedDay}T12:00:00`))}</h2>
-                        {selectedPosts.length === 0 && <p style={{ fontSize: 13, color: 'var(--fg-3)', margin: 0 }}>{t('planner.dayEmpty', 'No posts on this day.')}</p>}
+                    <div style={{ ...surface, padding: 16, marginTop: isMobile ? 16 : 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 }}>
+                            <h2 style={{ fontFamily: 'var(--f-display)', fontSize: 16, fontWeight: 650, margin: 0, textTransform: 'capitalize' }}>{dayFmt.format(new Date(`${selectedDay}T12:00:00`))}</h2>
+                            <span style={{ minWidth: 24, height: 24, padding: '0 6px', display: 'grid', placeItems: 'center', borderRadius: 99, background: 'rgba(255,255,255,.07)', color: 'var(--fg-2)', font: '11px var(--f-mono)' }}>{selectedPosts.length}</span>
+                        </div>
+                        {selectedPosts.length === 0 && <p style={{ fontSize: 13, color: 'var(--fg-3)', margin: 0, lineHeight: 1.6 }}>{t('planner.dayEmpty', 'No posts on this day.')}</p>}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                             {selectedPosts.map(post => (
                                 <PostCard
@@ -413,7 +559,7 @@ function PostCard({ post, isPro, busy, timeFmt, t, onReschedule, onCancel, onMar
                 <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
                     <input type="datetime-local" value={value} onChange={e => setValue(e.target.value)}
                         style={{ flex: 1, minWidth: 0, minHeight: 36, background: 'var(--bg-2)', color: 'var(--fg)', border: '0.5px solid var(--line-strong)', borderRadius: 8, padding: '4px 8px', fontSize: 13 }} />
-                    <button type="button" onClick={save} disabled={busy || !value} style={{ ...ghostBtn, background: 'var(--accent)', color: '#fff', border: 'none' }}>
+                    <button type="button" onClick={save} disabled={busy || !value} style={primaryBtn}>
                         {busy ? <Loader2 size={14} className="animate-spin" /> : t('planner.save', 'Save')}
                     </button>
                     <button type="button" onClick={() => setEditing(false)} style={ghostBtn}>{t('planner.close', 'Close')}</button>
@@ -439,10 +585,11 @@ function PostCard({ post, isPro, busy, timeFmt, t, onReschedule, onCancel, onMar
  * R175: pick one of the user's recent exports (any project), then the same
  * publisher the Shorts panel and Export screen use.
  */
-function NewPostDialog({ t, isMobile, onClose, onScheduled }) {
+function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = null }) {
     const [state, setState] = useState({ loading: true, exports: [], error: null, storageUnavailable: false });
     const [picked, setPicked] = useState(null);
     const [video, setVideo] = useState(null);
+    const [rokaDraft, setRokaDraft] = useState(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -461,12 +608,95 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled }) {
     }, [t]);
 
     useEffect(() => {
+        if (!initialExportId || picked || state.loading) return;
+        const item = state.exports.find(entry => entry.id === initialExportId);
+        if (item) setPicked(item);
+    }, [initialExportId, picked, state.exports, state.loading]);
+
+    useEffect(() => {
         if (!picked) return undefined;
         let cancelled = false;
         setVideo(null);
         probeVideo(picked.mediaUrl).then(v => { if (!cancelled) setVideo(v); });
         return () => { cancelled = true; };
     }, [picked]);
+
+    useEffect(() => {
+        if (!picked?.id) { setRokaDraft(null); return undefined; }
+        let cancelled = false;
+        (async () => {
+            try {
+                const response = await authFetch('/api/agent-runs/active');
+                if (!response.ok) return;
+                const body = await response.json();
+                const candidate = (body.runs || []).find(run => run.goal?.kind === 'post_export' && run.goal?.params?.sourceId === picked.id);
+                if (!candidate) return;
+                const loaded = await useAgentRunStore.getState().loadRunById(candidate.id);
+                if (!cancelled || loaded.ok) {
+                    const run = loaded.run || useAgentRunStore.getState().run;
+                    if (run?.goal?.kind === 'post_export' && run.goal?.params?.sourceId === picked.id && !cancelled) {
+                        setRokaDraft({
+                            status: run.status, resumeFrom: run.resumeFrom, stopReason: run.stopReason,
+                            request: run.goal.request || '', provider: run.goal.params.provider,
+                            ...(run.posts?.[0] || {}),
+                        });
+                    }
+                }
+            } catch (error) { console.warn('[Planner] ROKA post task could not be restored:', error.message); }
+        })();
+        return () => { cancelled = true; };
+    }, [picked]);
+
+    const startRoka = async ({ sourceId, provider, request }) => {
+        const store = useAgentRunStore.getState();
+        const existing = store.run;
+        if (existing?.goal?.kind === 'post_export' && existing.goal.params?.sourceId === sourceId && existing.goal.params?.provider === provider) {
+            if (existing.status === 'awaiting_plan_approval') {
+                const approved = await store.approvePlan({}, 'User resumed the saved Planner post request.');
+                return approved.ok ? { ok: true, run: useAgentRunStore.getState().run } : approved;
+            }
+            if (['blocked', 'interrupted'].includes(existing.status)) {
+                if (existing.resumeFrom === 'prepare_posts') return store.resume();
+                return { ok: true, run: existing };
+            }
+            if (existing.status === 'preparing_posts') return { ok: true, run: existing };
+            return { ok: false, error: 'This ROKA post task is already waiting for your schedule approval.' };
+        }
+        if (existing && !['done', 'stopped', 'failed'].includes(existing.status)) return { ok: false, error: 'Finish or stop the other active ROKA task before starting this post.' };
+        const result = await store.startExportPost({ sourceId, projectId: picked.projectId, provider, request });
+        if (result.ok) setRokaDraft(null);
+        return result;
+    };
+
+    const approveRokaSchedule = async ({ provider, title, caption, scheduledAt, publishNow, sourceId }) => {
+        const store = useAgentRunStore.getState();
+        let run = store.run;
+        // The same component also serves ordinary, user-authored Planner posts.
+        // Only an explicitly started task for this exact export is governed here.
+        if (run?.goal?.kind !== 'post_export' || run.goal.params?.sourceId !== sourceId) return { ok: true };
+        if (publishNow) return { ok: false, error: 'ROKA requires approval of a scheduled time. Choose a time and press Schedule.' };
+        if (run.goal.params?.provider !== provider) return { ok: false, error: 'The saved ROKA task does not match this destination.' };
+        if (['blocked', 'interrupted'].includes(run.status)) {
+            if (run.resumeFrom !== 'post') return { ok: false, error: 'Resume post preparation with ROKA before scheduling.' };
+            const resumed = await store.resume();
+            if (!resumed.ok) return resumed;
+            run = useAgentRunStore.getState().run;
+        }
+        if (run.status === 'awaiting_schedule_approval') {
+            const approved = await store.approveSchedule([{
+                ...(run.posts || []).find(post => post.key === 'export-post'),
+                key: 'export-post', provider, title, caption,
+                scheduledAt: new Date(scheduledAt).toISOString(), skip: false,
+            }], 'User approved this exact post and schedule in the Planner.');
+            if (!approved.ok || !useAgentRunStore.getState().saved) return { ok: false, error: approved.error || useAgentRunStore.getState().saveError || 'The approval could not be saved. Nothing was scheduled.' };
+            run = useAgentRunStore.getState().run;
+        }
+        if (run.status !== 'posting') return { ok: false, error: 'ROKA is not ready to schedule this post yet.' };
+        const approved = run.approvals?.find(item => item.kind === 'schedule' && item.decision === 'approved')?.posts?.find(post => post.key === 'export-post');
+        const proposedTime = new Date(scheduledAt).toISOString();
+        if (!approved || approved.provider !== provider || approved.title !== title || approved.caption !== caption || approved.scheduledAt !== proposedTime) return { ok: false, error: 'This post differs from the saved approval. Start a new ROKA post task to change it.' };
+        return { ok: true };
+    };
 
     useEffect(() => {
         const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -525,9 +755,30 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled }) {
                         <SocialPublisher
                             mediaUrl={picked.mediaUrl}
                             sourceId={`export:${picked.name}`}
+                            rokaSourceId={picked.id}
+                            rokaDraft={rokaDraft}
                             defaultTitle={picked.projectName || ''}
                             video={video}
                             onScheduled={onScheduled}
+                            onRokaStarted={startRoka}
+                            onRokaPrepared={(draft) => {
+                                const result = useAgentRunStore.getState().recordExportPostDraft({ ...draft, sourceId: picked.id });
+                                return Promise.resolve(result).then(saved => {
+                                    if (saved.ok) setRokaDraft({ status: 'awaiting_schedule_approval', request: draft.request, ...draft });
+                                    return saved;
+                                });
+                            }}
+                            beforeSubmit={approveRokaSchedule}
+                            onGoalScheduled={(publication) => {
+                                const run = useAgentRunStore.getState().run;
+                                return run?.goal?.kind === 'post_export' && run.goal.params?.sourceId === picked.id
+                                    ? useAgentRunStore.getState().finishExportPost(publication) : undefined;
+                            }}
+                            onGoalFailure={(error) => {
+                                const run = useAgentRunStore.getState().run;
+                                return run?.goal?.kind === 'post_export' && run.goal.params?.sourceId === picked.id
+                                    ? useAgentRunStore.getState().failExportPost(error) : undefined;
+                            }}
                         />
                     </>
                 )}

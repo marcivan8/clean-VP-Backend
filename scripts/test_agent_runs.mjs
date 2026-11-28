@@ -16,6 +16,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓', m); } else { fail++
 
 const G = await import('../client/src/agent/runs/goalContract.js');
 const R = await import('../client/src/agent/runs/runState.js');
+const P = await import('../client/src/agent/ToolCapabilityCatalog.js');
 
 // ── §1 ──────────────────────────────────────────────────────────────────────
 console.log('\n§1 goal object and capability contract');
@@ -25,6 +26,16 @@ console.log('\n§1 goal object and capability contract');
     ok(g.goal.params.platforms.length === 1 && g.goal.params.platforms[0] === 'tiktok', 'unknown and repeated platforms are dropped');
     ok(g.goal.params.finish.popOut === false && g.goal.params.finish.polish === true, 'finish options are booleans with safe defaults (pop-out only when asked)');
     ok(!G.createGoal('post_everywhere').ok, 'an unknown goal is refused');
+    ok(P.PLATFORM_AGENT_DOMAINS.includes('editing') && P.PLATFORM_AGENT_DOMAINS.includes('media')
+        && P.PLATFORM_AGENT_DOMAINS.includes('export') && P.PLATFORM_AGENT_DOMAINS.includes('planner')
+        && P.PLATFORM_AGENT_DOMAINS.includes('publishing') && P.PLATFORM_AGENT_DOMAINS.includes('design_studio')
+        && P.PLATFORM_AGENT_DOMAINS.includes('motion'), 'the platform capability taxonomy spans user outcomes, not just editor tools');
+    ok(P.domainForTool('design_copilot') === 'design_studio' && P.domainForTool('compose_motion') === 'motion', 'Design Studio and motion engine actions have distinct outcome domains');
+    ok(P.domainForTool('search_uploaded_assets') === 'media' && P.domainForTool('export_video') === 'export'
+        && P.domainForTool('schedule_post') === 'publishing' && P.domainForTool('planner_calendar') === 'planner', 'capabilities resolve to their platform domain');
+    ok(P.checkToolApproval('schedule_post').required === 'publish' && !P.checkToolApproval('schedule_post').ok
+        && P.checkToolApproval('schedule_post', { publish: true }).ok, 'publishing needs a positive user approval receipt');
+    ok(P.checkToolApproval('buy_credits').required === 'spend' && !P.checkToolApproval('buy_credits').ok, 'paid actions need a positive user approval receipt');
     ok(G.createGoal('shorts_from_long_video', {}).goal.params.platforms.length === 3, 'no platform named: all three');
     ok(G.checkStep('shorts_from_long_video', 'find').ok && G.checkStep('shorts_from_long_video', 'finish').ok, 'find and finish are allowed');
     for (const outward of ['export', 'publish', 'schedule_post', 'edit_main_timeline']) {
@@ -88,7 +99,34 @@ console.log('\n§2 run state machine');
     ok(rejected.run.status === R.STATUS.STOPPED && rejected.run.stopReason === 'not now' && rejected.run.approvals[0].decision === 'rejected', 'a declined plan stops the run with the reason');
     const finding = R.applyRunEvent(fresh, { type: 'approve_plan' }, 5).run;
     const failed = R.applyRunEvent(finding, { type: 'step_failed', error: 'no transcript' }, 9).run;
-    ok(failed.status === R.STATUS.FAILED && failed.stopReason === 'no transcript' && failed.steps.find(s => s.id === 'find').status === 'failed', 'a failed step fails the run and says why');
+    ok(failed.status === R.STATUS.BLOCKED && failed.stopReason === 'no transcript' && failed.resumeFrom === 'find' && failed.steps.find(s => s.id === 'find').status === 'failed', 'a failed step records its blocker and resumable checkpoint');
+    const retried = R.applyRunEvent(failed, { type: 'resume' }, 10);
+    ok(retried.ok && retried.run.status === R.STATUS.FINDING && retried.run.steps.find(s => s.id === 'find').status === 'running', 'a blocked step can resume from its saved checkpoint');
+    const scheduleGoal = G.createGoal('shorts_to_posts', { count: 2 }).goal;
+    const scheduleAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    let posting = R.createRun(scheduleGoal, { now: Date.now() });
+    const advance = (event) => {
+        const result = R.applyRunEvent(posting, event, Date.now());
+        if (!result.ok) throw new Error(`posting fixture: ${result.error}`);
+        posting = result.run;
+    };
+    advance({ type: 'approve_plan' });
+    advance({ type: 'shorts_found', shortIds: ['one', 'two'] });
+    advance({ type: 'decide_short', shortId: 'one', decision: 'kept' });
+    advance({ type: 'decide_short', shortId: 'two', decision: 'kept' });
+    advance({ type: 'start_finish' });
+    advance({ type: 'short_finished', shortId: 'one', applied: [] });
+    advance({ type: 'short_finished', shortId: 'two', applied: [] });
+    advance({ type: 'finish_done', verification: { met: true, checks: [] } });
+    const drafts = ['one', 'two'].map((shortId) => ({ key: shortId, shortId, platform: 'shorts', provider: 'youtube', title: `Title ${shortId}`, caption: 'Approved copy', scheduledAt: scheduleAt }));
+    advance({ type: 'posts_prepared', posts: drafts });
+    advance({ type: 'approve_schedule', posts: drafts });
+    advance({ type: 'post_result', key: 'one', publicationId: 'publication-one' });
+    advance({ type: 'post_result', key: 'two', error: 'temporary provider error' });
+    advance({ type: 'posting_done' });
+    ok(posting.status === R.STATUS.BLOCKED && posting.resumeFrom === 'post' && R.pendingPosts(posting).map(p => p.key).join() === 'two', 'partial scheduling blocks transparently and retains only unscheduled posts for retry');
+    advance({ type: 'resume' });
+    ok(posting.status === R.STATUS.POSTING && R.pendingPosts(posting).map(p => p.key).join() === 'two', 'resuming a posting blocker never reschedules completed posts');
     const stopped = R.applyRunEvent(finding, { type: 'stop' }, 9).run;
     ok(stopped.status === R.STATUS.STOPPED && stopped.stopReason === 'Stopped by you' && stopped.steps.find(s => s.id === 'find').status === 'stopped', 'stopping records who stopped it and ends the running step');
     const none = R.applyRunEvent(finding, { type: 'shorts_found', shortIds: [], note: 'Nothing strong enough' }, 9).run;
@@ -153,9 +191,20 @@ const routes = require(routesPath);
     const clientStatuses = Object.values(R.STATUS).sort().join();
     ok(clientStatuses === [...routes.STATUSES].sort().join(), 'the server accepts exactly the run statuses the client produces');
     ok(Object.values(G.GOAL_KINDS).sort().join() === [...routes.GOAL_KINDS].sort().join(), 'and exactly the goal kinds');
+    const prePost = { status: 'awaiting_schedule_approval', state: { approvals: [], posts: [] } };
+    const approvedPost = { key: 'p1', provider: 'instagram', scheduledAt: '2026-12-01T12:00:00.000Z', title: 'Approved title', caption: 'Approved copy' };
+    const scheduleState = { approvals: [{ kind: 'schedule', decision: 'approved', posts: [approvedPost], skipped: [] }], posts: [{ ...approvedPost }] };
+    ok(!routes.validateRunTransition(prePost, { status: 'posting', state: { approvals: [], posts: [] } }).value, 'posting cannot start without schedule approval');
+    ok(routes.validateRunTransition(prePost, { status: 'posting', state: scheduleState }).value === true, 'the approved post payload can enter the outward step');
+    ok(!routes.validateRunTransition({ status: 'posting', state: scheduleState }, { status: 'posting', state: { ...scheduleState, posts: [{ ...approvedPost, caption: 'Changed after approval' }] } }).value, 'post copy cannot change after approval, including during resume');
+    ok(!routes.validateRunTransition({ status: 'finding', state: { approvals: [{ kind: 'plan', decision: 'approved' }] } }, { status: 'finding', state: { approvals: [] } }).value, 'an approval receipt cannot be erased from a saved run');
+    const blockedFind = { status: 'blocked', state: { approvals: [{ kind: 'plan', decision: 'approved' }], resumeFrom: 'find' } };
+    ok(routes.validateRunTransition({ status: 'finding', state: blockedFind.state }, blockedFind).value === true
+        && routes.validateRunTransition(blockedFind, { status: 'finding', state: blockedFind.state }).value === true
+        && !routes.validateRunTransition(blockedFind, { status: 'finishing', state: blockedFind.state }).value, 'the server only permits blocked runs to resume at their saved step');
     const mig = read('supabase/migrations/20240014_agent_runs.sql');
     // R179 widened the status check in a later migration; the newest one must list them all.
-    const statusMig = read('supabase/migrations/20240015_agent_run_posting.sql');
+    const statusMig = read('supabase/migrations/20240017_agent_run_blockers.sql');
     ok(routes.STATUSES.every(s => statusMig.includes(`'${s}'`)) && /drop constraint if exists agent_runs_status_check/.test(statusMig), 'the latest migration check constraint lists every status');
     ok(/enable row level security/.test(mig) && !/create policy/i.test(mig), 'the table is backend-only: RLS on, no policy');
     ok(/references auth\.users\(id\) on delete cascade/.test(mig) && /references projects\(id\) on delete cascade/.test(mig), 'runs are deleted with the account or the project');
@@ -170,7 +219,7 @@ app.use(express.json({ limit: '1mb' }));
 app.use(agentRunContext);
 app.use('/api/agent-runs', routes);
 const server = http.createServer(app);
-await new Promise(r => server.listen(0, r));
+await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}/api/agent-runs`;
 const call = async (method, p, user, body) => {
     const r = await fetch(base + p, { method, headers: { 'content-type': 'application/json', ...(user ? { 'x-user': user } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -188,6 +237,7 @@ try {
     const created = await call('POST', '/', 'u1', { projectId: P1, goal, status: 'awaiting_plan_approval', state: { steps: [] } });
     ok(created.status === 201 && created.body.run?.id && fakeDb.agent_runs.length === 1, 'a run is created and stored');
     const id = created.body.run.id;
+    ok((await call('POST', '/', 'u1', { projectId: P1, goal, status: 'finding', state: {} })).status === 400, 'a new run cannot skip its approval checkpoint');
     ok((await call('GET', `/${id}`, 'u2')).status === 404, "someone else's run reads as not found");
     ok((await call('PATCH', `/${id}`, 'u2', { status: 'finding', state: {} })).status === 404, "and cannot be changed");
     const latest = await call('GET', `/latest?projectId=${P1}`, 'u1');
@@ -212,9 +262,19 @@ try {
     ok(pr.wr === true, "the wrapped AI call still returns the SDK's own promise (withResponse kept)");
     ok(L.usageFor(id)?.aiCalls === 1 && L.usageFor(id).inputTokens === 120 && L.usageFor(id).outputTokens === 30, 'only the call made inside the run step is counted, with its tokens');
 
-    const patched = await call('PATCH', `/${id}`, 'u1', { status: 'done', state: { steps: [{ id: 'find', status: 'done', startedAt: 1, endedAt: 2 }] } });
-    ok(patched.status === 200 && patched.body.run.status === 'done', 'the owner saves a state change');
+    const skipped = await call('PATCH', `/${id}`, 'u1', { status: 'done', state: { steps: [] } });
+    ok(skipped.status === 409, 'the server refuses a status jump that skips the goal workflow');
+    const patched = await call('PATCH', `/${id}`, 'u1', { status: 'awaiting_plan_approval', state: { steps: [{ id: 'plan', status: 'done' }] } });
+    ok(patched.status === 200 && patched.body.run.status === 'awaiting_plan_approval', 'the owner checkpoints progress without changing the run phase');
     ok(patched.body.run.cost?.aiCalls === 1 && patched.body.run.cost?.inputTokens === 120, 'the saved run carries the cost the server counted');
+    let runState = { approvals: [{ kind: 'plan', decision: 'approved', at: 10 }], steps: [{ id: 'find', status: 'running', startedAt: 11 }] };
+    const finding = await call('PATCH', `/${id}`, 'u1', { status: 'finding', state: runState });
+    ok(finding.status === 200, 'an approved plan can enter the find step');
+    ok((await call('PATCH', `/${id}`, 'u1', { status: 'awaiting_short_review', state: runState })).status === 200, 'finding can checkpoint into review');
+    runState = { ...runState, approvals: [...runState.approvals, { kind: 'each_short', decision: 'approved', at: 12 }] };
+    ok((await call('PATCH', `/${id}`, 'u1', { status: 'finishing', state: runState })).status === 200, 'approved shorts can enter finishing');
+    const terminal = await call('PATCH', `/${id}`, 'u1', { status: 'done', state: runState });
+    ok(terminal.status === 200 && terminal.body.run.status === 'done', 'a run ends after completing its approved edit steps');
     ok((await call('PATCH', `/${id}`, 'u1', { status: 'finding', state: {} })).status === 409, 'an ended run can no longer change');
 } finally {
     server.close();
@@ -372,16 +432,21 @@ console.log('\n§7 typed goals: sentence -> criteria -> verify');
     ok(/brand: opts\.brand \|\| null/.test(read('client/src/agent/shortFinisher.js')), 'the finisher passes it on');
     const store = read('client/src/store/useAgentRunStore.js');
     ok(/verifyShorts\(get\(\)\.run\.criteria/.test(store) && /type: 'finish_done', verification/.test(store), 'the run verifies before it ends');
+    ok(/Could not check for posts already scheduled[\s\S]*Retry when the Planner is reachable/.test(store), 'publishing fails closed when it cannot check for a duplicate scheduled post');
+
+    const execution = read('client/src/agent/MediaExecutionEngine.js');
+    ok(/existingRunShorts[\s\S]*short\?\.runId === runId/.test(execution) && execution.includes('...(runId ? { runId } : {})'), 'retrying a partially persisted find step reuses its run-tagged shorts');
+    ok(/runId: run\.id/.test(store) && /filter\(short => short\?\.runId === run\.id\)/.test(store), 'a goal run adopts only the shorts it created');
 
     // Chat routing
     const wc = read('client/src/agent/WorkflowController.js');
-    ok(/const goal = this\._shortsGoalFor\(prompt\);[\s\S]*?this\._startShortsRun\(goal\);\s*return;[\s\S]*?this\.actor\.send\(\{ type: 'START'/.test(wc), 'a typed shorts goal starts a run instead of the one-shot command');
+    ok(/const goal = resumeProjectOutcomeId \? null : this\._shortsGoalFor\(prompt\);[\s\S]*?this\._startShortsRun\(goal\);\s*return;[\s\S]*?this\.actor\.send\(\{ type: 'START'/.test(wc), 'a typed shorts goal starts a run instead of the one-shot command');
     ok(/editingMode === 'auto'/.test(wc.slice(wc.indexOf('_shortsGoalFor(prompt) {'))) && /innerWidth < 768/.test(wc), 'not in Auto mode and not on mobile (no run screen there yet)');
     ok(/ai\.setIsAnalyzing\(false\)/.test(wc) && /getUserPlanDirect\(\)\) === 'free'/.test(wc), 'the chat spinner is cleared and Free accounts get the upgrade prompt');
     ok(/verification: ns\.verification/.test(read('services/tracing/langfuse.js')), 'the verdict is in the Langfuse trace');
     for (const l of ['en', 'fr']) {
         const ed = JSON.parse(read(`client/src/locales/${l}/editor.json`)).agentRun;
-        ok(['maxLength', 'noBrandKit', 'met', 'notMet', 'checkedAgainst'].every(k => ed[k]), `${l}: the goal copy exists`);
+        ok(['maxLength', 'noBrandKit', 'met', 'notMet', 'checkedAgainst', 'blocked', 'blockedResume', 'retryStep'].every(k => ed[k]), `${l}: the goal and blocker copy exists`);
     }
 }
 

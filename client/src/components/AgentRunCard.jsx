@@ -189,7 +189,7 @@ function ScheduleApproval({ run, t, busy, act }) {
             </ul>
             <div className="flex flex-wrap gap-1.5">
                 <button type="button" disabled={busy || !going.length || blocked} onClick={() => act(() => store.approveSchedule(posts))}
-                    className={`${btn} bg-primary text-primary-foreground`}>
+                    className={`${btn} vl-action-primary`}>
                     <CalendarClock className="w-3 h-3" /> {t('agentRun.approveSchedule', { count: going.length, defaultValue: 'Approve and schedule {{count}}' })}
                 </button>
                 <button type="button" disabled={busy} onClick={() => act(() => store.refreshAccounts())} className={`${btn} bg-secondary`}>
@@ -309,7 +309,7 @@ export default function AgentRunCard() {
                         : t('agentRun.planSteps', 'Then: find the strongest passages, you keep or drop each one, and the kept ones are finished (framing, captions, motion, sound). It stops there: exporting and posting stay with you.')}</p>
                     <div className="flex gap-1.5">
                         <button type="button" disabled={busy} onClick={() => act(() => store.approvePlan({ count, platforms, maxSeconds: Number(maxSeconds) >= 10 ? Number(maxSeconds) : null }))}
-                            className={`${btn} bg-primary text-primary-foreground`}>
+                            className={`${btn} vl-action-primary`}>
                             <Check className="w-3 h-3" /> {t('agentRun.approvePlan', 'Approve and find')}
                         </button>
                         <button type="button" disabled={busy} onClick={() => act(() => store.rejectPlan(t('agentRun.declined', 'Plan declined')))}
@@ -333,7 +333,7 @@ export default function AgentRunCard() {
                     <p>{t('agentRun.review', { decided, total: run.shortIds.length, defaultValue: 'Keep or drop each short below ({{decided}} of {{total}} decided).' })}</p>
                     <div className="flex gap-1.5">
                         <button type="button" disabled={busy || decided < run.shortIds.length} onClick={() => act(() => store.finishKept())}
-                            className={`${btn} bg-primary text-primary-foreground`}>
+                            className={`${btn} vl-action-primary`}>
                             <Check className="w-3 h-3" /> {kept
                                 ? t('agentRun.finishKept', { count: kept, defaultValue: 'Finish {{count}} kept' })
                                 : t('agentRun.dropAll', 'Drop all and stop')}
@@ -374,13 +374,15 @@ export default function AgentRunCard() {
                 </div>
             )}
 
-            {run.status === STATUS.INTERRUPTED && (
+            {(run.status === STATUS.INTERRUPTED || run.status === STATUS.BLOCKED) && (
                 <>
                     <p className="flex items-start gap-1 text-amber-400"><AlertTriangle className="w-3 h-3 shrink-0 mt-px" />
-                        {t('agentRun.interrupted', 'The page closed while this run was working. Resume to pick up where it stopped.')}</p>
+                        {run.status === STATUS.BLOCKED
+                            ? <>{t('agentRun.blocked', 'This step could not continue:')} {run.stopReason} {t('agentRun.blockedResume', 'After fixing the issue, resume to retry this step.')}</>
+                            : t('agentRun.interrupted', 'The page closed while this run was working. Resume to pick up where it stopped.')}</p>
                     <div className="flex gap-1.5">
-                        <button type="button" disabled={busy} onClick={() => act(() => store.resume())} className={`${btn} bg-primary text-primary-foreground`}>
-                            <RotateCcw className="w-3 h-3" /> {t('agentRun.resume', 'Resume')}
+                        <button type="button" disabled={busy} onClick={() => act(() => store.resume())} className={`${btn} vl-action-primary`}>
+                            <RotateCcw className="w-3 h-3" /> {run.status === STATUS.BLOCKED ? t('agentRun.retryStep', 'Try again') : t('agentRun.resume', 'Resume')}
                         </button>
                         <button type="button" disabled={busy} onClick={() => store.stop()} className={`${btn} bg-secondary`}><Square className="w-3 h-3" /> {t('agentRun.stop', 'Stop')}</button>
                     </div>

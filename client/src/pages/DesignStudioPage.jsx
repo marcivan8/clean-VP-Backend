@@ -177,8 +177,8 @@ function DesignProjectGate() {
                 <div style={{ maxWidth: 420, textAlign: 'center' }}>
                     <p style={{ fontSize: 15, marginBottom: 16 }}>{state.message}</p>
                     <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-                        <button type="button" onClick={() => navigate('/design')} style={{ padding: '9px 16px', borderRadius: 999, border: 0, background: 'var(--accent)', color: '#fff', cursor: 'pointer' }}>New design</button>
-                        <button type="button" onClick={() => navigate('/dashboard')} style={{ padding: '9px 16px', borderRadius: 999, border: '0.5px solid var(--line-strong)', background: 'transparent', color: 'var(--fg)', cursor: 'pointer' }}>My projects</button>
+                        <button type="button" onClick={() => navigate('/design')} className="vl-action-primary">New design</button>
+                        <button type="button" onClick={() => navigate('/dashboard')} className="vl-action-secondary">My projects</button>
                     </div>
                 </div>
             </div>
@@ -205,8 +205,8 @@ function NewDesignDialog() {
     };
     return (
         <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'var(--bg)', color: 'var(--fg)', fontFamily: 'var(--f-sans)' }}>
-            <form onSubmit={submit} aria-labelledby="new-design-title" style={{ width: '100%', maxWidth: 440, padding: '28px 24px', borderRadius: 16, background: 'rgba(255,255,255,0.04)', border: '0.5px solid rgba(255,255,255,0.09)', display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <h1 id="new-design-title" style={{ fontSize: 22, margin: 0 }}>New design</h1>
+            <form onSubmit={submit} aria-labelledby="new-design-title" style={{ width: '100%', maxWidth: 440, padding: '28px 24px', borderRadius: 18, background: 'var(--ds-surface-marketing)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <h1 id="new-design-title" style={{ fontFamily: 'var(--f-display)', fontSize: 24, margin: 0 }}>New design</h1>
                 <label htmlFor="new-design-name" style={{ fontSize: 13, color: 'var(--fg-2)' }}>Project name</label>
                 <input id="new-design-name" autoFocus value={name} maxLength={120} onChange={e => setName(e.target.value)} placeholder="e.g. Launch thumbnail"
                     style={{ height: 44, padding: '0 12px', borderRadius: 10, border: '1px solid var(--line-strong)', background: 'var(--bg-2)', color: 'var(--fg)', fontSize: 15 }} />
@@ -217,10 +217,10 @@ function NewDesignDialog() {
                 </select>
                 {error && <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--coral, #F87171)' }}>{error}</p>}
                 <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
-                    <button type="submit" disabled={busy} style={{ flex: 1, height: 44, borderRadius: 999, border: 0, background: 'linear-gradient(135deg, var(--accent), var(--violet))', color: '#fff', fontWeight: 600, fontSize: 14, cursor: 'pointer', opacity: busy ? 0.6 : 1 }}>
+                    <button type="submit" disabled={busy} className="vl-action-primary" style={{ flex: 1, minHeight: 52, fontSize: 15 }}>
                         {busy ? 'Creating…' : 'Create design'}
                     </button>
-                    <button type="button" onClick={() => navigate('/dashboard')} style={{ height: 44, padding: '0 18px', borderRadius: 999, border: '0.5px solid var(--line-strong)', background: 'transparent', color: 'var(--fg)', fontSize: 14, cursor: 'pointer' }}>
+                    <button type="button" onClick={() => navigate('/dashboard')} className="vl-action-secondary" style={{ minHeight: 52, fontSize: 15 }}>
                         Cancel
                     </button>
                 </div>
@@ -2326,6 +2326,7 @@ function DesignStudioEditor({ projectId, projectName }) {
 
                     {/* Floating Collapsible AI Copilot Drawer (Image 1 Inspiration) */}
                     <DesignStudioAiDirector
+                        projectId={projectId}
                         layers={layers}
                         setLayers={setLayers}
                         selectedLayerIds={selectedLayerIds}

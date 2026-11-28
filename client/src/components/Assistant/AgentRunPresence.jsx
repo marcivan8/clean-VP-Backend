@@ -1,0 +1,125 @@
+import React, { useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowRight, Bot, Loader2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import useTimelineStore from '../../store/useTimelineStore';
+import useAIStore from '../../store/useAIStore';
+import useAgentRunStore from '../../store/useAgentRunStore';
+import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore';
+import { STATUS } from '../../agent/runs/runState.js';
+import { getResumableJob } from '../../agent/longFormJobMemory.js';
+
+const STATUS_COPY = Object.freeze({
+    [STATUS.AWAITING_PLAN]: ['agentRun.presencePlan', 'Plan ready for your review'],
+    [STATUS.FINDING]: ['agentRun.finding', 'Finding the strongest passages…'],
+    [STATUS.AWAITING_REVIEW]: ['agentRun.presenceReview', 'Your shorts are ready to review'],
+    [STATUS.FINISHING]: ['agentRun.finishing', 'Finishing your selected shorts…'],
+    [STATUS.PREPARING_POSTS]: ['agentRun.preparingPosts', 'Preparing post copy and times…'],
+    [STATUS.AWAITING_SCHEDULE]: ['agentRun.presenceSchedule', 'Schedule ready for your approval'],
+    [STATUS.POSTING]: ['agentRun.posting', 'Exporting and scheduling approved posts…'],
+    [STATUS.INTERRUPTED]: ['agentRun.interrupted', 'This run paused when the page closed.'],
+    [STATUS.BLOCKED]: ['agentRun.blocked', 'This run needs attention:'],
+    [STATUS.DONE]: ['agentRun.presenceDone', 'Goal complete'],
+    [STATUS.STOPPED]: ['agentRun.stopped', 'This run was stopped.'],
+    [STATUS.FAILED]: ['agentRun.failed', 'This run could not finish:'],
+});
+
+export default function AgentRunPresence() {
+    const { t } = useTranslation('editor');
+    const navigate = useNavigate();
+    const projectId = useTimelineStore(state => state.projectId);
+    const run = useAgentRunStore(state => state.run);
+    const saved = useAgentRunStore(state => state.saved);
+    const outcome = useProjectOutcomeRunStore(state => state.run);
+    const outcomeSaved = useProjectOutcomeRunStore(state => state.saved);
+
+    useEffect(() => {
+        if (!projectId) return;
+        useAgentRunStore.getState().loadLatest(projectId).catch(error => {
+            console.error('[AgentRunPresence] could not load the latest run:', error);
+        });
+        useProjectOutcomeRunStore.getState().loadLatest(projectId).catch(error => {
+            console.error('[AgentRunPresence] could not load the latest project task:', error);
+        });
+    }, [projectId]);
+
+    const projectTask = outcome && (!outcome.projectId || outcome.projectId === projectId) ? outcome : null;
+    const projectTaskActive = projectTask && !['done', 'stopped', 'failed'].includes(projectTask.status);
+    const hasResumableEdit = !!(projectTask && ['blocked', 'interrupted'].includes(projectTask.status)
+        && projectTask.stage !== 'clarification' && getResumableJob(projectId));
+    const stageLabels = { understand: 'Understanding your request', plan: 'Planning the work', approval: 'Waiting for your approval', apply: 'Applying project changes', verify: 'Checking the result', complete: 'Task complete', clarification: 'Needs your input', blocked: 'Needs attention', queued: 'Starting' };
+    const domainLabels = { editing: 'Editing', media: 'Media', audio: 'Audio', motion: 'Motion', design_studio: 'Design Studio', export: 'Export', planner: 'Planner', publishing: 'Publishing', account: 'Account' };
+
+    const [statusKey, statusDefault] = run ? (STATUS_COPY[run.status] || ['agentRun.presenceWorking', 'Working toward your goal…']) : ['agentRun.presenceWorking', 'Working toward your goal…'];
+    const busy = !!run && [STATUS.FINDING, STATUS.FINISHING, STATUS.PREPARING_POSTS, STATUS.POSTING].includes(run.status);
+    const request = String(run?.goal?.request || '').trim();
+    const openRun = () => {
+        if (run?.goal?.kind === 'post_export') { navigate('/planner'); return; }
+        const ai = useAIStore.getState();
+        if (typeof ai.requestPanel === 'function') ai.requestPanel('shorts');
+        else ai.setActiveTab?.('shorts');
+    };
+
+    return (
+        <>
+        {projectTask && <section className="mx-1 mb-2 overflow-hidden rounded-xl" role="status" aria-live="polite" data-testid="project-outcome-run-presence" style={{ background: 'color-mix(in oklch, var(--accent) 7%, rgba(255,255,255,0.035))', border: '1px solid color-mix(in oklch, var(--accent) 24%, var(--line-soft))' }}>
+            <div className="h-px" style={{ background: 'linear-gradient(90deg, var(--accent), transparent)' }} />
+            <div className="p-3">
+                <div className="flex items-center gap-2"><Bot className="h-4 w-4" style={{ color: 'var(--accent)' }} /><span className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--accent)', fontFamily: 'var(--f-mono)' }}>ROKA · PROJECT TASK</span>{!outcomeSaved && <span className="text-[10px] text-amber-300">Not saved</span>}</div>
+                <p className="mt-1 line-clamp-2 text-xs" style={{ color: 'var(--fg)' }}>{projectTask.goal?.request}</p>
+                <p className="mt-1 text-xs" style={{ color: 'var(--fg-2)' }}>{stageLabels[projectTask.stage] || 'Working toward your goal'}{projectTask.status === 'finding' && projectTask.progress > 0 ? ` · ${projectTask.progress}%` : ''}</p>
+                {(projectTask.currentDomain || projectTask.currentActivity) && <p className="mt-1 text-[11px]" style={{ color: 'var(--fg-3, var(--fg-2))' }}>{domainLabels[projectTask.currentDomain] || 'Project'}{projectTask.currentActivity ? ` · ${projectTask.currentActivity}` : ''}</p>}
+                {(projectTask.activities || []).slice(-3).map(activity => <div key={activity.key} className="mt-1 flex min-w-0 items-baseline gap-2 text-[11px]" style={{ color: activity.state === 'failed' ? 'var(--amber, #fbbf24)' : 'var(--fg-2)' }}><span className="shrink-0" aria-hidden="true">{activity.state === 'done' ? '✓' : activity.state === 'failed' ? '!' : '·'}</span><span className="truncate">{activity.label || activity.action}</span>{activity.message && <span className="truncate opacity-75">{activity.message}</span>}</div>)}
+                {projectTask.stopReason && <p className="mt-1 text-xs text-amber-300">{projectTask.stopReason}</p>}
+                {projectTaskActive && <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full transition-all" style={{ width: `${Math.max(4, Math.min(100, projectTask.progress || 4))}%`, background: 'var(--accent)' }} /></div>}
+                {hasResumableEdit && <button type="button" onClick={() => { import('../../agent/WorkflowController.js').then(({ workflowController }) => workflowController.resumeBlockedProjectOutcome()).catch(error => console.error('[AgentRunPresence] resume failed:', error)); }} className="vl-action-secondary mt-2 rounded-full px-3 py-1 text-[11px]">{t('agentRun.continueRemainingSteps', 'Continue remaining steps')}</button>}
+                {['blocked', 'interrupted'].includes(projectTask.status) && projectTask.retrySafe && <button type="button" onClick={() => { import('../../agent/WorkflowController.js').then(({ workflowController }) => workflowController.processUserPrompt(projectTask.goal.request, { resumeProjectOutcomeId: projectTask.id })).catch(error => console.error('[AgentRunPresence] retry failed:', error)); }} className="vl-action-secondary mt-2 rounded-full px-3 py-1 text-[11px]">Resume saved request</button>}
+                {projectTask.status === 'interrupted' && !hasResumableEdit && <p className="mt-1 text-[11px] text-muted-foreground">Review the timeline first. Then tell ROKA what should happen next.</p>}
+                {projectTask.status === 'blocked' && !projectTask.retrySafe && !hasResumableEdit && <p className="mt-1 text-[11px] text-muted-foreground">Check the timeline before continuing so changes are not duplicated.</p>}
+            </div>
+        </section>}
+        {(!run || (run.projectId && run.projectId !== projectId && run.goal?.kind !== 'post_export')) ? null : <section
+            className="mx-1 mb-2 rounded-xl overflow-hidden"
+            role="status"
+            aria-live="polite"
+            data-testid="agent-run-presence"
+            style={{
+                background: 'color-mix(in oklch, var(--accent) 7%, rgba(255,255,255,0.035))',
+                border: '1px solid color-mix(in oklch, var(--accent) 24%, var(--line-soft))',
+            }}
+        >
+            <div className="h-px" style={{ background: 'linear-gradient(90deg, var(--accent), color-mix(in oklch, var(--accent) 10%, transparent))' }} />
+            <div className="flex items-start gap-2.5 p-3">
+                <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg" style={{ background: 'color-mix(in oklch, var(--accent) 14%, transparent)', color: 'var(--accent)' }}>
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Bot className="h-4 w-4" />}
+                </span>
+                <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--accent)', fontFamily: 'var(--f-mono)' }}>
+                            {t('agentRun.presenceTitle', 'ROKA goal')}
+                        </span>
+                        {!saved && <span className="text-[10px] text-amber-300">{t('agentRun.notSaved', 'Not saved')}</span>}
+                    </div>
+                    {request && <p className="mt-1 line-clamp-2 text-xs" style={{ color: 'var(--fg)', fontFamily: 'var(--f-sans)' }}>{request}</p>}
+                    <p className="mt-1 text-xs" style={{ color: 'var(--fg-2)', fontFamily: 'var(--f-sans)' }}>
+                        {run.status === STATUS.AWAITING_REVIEW
+                            ? t(statusKey, { decided: run.shortIds.filter(id => run.decisions?.[id]).length, total: run.shortIds.length, defaultValue: 'Your shorts are ready to review ({{decided}}/{{total}}).' })
+                            : t(statusKey, statusDefault)}
+                    </p>
+                    {(run.status === STATUS.BLOCKED || run.status === STATUS.INTERRUPTED) && run.stopReason && (
+                        <p className="mt-1 text-xs text-amber-300">{run.stopReason}</p>
+                    )}
+                </div>
+                <button
+                    type="button"
+                    onClick={openRun}
+                    className="vl-action-secondary flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px]"
+                    aria-label={t('agentRun.presenceOpen', 'Open goal actions')}
+                >
+                    {t('agentRun.presenceOpenLabel', 'Open')} <ArrowRight className="h-3 w-3" />
+                </button>
+            </div>
+        </section>}
+        </>
+    );
+}
