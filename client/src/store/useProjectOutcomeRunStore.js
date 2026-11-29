@@ -27,6 +27,7 @@ const useProjectOutcomeRunStore = create((set, get) => ({
             const createdAt = Date.now();
             const run = { id: null, projectId, goal: built.goal, status: 'awaiting_plan_approval',
                 stage: 'understand', progress: 0, retrySafe: false, result: null, stopReason: null,
+                currentDomain: null, currentActivity: null, plan: null, executionPlan: null, verification: null,
                 approvals: [], activities: [], steps: [{ id: 'understand', status: 'running', startedAt: createdAt }], createdAt };
             set({ run, saved: false, saveError: null });
             const res = await createRunRemote(run);

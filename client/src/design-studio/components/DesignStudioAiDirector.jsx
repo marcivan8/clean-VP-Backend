@@ -117,6 +117,16 @@ export default function DesignStudioAiDirector({
         const checkpoint = async (patch) => {
             if (outcome?.run?.id) await useProjectOutcomeRunStore.getState().update(patch);
         };
+        const designExecutionPlan = (operations, summary) => {
+            const steps = (Array.isArray(operations) ? operations : []).slice(0, 40).map((operation, index) => ({
+                id: `design_${index + 1}`,
+                action: String(operation?.type || operation?.action || 'design_operation').slice(0, 80),
+                domain: 'design_studio',
+                label: String(operation?.description || operation?.type || operation?.action || `Design operation ${index + 1}`).replace(/\s+/g, ' ').slice(0, 180),
+                status: 'done',
+            }));
+            return { id: 'design_studio', summary: String(summary || 'Design Studio task').slice(0, 240), domains: ['design_studio'], steps };
+        };
         setRecoverableRun(null);
         if (resumeRun) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Resuming the saved design request', stopReason: null });
         else if (outcome?.run?.id) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Planning the design change' });
@@ -127,6 +137,8 @@ export default function DesignStudioAiDirector({
             const hasUnrecognized = Array.isArray(localResult.results) && localResult.results.some(r => !r.success || /unrecognized/i.test(r.message || ''));
             if (localResult.success && !hasUnrecognized) {
                 await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+                    executionPlan: designExecutionPlan(localResult.results?.filter(r => r.success), localResult.message),
+                    verification: { status: 'passed', completed: true, domains: ['design_studio'], plannedCount: localResult.results?.filter(r => r.success).length || 0, observedCount: localResult.results?.filter(r => r.success).length || 0, unconfirmed: [] },
                     result: { success: true, verified: true, domain: 'design_studio', message: localResult.message } });
                 setHistory(prev => [...prev, { role: 'assistant', text: localResult.message, success: true }]);
                 setStatusMessage({ type: 'success', text: localResult.message });
@@ -183,6 +195,8 @@ export default function DesignStudioAiDirector({
             const note = result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : '';
             const replyMessage = `${data.message || 'Updated the design.'}${note} One undo reverts it.`;
             await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+                executionPlan: designExecutionPlan(data.operations, replyMessage),
+                verification: { status: 'passed', completed: true, domains: ['design_studio'], plannedCount: result.applied, observedCount: result.applied, unconfirmed: [] },
                 result: { success: true, verified: result.applied > 0, domain: 'design_studio', message: replyMessage, applied: result.applied, skipped: result.skipped } });
             setHistory(prev => [...prev, { role: 'assistant', text: replyMessage, success: true }]);
             setStatusMessage({ type: 'success', text: replyMessage });

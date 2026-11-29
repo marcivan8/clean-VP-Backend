@@ -19,6 +19,7 @@ import { projectOutcomeCompletion } from './runs/projectOutcomeVerification.js';
 import { autoShortCount } from './PlatformProfiles.js';
 import useMobileFlowStore from '../store/useMobileFlowStore.js';
 import { domainForTool } from './ToolCapabilityCatalog.js';
+import { platformPlanFromEditor, mergePlatformPlanActivity, platformGoalEvidence } from './runs/platformGoalProgress.js';
 
 // Per-operation editorial descriptions and next-step suggestions.
 // Keys must match the `operation` field returned by IntentParser / EditJobManager.
@@ -262,8 +263,9 @@ const workflowMachine = createMachine({
                                     else activities.push(item);
                                 }
                                 const currentActivity = batch[batch.length - 1];
+                                const executionPlan = batch.reduce((current, item) => mergePlatformPlanActivity(current, item), latest.executionPlan);
                                 await outcomeStore.getState().update({ activities: activities.slice(-60), currentDomain: currentActivity.domain,
-                                    currentActivity: currentActivity.label || currentActivity.action || null, stage: 'apply' });
+                                    currentActivity: currentActivity.label || currentActivity.action || null, executionPlan, stage: 'apply' });
                             });
                             return activityWriteChain;
                         };
@@ -292,8 +294,14 @@ const workflowMachine = createMachine({
                             observedJobId = job.id;
                             const stageByState = { IDLE: 'queued', PLANNING: 'plan', CLARIFYING: 'clarification', WAITING_APPROVAL: 'approval', EXECUTING: 'apply', VERIFYING: 'verify', DONE: 'complete', FAILED: 'blocked', TIMEOUT: 'blocked' };
                             if (['EXECUTING', 'VERIFYING'].includes(job.state)) executionStarted = true;
+                            const editorPlan = job.plan ? platformPlanFromEditor(job.plan) : null;
                             const patch = { stage: stageByState[job.state] || 'working', progress: job.progress || 0, jobId: job.id,
-                                plan: job.plan || null, intent: job.intent?.operation || null };
+                                plan: job.plan || null, executionPlan: editorPlan || outcomeStore.getState().run?.executionPlan || null,
+                                intent: job.intent?.operation || null };
+                            if (editorPlan?.steps?.length) {
+                                patch.currentDomain = editorPlan.steps[0].domain;
+                                patch.currentActivity = editorPlan.steps[0].label || 'Plan ready';
+                            }
                             if (['EXECUTING', 'VERIFYING'].includes(job.state)) patch.status = 'finding';
                             else if (job.state === 'FAILED' || job.state === 'TIMEOUT') {
                                 patch.status = 'blocked'; patch.stopReason = job.error || 'The editing job stopped before completion.'; patch.retrySafe = false;
@@ -303,6 +311,12 @@ const workflowMachine = createMachine({
                         try {
                             const output = await (auto ? runAutopilot(userPrompt) : editJobManager.processEditRequest(userPrompt));
                             const patch = projectOutcomeCompletion(output, { auto });
+                            const latestRun = outcomeStore.getState().run;
+                            patch.verification = {
+                                ...platformGoalEvidence({ plan: latestRun?.executionPlan, activities: latestRun?.activities, output, auto }),
+                                status: patch.status === 'done' ? 'passed' : 'blocked',
+                                completed: patch.status === 'done',
+                            };
                             if (patch.status === 'blocked' && !output?.partialResult && !output?.success && !output?.requiresClarification) {
                                 patch.retrySafe = !executionStarted;
                             }

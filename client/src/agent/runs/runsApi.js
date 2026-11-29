@@ -19,6 +19,7 @@ export function runPayload(run) {
             result: run.result || null,
             stopReason: run.stopReason || null,
             plan: run.plan,
+            executionPlan: run.executionPlan || null,
             criteria: run.criteria,
             verification: run.verification,
             steps: run.steps,
@@ -52,6 +53,7 @@ export function runFromRow(row) {
         goal: row.goal,
         status: row.status,
         plan: s.plan || row.goal?.params || {},
+        executionPlan: s.executionPlan || null,
         criteria: s.criteria || row.goal?.criteria || {},
         verification: s.verification || null,
         steps: Array.isArray(s.steps) ? s.steps : [],
@@ -91,6 +93,18 @@ export const saveRunRemote = (run) => call(`/api/agent-runs/${encodeURIComponent
 export const latestRunRemote = (projectId, kind = 'shorts') => call(`/api/agent-runs/latest?projectId=${encodeURIComponent(projectId)}${kind ? `&kind=${encodeURIComponent(kind)}` : ''}`, { method: 'GET' });
 export const getRunRemote = (id) => call(`/api/agent-runs/${encodeURIComponent(id)}`, { method: 'GET' });
 
+/** In-flight ROKA work across projects and platform areas. */
+export async function activeRunsRemote() {
+    try {
+        const res = await authFetch('/api/agent-runs/active');
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) return { ok: false, runs: [], error: body?.message || body?.error || `Loading active tasks failed (${res.status}).` };
+        return { ok: true, runs: Array.isArray(body?.runs) ? body.runs : [] };
+    } catch (error) {
+        return { ok: false, runs: [], error: error?.message || 'Active tasks could not be loaded.' };
+    }
+}
+
 /** R180: the user's last ended runs that still teach, oldest first. Never throws. */
 export async function runHistoryRemote() {
     try {
@@ -114,4 +128,4 @@ export async function resetLearningRemote() {
     }
 }
 
-export default { runPayload, runFromRow, createRunRemote, saveRunRemote, latestRunRemote, getRunRemote, runHistoryRemote, resetLearningRemote };
+export default { runPayload, runFromRow, createRunRemote, saveRunRemote, latestRunRemote, getRunRemote, activeRunsRemote, runHistoryRemote, resetLearningRemote };

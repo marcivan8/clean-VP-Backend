@@ -43,8 +43,9 @@ export function domainForTool(name) {
     if (/publish|schedule|post_to|social_post/.test(id)) return 'publishing';
     if (/planner|calendar|analytics/.test(id)) return 'planner';
     if (/export|download|render/.test(id)) return 'export';
+    if (/^(?:search_uploaded_assets|search_assets|fetch_stock_broll|place_contextual_broll|locate_visual_targets|identify_quotable_moments|organize_clips|create_video_from_assets)$/.test(id)) return 'media';
     if (MEDIA_TOOLS.has(id)) return 'media';
-    if (AUDIO_TOOLS.has(id)) return 'audio';
+    if (AUDIO_TOOLS.has(id) || /^(?:music|add_music|enhance_audio|audio_)/.test(id)) return 'audio';
     if (MOTION_TOOLS.has(id) || /motion|scene|layout|transition|template|lut|preset|zoom|caption|text_overlay|keyword/.test(id)) return 'motion';
     if (/account|billing|subscription|upgrade|purchase|checkout/.test(id)) return 'account';
     return 'editing';

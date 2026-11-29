@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Bot, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -8,6 +8,7 @@ import useAgentRunStore from '../../store/useAgentRunStore';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore';
 import { STATUS } from '../../agent/runs/runState.js';
 import { getResumableJob } from '../../agent/longFormJobMemory.js';
+import { activeRunsRemote } from '../../agent/runs/runsApi.js';
 
 const STATUS_COPY = Object.freeze({
     [STATUS.AWAITING_PLAN]: ['agentRun.presencePlan', 'Plan ready for your review'],
@@ -32,6 +33,7 @@ export default function AgentRunPresence() {
     const saved = useAgentRunStore(state => state.saved);
     const outcome = useProjectOutcomeRunStore(state => state.run);
     const outcomeSaved = useProjectOutcomeRunStore(state => state.saved);
+    const [platformRuns, setPlatformRuns] = useState([]);
 
     useEffect(() => {
         if (!projectId) return;
@@ -41,10 +43,26 @@ export default function AgentRunPresence() {
         useProjectOutcomeRunStore.getState().loadLatest(projectId).catch(error => {
             console.error('[AgentRunPresence] could not load the latest project task:', error);
         });
+        let live = true;
+        let timer = null;
+        const refreshPlatformRuns = async () => {
+            timer = null;
+            const res = await activeRunsRemote();
+            if (!live) return;
+            if (res.ok) {
+                setPlatformRuns(res.runs);
+                const hasActive = res.runs.some(item => !['done', 'stopped', 'failed'].includes(item.status));
+                if (hasActive && !timer) timer = setTimeout(refreshPlatformRuns, 8000);
+            } else if (!timer) timer = setTimeout(refreshPlatformRuns, 20000);
+        };
+        refreshPlatformRuns();
+        return () => { live = false; if (timer) clearTimeout(timer); };
     }, [projectId]);
 
     const projectTask = outcome && (!outcome.projectId || outcome.projectId === projectId) ? outcome : null;
     const projectTaskActive = projectTask && !['done', 'stopped', 'failed'].includes(projectTask.status);
+    const localRunIds = new Set([projectTask?.id, run?.id].filter(Boolean));
+    const otherPlatformRuns = platformRuns.filter(item => !localRunIds.has(item.id)).slice(0, 4);
     const hasResumableEdit = !!(projectTask && ['blocked', 'interrupted'].includes(projectTask.status)
         && projectTask.stage !== 'clarification' && getResumableJob(projectId));
     const stageLabels = { understand: 'Understanding your request', plan: 'Planning the work', approval: 'Waiting for your approval', apply: 'Applying project changes', verify: 'Checking the result', complete: 'Task complete', clarification: 'Needs your input', blocked: 'Needs attention', queued: 'Starting' };
@@ -69,6 +87,18 @@ export default function AgentRunPresence() {
                 <p className="mt-1 line-clamp-2 text-xs" style={{ color: 'var(--fg)' }}>{projectTask.goal?.request}</p>
                 <p className="mt-1 text-xs" style={{ color: 'var(--fg-2)' }}>{stageLabels[projectTask.stage] || 'Working toward your goal'}{projectTask.status === 'finding' && projectTask.progress > 0 ? ` · ${projectTask.progress}%` : ''}</p>
                 {(projectTask.currentDomain || projectTask.currentActivity) && <p className="mt-1 text-[11px]" style={{ color: 'var(--fg-3, var(--fg-2))' }}>{domainLabels[projectTask.currentDomain] || 'Project'}{projectTask.currentActivity ? ` · ${projectTask.currentActivity}` : ''}</p>}
+                {projectTask.executionPlan?.domains?.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5" aria-label="ROKA work areas">
+                    {projectTask.executionPlan.domains.map(domain => <span key={domain} className="rounded-full border px-2 py-0.5 text-[10px]" style={{ borderColor: 'var(--line-soft)', color: 'var(--fg-2)' }}>{domainLabels[domain] || domain}</span>)}
+                </div>}
+                {projectTask.executionPlan?.steps?.length > 0 && <ol className="mt-2 space-y-1 border-l pl-2" style={{ borderColor: 'var(--line-soft)' }} aria-label="Planned work">
+                    {projectTask.executionPlan.steps.slice(0, projectTaskActive ? 5 : 3).map(step => <li key={step.id} className="truncate text-[11px]" style={{ color: step.status === 'failed' ? 'var(--amber, #fbbf24)' : 'var(--fg-2)' }}>
+                        <span className="mr-1" aria-hidden="true">{step.status === 'done' || step.status === 'observed' ? '✓' : step.status === 'failed' ? '!' : '·'}</span>{step.label || step.action}
+                    </li>)}
+                </ol>}
+                {projectTask.verification && <p className="mt-1 text-[10px]" style={{ color: projectTask.verification.completed ? 'var(--fg-3, var(--fg-2))' : 'var(--amber, #fbbf24)' }}>
+                    {projectTask.verification.completed ? 'Outcome checks passed' : 'Outcome needs review'}
+                    {projectTask.verification.unconfirmed?.length ? ` · ${projectTask.verification.unconfirmed.length} planned step(s) had no activity confirmation` : ''}
+                </p>}
                 {(projectTask.activities || []).slice(-3).map(activity => <div key={activity.key} className="mt-1 flex min-w-0 items-baseline gap-2 text-[11px]" style={{ color: activity.state === 'failed' ? 'var(--amber, #fbbf24)' : 'var(--fg-2)' }}><span className="shrink-0" aria-hidden="true">{activity.state === 'done' ? '✓' : activity.state === 'failed' ? '!' : '·'}</span><span className="truncate">{activity.label || activity.action}</span>{activity.message && <span className="truncate opacity-75">{activity.message}</span>}</div>)}
                 {projectTask.stopReason && <p className="mt-1 text-xs text-amber-300">{projectTask.stopReason}</p>}
                 {projectTaskActive && <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full transition-all" style={{ width: `${Math.max(4, Math.min(100, projectTask.progress || 4))}%`, background: 'var(--accent)' }} /></div>}
@@ -76,6 +106,26 @@ export default function AgentRunPresence() {
                 {['blocked', 'interrupted'].includes(projectTask.status) && projectTask.retrySafe && <button type="button" onClick={() => { import('../../agent/WorkflowController.js').then(({ workflowController }) => workflowController.processUserPrompt(projectTask.goal.request, { resumeProjectOutcomeId: projectTask.id })).catch(error => console.error('[AgentRunPresence] retry failed:', error)); }} className="vl-action-secondary mt-2 rounded-full px-3 py-1 text-[11px]">Resume saved request</button>}
                 {projectTask.status === 'interrupted' && !hasResumableEdit && <p className="mt-1 text-[11px] text-muted-foreground">Review the timeline first. Then tell ROKA what should happen next.</p>}
                 {projectTask.status === 'blocked' && !projectTask.retrySafe && !hasResumableEdit && <p className="mt-1 text-[11px] text-muted-foreground">Check the timeline before continuing so changes are not duplicated.</p>}
+            </div>
+        </section>}
+        {otherPlatformRuns.length > 0 && <section className="mx-1 mb-2 overflow-hidden rounded-xl" aria-label="ROKA tasks across the platform" data-testid="platform-agent-runs" style={{ background: 'rgba(255,255,255,0.025)', border: '1px solid var(--line-soft)' }}>
+            <div className="flex items-center justify-between border-b px-3 py-2" style={{ borderColor: 'var(--line-soft)' }}>
+                <span className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--fg-2)', fontFamily: 'var(--f-mono)' }}>ROKA · PLATFORM TASKS</span>
+                <span className="text-[10px]" style={{ color: 'var(--fg-3, var(--fg-2))' }}>{otherPlatformRuns.length} active</span>
+            </div>
+            <div className="space-y-1.5 p-2">
+                {otherPlatformRuns.map(item => {
+                    const isPlanner = item.goal?.kind === 'post_export';
+                    const area = domainLabels[item.currentDomain] || (isPlanner ? 'Planner' : item.goal?.kind === 'shorts_to_posts' ? 'Publishing' : 'Project');
+                    const open = () => isPlanner ? navigate('/planner') : item.projectId ? navigate(`/editor/${item.projectId}`) : navigate('/planner');
+                    return <div key={item.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5" style={{ background: 'rgba(255,255,255,0.035)' }}>
+                        <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[11px]" style={{ color: 'var(--fg)' }}>{item.goal?.request || item.goal?.label || 'ROKA task'}</span>
+                            <span className="block truncate text-[10px]" style={{ color: 'var(--fg-3, var(--fg-2))' }}>{area}{item.currentActivity ? ` · ${item.currentActivity}` : ''}</span>
+                        </span>
+                        <button type="button" onClick={open} className="vl-action-secondary flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[10px]">Open <ArrowRight className="h-3 w-3" /></button>
+                    </div>;
+                })}
             </div>
         </section>}
         {(!run || (run.projectId && run.projectId !== projectId && run.goal?.kind !== 'post_export')) ? null : <section
