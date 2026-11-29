@@ -1,4 +1,8 @@
 /**
+ * NOT MOUNTED TODAY (R187). Its only caller was the Editorial findings card in
+ * ReasoningPanel, removed in 20d08e7c when the Brain's advice became one short
+ * ROKA chat reply. To revive: call buildProposals({ storyMap, projectMap,
+ * editingStyle }) on brainLastResponse there and render the proposals.
  * client/src/agent/DirectorIntelligence.js
  *
  * Sprint 7. The last level of the intelligence stack:

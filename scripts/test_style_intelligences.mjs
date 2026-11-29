@@ -223,8 +223,10 @@ await check('client sends the style to animate (both calls), rhythm zoom, organi
     assert.ok(/style: rzStyle, editingStyle: useTimelineStore\.getState\(\)\.editingStyle \|\| null/.test(e));
     assert.ok(/editingStyle: ocStore\.editingStyle \|\| null/.test(e));
     const rp = read('../client/src/components/Assistant/ReasoningPanel.jsx');
-    assert.ok(/scheduleEditAnalysis\(\);\s*return undefined;\s*\}, \[editingStyle, projectId, scheduleEditAnalysis\]\)/.test(rp)
-        && /editingStyle: useTimelineStore\.getState\(\)\.editingStyle \|\| null/.test(rp));
+    // The Director proposals card (which passed the style to buildProposals)
+    // was replaced by a short ROKA chat reply in 20d08e7c; only the re-read on
+    // a style change is left to pin here.
+    assert.ok(/scheduleEditAnalysis\(\);\s*return undefined;\s*\}, \[editingStyle, projectId, scheduleEditAnalysis\]\)/.test(rp));
 });
 
 log(failures ? `\n${failures} FAILURES` : '\nALL STYLE INTELLIGENCE TESTS PASSED');

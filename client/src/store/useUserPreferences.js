@@ -2,6 +2,10 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 /**
+ * NOT MOUNTED TODAY (R187). Fed only by the accept/reject suggestion cards in
+ * ReasoningPanel (recordDecision), removed in 20d08e7c. To revive: call
+ * recordDecision from whatever accepts or rejects a suggestion again.
+ *
  * User Preferences Store (The "Memory")
  * Tracks user behavior to refine AI suggestions over time.
  */

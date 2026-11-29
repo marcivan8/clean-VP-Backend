@@ -171,6 +171,7 @@ const EXPECTED_DEAD = [
     'agent/AgentOrchestrator.js',
     'agent/AudioDirector.js',
     'agent/CreativeDirector.js',
+    'agent/DirectorIntelligence.js',
     'agent/ErrorRecoveryAgent.js',
     'agent/ExecutionSupervisor.js',
     'agent/LongFormVideoProcessor.js',
@@ -222,6 +223,7 @@ const EXPECTED_DEAD = [
     'motion/SpringPhysics.js',
     'motion/index.js',
     'store/useEditorStore.js',
+    'store/useUserPreferences.js',
     'timeline/retimeMap.js',
     'utils/pendingJobs.js',
 ];
