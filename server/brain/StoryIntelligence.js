@@ -314,11 +314,11 @@ class StoryIntelligence {
     async deriveMap({ clips = [], projectMap = null, platform = null, editingStyle = null }) {
         if (!clips.length) return null;
 
-        if (!this._openai && !isAIConfigured()) {
+        if (!this._openai && !isAIConfigured({ capability: 'brain' })) {
             throw new Error('no AI provider configured — cannot derive a story map');
         }
 
-        const openai = this._openai || getAIClient({ timeout: 60_000 });
+        const openai = this._openai || getAIClient({ timeout: 60_000, capability: 'brain' });
         if (!openai) throw new Error('AI client unavailable');
 
         if (clips.length > MAX_CLIPS_PER_STORY_BATCH) {
@@ -378,12 +378,12 @@ class StoryIntelligence {
     }
 
     async _requestStoryMap(openai, prompt) {
-        const isGroq = resolveProvider({ capability: 'chat' }) === 'groq';
+        const isGroq = resolveProvider({ capability: 'brain' }) === 'groq';
         const callPayload = {
             // R84 missed this call site (same bug as ProjectIntelligence.js) —
             // hardcoded 'gpt-4o' 404s under AI_PROVIDER=groq/gemini. Route
             // through resolveModel() like every other real call site does.
-            model:           resolveModel('gpt-4o', 'chat'),
+            model:           resolveModel('gpt-4o', 'brain'),
             messages:        [{ role: 'user', content: prompt }],
             response_format: STORY_MAP_SCHEMA,
             temperature:     0.2,

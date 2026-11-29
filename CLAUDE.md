@@ -393,6 +393,7 @@ VITE_SUPABASE_URL             Client-side Supabase URL
 VITE_SUPABASE_ANON_KEY        Client-side anon key
 REDIS_URL                     Redis connection string (BullMQ)
 OPENAI_API_KEY                GPT-4o
+AI_BRAIN_PROVIDER             Optional: Editorial Brain + project/story maps only (R186). 'openai' = gpt-4o-mini (OPENAI_BRAIN_MODEL).
 AI_PROVIDER                   openai (default) | ollama | mock — see R45. Forced to
                               openai in production. Unset = unchanged behaviour.
 OLLAMA_BASE_URL               default http://localhost:11434/v1 (staging only)
@@ -1085,6 +1086,15 @@ Scoped down from the literal request via 3 clarifying questions per `working-agr
 **SCOPE, STATED PLAINLY — what this is NOT.** This ships the library and makes a found sticker placeable. It does NOT decide when the AI brain should insert a sticker during automatic editing — no new detection/trigger logic, no wiring into `IntentParser`/`EditPlanner`/`CommandCompiler`/`VideoEditorTools`'s 5-file AI-command chain, no connection to `TimelineEventDetector`/`AnimationKnowledgeGraph`'s existing event pipeline. Closing the loop from "the library has a heart icon" to "the brain reaches for it automatically on an EMPHASIS_MOMENT" is a distinct, unscoped decision, deliberately not made silently here. Also out of scope, per the user's own chosen answer: illustrations and stock photos — only icons + emoji this pass.
 
 Regression: new `scripts/test_sticker_library.js` (36 checks) — migration shape, manifest integrity (no dupes, every PNG actually on disk, only the two real licenses present, size within the 50-150 curated range), `TaxonomyService.js`'s new methods, the seed script's storage/idempotency/failure-mode pattern, and a REAL end-to-end evaluation of `buildStickerPlacement` (via the same CJS-strip-eval technique used since R81) confirming it degrades safely to `null` rather than crashing, matches R65's exact placement shape, and correctly triggers both primary+secondary animation when a `motionId` is supplied. Added to `package.json`'s `test:regression` chain (now 28 scripts, all clean).
+
+**R186 — The Editorial Brain has its own provider lane: `AI_BRAIN_PROVIDER=openai` moves the Brain and its project/story maps to OpenAI `gpt-4o-mini`, while every other chat call stays on `AI_PROVIDER`.**
+Production log: Groq's free 8,000 tokens-per-minute limit refused the Brain (`Used 1800, Requested 6654`), because the full Brain prompt plus its answer is most of a minute's budget on its own. Moving the Brain by setting `AI_PROVIDER=openai` would have moved every chat call too, and they all ask for full `gpt-4o` (OpenAI returns the requested model for chat).
+- `services/AIProvider.js`: capability `brain` (same providers as chat), `AI_BRAIN_PROVIDER` override, and on OpenAI `resolveModel(..., 'brain')` = `OPENAI_BRAIN_MODEL || 'gpt-4o-mini'`. Unset, the Brain follows `AI_PROVIDER` as before, except that under `AI_PROVIDER=openai` it now uses mini rather than gpt-4o.
+- `EditorialBrain`, `ProjectIntelligence`, `StoryIntelligence` use capability `brain` for the client, the model and the Groq check. The Brain's strict output schema is OpenAI-compatible and is kept.
+- Brain failover when OpenAI is primary: Gemini ladder, then the Groq fallback models on a SEPARATE Groq client (they used to go to the primary client, which would have sent Groq model names to OpenAI), and OpenAI is not retried at the end.
+- COST: the Brain runs on project open, uploads and every edit, and `/api/brain/analyze` has no `aiGate`, so it is paid by us, not counted against the user's plan. On gpt-4o-mini it is roughly $0.001-0.002 a call (prices from memory at the time, check OpenAI's page).
+Switch it on: `AI_BRAIN_PROVIDER=openai` on the backend AND the worker (the worker derives no maps today, but keep them aligned).
+Regression: `node scripts/test_brain_openai_r186.mjs` (19 checks, in `npm run test:regression`).
 
 **R185 — The Animation panel no longer blanks the editor, and the Effects panel is click-to-add on the clip.**
 Reported: "clicking on any effect and anything in the animation and effects panels don't work and even give a blank page". Reproduced by mounting both panels on the committed code in a headless browser (Vite + Puppeteer) and clicking every control (605 in the Animation panel, on a video and a text clip).

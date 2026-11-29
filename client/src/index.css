@@ -887,6 +887,45 @@ section { padding: 96px 0; position: relative; }
   font-size: 12px;
   line-height: 1;
 }
+.roka-work-journal {
+  margin: 12px 0 10px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in oklch, var(--accent) 32%, var(--line));
+  border-radius: 16px;
+  background:
+    radial-gradient(100% 150% at 0% 0%, color-mix(in oklch, #00e5ff 9%, transparent), transparent 70%),
+    radial-gradient(100% 150% at 100% 100%, color-mix(in oklch, #8a2be2 10%, transparent), transparent 72%),
+    color-mix(in oklch, var(--bg-2) 92%, #090a10);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.035), 0 8px 24px rgba(0,0,0,0.12);
+  animation: roka-journal-in 220ms ease-out both;
+}
+.roka-work-journal--compact { margin: 10px 0; padding: 11px 12px; }
+.roka-work-journal__top { display: flex; align-items: center; gap: 8px; min-height: 18px; }
+.roka-work-journal__mark { display: inline-flex; color: var(--accent); }
+.roka-work-journal__eyebrow {
+  flex: 1; color: var(--fg-3); font: 600 9px/1 var(--f-mono);
+  letter-spacing: 0.14em; text-transform: uppercase;
+}
+.roka-work-journal__cancel {
+  min-height: 28px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px;
+  background: color-mix(in oklch, var(--fg) 4%, transparent); color: var(--fg-2);
+  font: 500 11px var(--f-sans); cursor: pointer;
+}
+.roka-work-journal__current {
+  display: flex; align-items: flex-start; gap: 9px; margin-top: 11px;
+  color: var(--fg); font: 600 13px/1.45 var(--f-sans);
+}
+.roka-work-journal__current > svg { flex: 0 0 auto; margin-top: 1px; color: var(--accent); }
+.roka-work-journal__current.is-failed, .roka-work-journal__current.is-failed > svg { color: var(--coral); }
+.roka-work-journal__done {
+  display: flex; flex-direction: column; gap: 7px; margin: 10px 0 0; padding: 9px 0 0;
+  border-top: 1px solid color-mix(in oklch, var(--line) 75%, transparent); list-style: none;
+}
+.roka-work-journal__done li { display: flex; align-items: flex-start; gap: 7px; min-width: 0; color: var(--fg-2); font: 400 11.5px/1.4 var(--f-sans); }
+.roka-work-journal__done li > svg { flex: 0 0 auto; margin-top: 1px; color: var(--accent); }
+.roka-work-journal__done li > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roka-work-journal__result { flex: 0 1 auto; max-width: 42%; overflow: hidden; color: var(--fg-3); text-overflow: ellipsis; white-space: nowrap; }
+@keyframes roka-journal-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
 .roka-working-dots {
   display: inline-flex;
   align-items: center;

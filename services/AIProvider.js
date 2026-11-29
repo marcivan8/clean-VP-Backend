@@ -92,6 +92,10 @@ const PRODUCTION_REFUSED_PROVIDERS = ['ollama', 'gemma-local', 'mock'];
  */
 const CAPABILITY_PROVIDERS = {
     chat:       ['openai', 'ollama', 'groq', 'gemini', 'gemma-local'],
+    // R186: the Editorial Brain and its project/story maps. Its own lane so
+    // AI_BRAIN_PROVIDER can move it off Groq's 8,000 TPM free tier without
+    // moving every other chat call.
+    brain:      ['openai', 'ollama', 'groq', 'gemini', 'gemma-local'],
     design:     ['openai', 'ollama', 'groq', 'gemini', 'gemma-local'],
     motion:     ['openai', 'ollama', 'groq', 'gemini', 'gemma-local'],
     vision:     ['openai', 'ollama', 'gemini'],
@@ -149,6 +153,9 @@ function resolveProvider(opts = {}) {
     } else if (capability === 'motion' && env.AI_MOTION_PROVIDER) {
         raw = env.AI_MOTION_PROVIDER;
         source = 'AI_MOTION_PROVIDER';
+    } else if (capability === 'brain' && env.AI_BRAIN_PROVIDER) {
+        raw = env.AI_BRAIN_PROVIDER;
+        source = 'AI_BRAIN_PROVIDER';
     } else if (capability === 'judge' && env.AI_JUDGE_PROVIDER) {
         raw = env.AI_JUDGE_PROVIDER;
         source = 'AI_JUDGE_PROVIDER';
@@ -366,6 +373,9 @@ function resolveModel(requestedModel, capabilityOrOpts) {
         // R183: motion plans are short structured JSON; gpt-4o-mini answers
         // them in a few seconds at a fraction of gpt-4o's price. Overridable.
         if (capability === 'motion') return process.env.OPENAI_MOTION_MODEL || 'gpt-4o-mini';
+        // R186: the Brain runs on every project open, upload and edit and is
+        // not counted against the user's plan, so it gets the cheap model.
+        if (capability === 'brain') return process.env.OPENAI_BRAIN_MODEL || 'gpt-4o-mini';
         return requestedModel;
     }
 

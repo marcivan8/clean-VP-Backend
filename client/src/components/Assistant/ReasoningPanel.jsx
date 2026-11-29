@@ -1,9 +1,10 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
-import { Sparkles, Brain, Check, X, ArrowRight, Activity, MessageSquare, Loader2, XCircle, Shield, Type } from 'lucide-react';
+import { Sparkles, Brain, Check, X, ArrowRight, Activity, MessageSquare, Loader2, Shield, Type } from 'lucide-react';
 import useAIStore from '../../store/useAIStore';
 import { useShallow } from 'zustand/react/shallow';
 import useTimelineStore from '../../store/useTimelineStore';
 import useJobStore, { JOB_STATES, TERMINAL_STATES } from '../../store/useJobStore';
+import useEditStepsStore from '../../store/useEditStepsStore.js';
 import { parseAgentCommand } from '../../services/autoEditService';
 import classNames from 'classnames';
 import useUserPreferences from '../../store/useUserPreferences';
@@ -19,8 +20,8 @@ import { enqueueIfVideoNotReady, drainPromptQueue } from '../../agent/rokaPrompt
 import ChatComposer from './ChatComposer.jsx';
 import { withAssistantDocuments } from './assistantDocuments.js';
 import { withAssistantMedia } from './assistantDocuments.js';
-import RokaWorkingIndicator from './RokaWorkingIndicator.jsx';
 import AgentRunPresence from './AgentRunPresence.jsx';
+import RokaWorkJournal from './RokaWorkJournal.jsx';
 
 
 // --- Sub-components ---
@@ -690,6 +691,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
 
     const { recordDecision } = useUserPreferences();
     const scrollRef = useRef(null);
+    const editStepsRevision = useEditStepsStore(state => `${state.jobId || ''}:${state.steps.length}:${state.steps[state.steps.length - 1]?.state || ''}`);
     const [referenceDocuments, setReferenceDocuments] = useState([]);
     const [referenceMedia, setReferenceMedia] = useState([]);
 
@@ -724,7 +726,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
     // Brain advisories replace the prior live card, so the feed length can stay
     // constant even though a new item was appended at the end. Scroll on the
     // memoized feed itself so a fresh analysis is not left below the viewport.
-    }, [visibleFeedItems]);
+    }, [visibleFeedItems, editStepsRevision]);
 
     const proxying = assets.filter(a => a.isProxying);
     const isEmpty = visibleFeedItems.length === 0 && !isAnalyzing;
@@ -1233,20 +1235,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
                     )
                 ))}
 
-                {isAnalyzing && (
-                    <div className="sticky bottom-0 flex items-center gap-3 rounded-full px-3 py-2 mt-2 border animate-in fade-in duration-300" style={{ background: 'rgba(14,15,18,0.82)', borderColor: 'color-mix(in oklch, var(--accent) 18%, var(--line))', backdropFilter: 'blur(12px)' }}>
-                        <RokaWorkingIndicator label={t('assistant.rokaWorkingNoEllipsis')} />
-                        <button
-                            onClick={cancelRun}
-                            className="ml-auto flex items-center gap-1 px-2 py-1 rounded-full text-[10px] transition-colors hover:opacity-80"
-                            style={{ background: 'transparent', color: 'var(--fg-3)', fontFamily: 'var(--f-sans)', border: '0.5px solid var(--line)' }}
-                            title={t('assistant.cancelOperation')}
-                        >
-                            <XCircle className="w-3 h-3" />
-                            {t('assistant.cancel')}
-                        </button>
-                    </div>
-                )}
+                <RokaWorkJournal logs={logs} active={isAnalyzing} onCancel={cancelRun} />
 
                 {/* Editorial Brain — CONTENT is no longer rendered here.
                     Each advisory is pushed into the chronological feed above the

@@ -784,7 +784,7 @@ export class MediaExecutionEngine {
             const st = useTimelineStore.getState();
             const tracks = this._tracksWithDerivedAudioPeaks(st);
             const words = (st.captions || [])
-                .map(w => ({ start: Number(w?.start), end: Number(w?.end) }))
+                .map(w => ({ word: String(w?.word ?? w?.text ?? w?.content ?? ''), start: Number(w?.start), end: Number(w?.end) }))
                 .filter(w => Number.isFinite(w.start) && Number.isFinite(w.end));
             const res = await authFetch('/api/audio/animate-automatically', {
                 method: 'POST',
@@ -2932,7 +2932,7 @@ export class MediaExecutionEngine {
                     // speech from them (gaps between clips are gone once a
                     // video is cleaned up).
                     const aaWords = (aaStore.captions || [])
-                        .map(w => ({ start: Number(w?.start), end: Number(w?.end) }))
+                        .map(w => ({ word: String(w?.word ?? w?.text ?? w?.content ?? ''), start: Number(w?.start), end: Number(w?.end) }))
                         .filter(w => Number.isFinite(w.start) && Number.isFinite(w.end));
                     // R82 — projectId lets the route do a READ-ONLY lookup of
                     // this project's already-cached tone (ProjectIntelligence
@@ -2943,7 +2943,9 @@ export class MediaExecutionEngine {
                         method: 'POST',
                         // R91: podcast / interview get softer motion and no impact SFX (server side).
                         body: JSON.stringify({ projectState: { tracks: aaTracks, words: aaWords }, projectId: aaStore.projectId || null, editingStyle: aaStore.editingStyle || null }),
+                        ...(job?.signal ? { signal: job.signal } : {}),
                     });
+                    if (job?.signal?.aborted) throw new DOMException('Animation cancelled', 'AbortError');
                     const aaData = await aaRes.json();
                     if (!aaRes.ok) {
                         return { action, success: false, error: aaData.error || 'animate-automatically failed' };
@@ -2953,13 +2955,26 @@ export class MediaExecutionEngine {
                     const plan = selectAnimateMoments(aaData.plan || [], aaStore.duration);
                     if (plan.length === 0) {
                         return {
-                            action, success: true,
-                            message: 'No reveal, punchline, emphasis, or emotional-beat moments detected to animate.',
+                            action, success: false, skipped: true,
+                            message: 'No usable reveal, punchline, emphasis, or emotional-beat moments were detected. Add captions or complete audio analysis to give Auto more timing cues, then try again.',
                         };
                     }
 
+                    // Refuse a nominal success if the server returned moments
+                    // whose target clips no longer exist in the live timeline.
+                    // This can happen when a job races with a cut or undo.
+                    const liveBeforeApply = useTimelineStore.getState();
+                    const applicablePlan = plan.filter(item => {
+                        if (!item?.presetId || !item?.clipId) return false;
+                        const { trackId, clipId } = this._findClipAndTrack(liveBeforeApply, item.clipId);
+                        return !!clipId && (liveBeforeApply.tracks || []).some(track => track.id === trackId && (track.clips || []).some(clip => clip.id === clipId));
+                    });
+                    if (applicablePlan.length === 0) {
+                        return { action, success: false, skipped: true, message: 'The detected moments no longer match clips in the timeline. Run the animation again on the current edit.' };
+                    }
+
                     // ONE undo step: clearing the previous run + this run.
-                    aaStore._saveHistory?.();
+                    liveBeforeApply._saveHistory?.();
                     this._clearAutoAnimate();
 
                     let animatedCount = 0, sfxCount = 0, sfxTrackId = null;
@@ -2967,7 +2982,7 @@ export class MediaExecutionEngine {
                     // R92: Reel/Vlog full, Talking head soft, Podcast/Interview none.
                     const aaSfxLevel = sfxLevel(aaStore.editingStyle);
 
-                    for (const item of plan) {
+                    for (const item of applicablePlan) {
                         if (item.presetId && item.clipId) {
                             // Always the LIVE clip: two moments on one clip must
                             // both land (the second used to overwrite the first
@@ -3029,13 +3044,17 @@ export class MediaExecutionEngine {
                         }
                     }
 
+                    if (animatedCount === 0 && sfxCount === 0) {
+                        return { action, success: false, skipped: true, message: 'No animation or sound effect could be applied to the current timeline.' };
+                    }
                     return {
                         action, success: true,
-                        message: `Animated ${countMoments(plan)} moment${countMoments(plan) !== 1 ? 's' : ''} (${animatedCount} layer${animatedCount !== 1 ? 's' : ''})` +
+                        message: `Animated ${countMoments(applicablePlan)} moment${countMoments(applicablePlan) !== 1 ? 's' : ''} (${animatedCount} layer${animatedCount !== 1 ? 's' : ''})` +
                             (sfxCount > 0 ? ` and added ${sfxCount} sound effect${sfxCount !== 1 ? 's' : ''}` : '') +
                             `, on the reveals, punchlines and key moments the AI found.`,
                     };
                 } catch (err) {
+                    if (job?.signal?.aborted || err?.name === 'AbortError') throw err;
                     console.warn('[animate_automatically] failed:', err.message);
                     return { action, success: false, error: err.message };
                 }

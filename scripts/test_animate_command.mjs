@@ -46,6 +46,7 @@ assert.deepEqual(det({ tracks: [{ id: 't', type: 'text', clips: [{ id: 'c', star
 assert.deepEqual(det({ tracks: [{ id: 't', type: 'text', clips: [{ id: 'c', start: 1, duration: 2, content: 'Voici ce que personne ne dit' }] }] }), ['REVEAL@1'], 'French reveal words');
 assert.deepEqual(det({ tracks: [{ id: 'v', type: 'video', clips: [{ id: 'v1', start: 4, duration: 6, peaks: [{ offset: 2, db: -1 }] }] }] }), ['EMPHASIS_MOMENT@6'], 'loud peaks on the VIDEO clip (only audio tracks were read)');
 assert.deepEqual(det({ words: [{ start: 0, end: 1 }, { start: 1.6, end: 2 }], tracks: [{ id: 'v', type: 'video', clips: [{ id: 'v1', start: 0, duration: 6, peaks: [{ offset: 2.2, db: -1 }] }] }] }), ['PUNCHLINE_DETECTED@2.2'], 'a pause in the SPEECH before a loud word = punchline (no clip gap needed)');
+assert.deepEqual(det({ words: [{ word: 'I', start: 0, end: 0.1 }, { word: 'miss', start: 0.12, end: 0.3 }, { word: 'you', start: 0.31, end: 0.6 }, { word: 'today', start: 1.8, end: 2 }], tracks: [{ id: 'v', type: 'video', clips: [{ id: 'v1', start: 0, duration: 6 }] }] }), ['EMOTIONAL_BEAT@0.6'], 'emotional words in the ASR transcript plus a real speech pause work without caption clips');
 assert.deepEqual(det({ words: [{ start: 0, end: 1 }, { start: 2.3, end: 3 }], tracks: [{ id: 't', type: 'text', clips: [{ id: 'c', start: 0.5, duration: 2, content: 'Tu me manques' }] }] }), ['EMOTIONAL_BEAT@1'], 'French emotional words + a 1.3 s pause = emotional beat');
 log('✓ detector: caption text, French words, video peaks, speech pauses');
 
@@ -150,6 +151,45 @@ const punches = [10, 25, 40, 52].map(t => scaleAt('v1', t + 0.3));
 assert.ok(punches.every(s => s > 1.1 && s < 1.35), `each loud word punches in on its own: ${punches.map(s => s.toFixed(2))}`);
 assert.ok([5, 20, 35, 48].every(t => Math.abs(scaleAt('v1', t) - 1) < 1e-3), 'and comes back between them (no ever-tighter zoom)');
 log('✓ one 60 s clip: 4 separate punch-ins, released in between');
+
+// ── 5b. Transcript-only semantic cues work before caption layers exist ─────
+project();
+const transcriptWords = [
+    { word: "Here's", start: 1.5, end: 1.8 },
+    { word: 'the', start: 1.82, end: 1.95 },
+    { word: 'secret', start: 1.96, end: 2.3 },
+    { word: 'nobody', start: 2.32, end: 2.65 },
+    { word: 'tells', start: 2.66, end: 2.9 },
+    { word: 'you', start: 2.91, end: 3.1 },
+];
+S.setState({
+    tracks: st().tracks.filter(track => track.type !== 'text'),
+    captions: transcriptWords,
+    waveformsByAsset: {},
+    past: [], future: [],
+});
+r = await animate();
+assert.equal(sent.words.find(w => w.word === 'secret')?.start, 1.96, 'sends transcript tokens as well as timings');
+assert.ok(server.events.some(event => event.eventType === 'REVEAL' && event.metadata?.via === 'transcript'), 'server detects transcript-backed reveal without caption clips or waveform peaks');
+assert.equal(r.success, true, r.message || r.error);
+assert.ok((clipOf('v1').animations || []).some(a => a.source === 'auto-animate'), 'transcript reveal animates the live video clip');
+log('✓ transcript-only reveal animates video before captions or waveform analysis exist');
+
+// An empty detector result must be shown as a skipped command, not as a
+// successful edit with an undo entry that changed nothing.
+project();
+S.setState({
+    tracks: st().tracks.filter(track => track.type !== 'text'),
+    captions: [{ word: 'Today', start: 1, end: 1.3 }, { word: 'we', start: 1.31, end: 1.4 }, { word: 'talk', start: 1.41, end: 1.7 }],
+    waveformsByAsset: {},
+    past: [], future: [],
+});
+r = await animate();
+assert.equal(r.success, false, 'no detected moments are not reported as an applied edit');
+assert.match(r.error, /No usable .* moments were detected/);
+assert.equal(st().past.length, 0, 'a no-op does not create an undo step');
+assert.equal((clipOf('v1').animations || []).some(a => a.source === 'auto-animate'), false);
+log('✓ empty motion plan is reported as unapplied without mutating history');
 
 // ── 6. Captions keep their style pack; regeneration doesn't spread auto animations ──
 const packClip = { id: 'p', start: 0, duration: 2, content: 'x', captionStyle: { animationPreset: 'pop' } };

@@ -316,10 +316,10 @@ class ProjectIntelligence {
     }
 
     async _requestMapJSON(openai, prompt, maxTokens = 1200) {
-        const isGroq = resolveProvider({ capability: 'chat' }) === 'groq';
+        const isGroq = resolveProvider({ capability: 'brain' }) === 'groq';
         const effectiveTokens = isGroq ? Math.min(600, maxTokens) : maxTokens;
         const callPayload = {
-            model: resolveModel('gpt-4o', 'chat'),
+            model: resolveModel('gpt-4o', 'brain'),
             messages: [{ role: 'user', content: prompt }],
             response_format: { type: 'json_object' },
             temperature: 0.15,
@@ -582,8 +582,8 @@ Return ONLY valid JSON:
 
     _resolveOpenAI() {
         if (this._openai) return this._openai;
-        if (!isAIConfigured()) return null;
-        this._openai = getAIClient({ timeout: 60_000 });
+        if (!isAIConfigured({ capability: 'brain' })) return null;
+        this._openai = getAIClient({ timeout: 60_000, capability: 'brain' });
         return this._openai;
     }
 }

@@ -116,7 +116,7 @@ class TimelineEventDetector {
 
         // R68 — semantic events derive from the structural events + clip
         // wording above, so they run as a second pass once those exist.
-        this._detectSemanticEvents(tracks, events);
+        this._detectSemanticEvents(tracks, events, projectState?.words);
 
         // R79 — a CHAPTER_START event's clipId, as detected in
         // _detectVideoEvents above, is the structural marker clip (R77) —
@@ -155,12 +155,13 @@ class TimelineEventDetector {
     /**
      * Detect REVEAL, PUNCHLINE_DETECTED, EMPHASIS_MOMENT and EMOTIONAL_BEAT
      * purely from signals already present on `events` (silence gaps, audio
-     * peaks, soft cuts) and `tracks` (caption/text wording, zoom). No LLM
+     * peaks, soft cuts), `tracks`, and `speechWords` (caption/transcript
+     * wording, zoom). No LLM
      * call — every check here is a threshold or keyword match against data
      * this detector or an earlier analysis pass already produced.
      * @private
      */
-    _detectSemanticEvents(tracks, events) {
+    _detectSemanticEvents(tracks, events, speechWords = []) {
         const silenceEnds  = events.filter(e => e.eventType === TimelineEventType.SILENCE_END);
         const silenceStarts = events.filter(e => e.eventType === TimelineEventType.SILENCE_START);
         const audioPeaks   = events.filter(e => e.eventType === TimelineEventType.AUDIO_PEAK);
@@ -179,6 +180,52 @@ class TimelineEventDetector {
                 textClips.push({ clip, start, end, text });
             }
         }
+
+        // Captions are optional timeline layers. The editor also keeps the
+        // authoritative ASR transcript separately as timed words, so use it
+        // as semantic evidence too. Otherwise "animate" only found reveals
+        // after captions had already been placed. Each phrase is grounded in
+        // the original transcript and targets the visible video clip at its
+        // timestamp; no text is generated here.
+        const transcript = (Array.isArray(speechWords) ? speechWords : [])
+            .map(word => ({
+                start: Number(word?.start),
+                end: Number(word?.end),
+                text: String(word?.word ?? word?.text ?? word?.content ?? '').replace(/[’‘]/g, "'").trim(),
+            }))
+            .filter(word => Number.isFinite(word.start) && Number.isFinite(word.end) && word.end >= word.start && word.text)
+            .sort((a, b) => a.start - b.start);
+        const transcriptEvidence = [];
+        const videoClips = (tracks || [])
+            .filter(track => track?.type === 'video')
+            .flatMap(track => (track.clips || []).map(clip => ({ track, clip })));
+        for (let i = 0; i < transcript.length; i++) {
+            let phrase = '';
+            const target = videoClips.find(({ clip }) => {
+                const start = Number(clip?.startTime ?? clip?.start ?? 0);
+                const end = Number(clip?.endTime ?? clip?.end ?? (start + Number(clip?.duration || 0)));
+                return transcript[i].start >= start - 0.05 && transcript[i].start < end + 0.001;
+            });
+            for (let j = i; j < Math.min(transcript.length, i + 8); j++) {
+                if (j > i && transcript[j].start - transcript[j - 1].end > 0.8) break;
+                phrase = `${phrase} ${transcript[j].text}`.trim();
+                if (target) transcriptEvidence.push({
+                    clip: target.clip,
+                    trackId: target.track.id || null,
+                    start: transcript[i].start,
+                    end: transcript[j].end,
+                    text: phrase,
+                    via: 'transcript',
+                });
+                // Stop at sentence punctuation so a phrase cannot cross into
+                // a semantically unrelated sentence.
+                if (/[.!?…]$/.test(transcript[j].text)) break;
+            }
+        }
+        const textEvidence = [
+            ...textClips.map(({ clip, start, end, text }) => ({ clip, trackId: null, start, end, text, via: 'keyword' })),
+            ...transcriptEvidence,
+        ];
 
         // ── PUNCHLINE_DETECTED / EMPHASIS_MOMENT — both read off audio peaks ──
         // A peak that lands shortly after a silence gap has the setup/pause/
@@ -214,14 +261,17 @@ class TimelineEventDetector {
         }
 
         // ── REVEAL — reveal-coded wording, or a big push-in ────────────────
-        for (const { clip, start, text } of textClips) {
+        for (const { clip, trackId, start, text, via } of textEvidence) {
             if (REVEAL_KEYWORDS.test(text)) {
+                const eventTime = start;
+                const duplicate = events.some(e => e.eventType === TimelineEventType.REVEAL && Math.abs(e.timelineTime - eventTime) < 0.35 && e.clipId === (clip.id || null));
+                if (duplicate) continue;
                 events.push({
                     eventType:    TimelineEventType.REVEAL,
-                    timelineTime: start,
+                    timelineTime: eventTime,
                     clipId:       clip.id || null,
-                    trackId:      null,
-                    metadata:     { via: 'keyword', text: text.slice(0, 100) },
+                    trackId,
+                    metadata:     { via, text: text.slice(0, 100) },
                 });
             }
         }
@@ -247,7 +297,7 @@ class TimelineEventDetector {
             const durationS = silence.metadata?.durationS;
             if (typeof durationS !== 'number' || durationS < EMOTIONAL_SILENCE_S) continue;
 
-            const nearbyWording = textClips.find(({ start, end, text }) =>
+            const nearbyWording = textEvidence.find(({ start, end, text }) =>
                 EMOTIONAL_KEYWORDS.test(text) &&
                 start <= silence.timelineTime + 0.5 &&
                 end   >= silence.timelineTime - 2.0
@@ -257,7 +307,7 @@ class TimelineEventDetector {
                     eventType:    TimelineEventType.EMOTIONAL_BEAT,
                     timelineTime: silence.timelineTime,
                     clipId:       nearbyWording.clip.id || null,
-                    trackId:      silence.trackId,
+                    trackId:      nearbyWording.trackId || silence.trackId,
                     metadata:     { durationS, text: nearbyWording.text.slice(0, 100) },
                 });
             }

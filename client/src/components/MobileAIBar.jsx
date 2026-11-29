@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useTranslation } from 'react-i18next';
 import useAIStore from '../store/useAIStore';
 import useTimelineStore from '../store/useTimelineStore';
+import useEditStepsStore from '../store/useEditStepsStore.js';
 import { workflowController } from '../agent/WorkflowController.js';
 import { summarizeUploads } from '../utils/uploadStatus.js';
 import { enqueueIfVideoNotReady, runPromptNow, drainPromptQueue, aiWaitReason } from '../agent/rokaPromptQueue.js';
@@ -11,7 +12,7 @@ import { undoTaskEdits } from '../agent/undoTask.js';
 import { CaptionStyleCallout } from './MobileCaptionSheets';
 import { EventBus, EVENT_TYPES } from '../agent/EventBus.js';
 import { getMainVideoTrackId } from '../timeline/rippleDelete.js';
-import RokaWorkingIndicator from './Assistant/RokaWorkingIndicator.jsx';
+import RokaWorkJournal from './Assistant/RokaWorkJournal.jsx';
 
 function formatLength(secs) {
     const n = Math.max(0, Math.round(Number(secs) || 0));
@@ -178,6 +179,7 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
     const inputRef      = useRef(null);
     const logEndRef     = useRef(null);
     const lastSubmitRef = useRef(0);
+    const editStepsRevision = useEditStepsStore(s => `${s.jobId || ''}:${s.steps.length}:${s.steps[s.steps.length - 1]?.state || ''}`);
 
     const logs           = useAIStore(s => s.logs);
     const isAnalyzing    = useAIStore(s => s.isAnalyzing);
@@ -198,7 +200,7 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
     // Auto-scroll to newest message
     useEffect(() => {
         logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [visibleLogs.length, queuedCount]);
+    }, [visibleLogs.length, queuedCount, editStepsRevision]);
 
     // Run queued requests once the video is ready and Roka is free.
     useEffect(() => {
@@ -312,17 +314,15 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
                 // at, not the thing you work in.
                 style={{ borderBottom: '0.5px solid var(--line-soft)', minHeight: 48 }}
             >
-                {isAnalyzing ? (
-                    <RokaWorkingIndicator />
-                ) : (
-                    <span
+                <span
                         className="w-2 h-2 shrink-0 rounded-full"
                         style={{
-                            background: uploadHeadline === 'failed' ? 'var(--coral)' : (uploadHeadline === 'waiting' || !isEmpty) ? 'var(--accent)' : 'var(--line-strong)',
+                            background: isAnalyzing || uploadHeadline === 'waiting' || !isEmpty
+                                ? 'var(--accent)'
+                                : uploadHeadline === 'failed' ? 'var(--coral)' : 'var(--line-strong)',
                             opacity: 0.8,
                         }}
                     />
-                )}
                 <span
                     className="flex-1 text-left"
                     style={{
@@ -403,6 +403,8 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
 
                         {captionProgress?.files?.length > 0 && <CaptionProgressCard files={captionProgress.files} />}
 
+                        <RokaWorkJournal logs={logs} active={isAnalyzing} compact />
+
                         {queuedCount > 0 && (
                             <div className="mb-2 flex items-center gap-2" style={{ padding: '6px 6px 6px 10px', borderRadius: 12, border: `1px solid ${waitReason === 'failed' ? 'var(--coral)' : 'color-mix(in oklch, var(--accent) 40%, transparent)'}`, background: 'var(--accent-soft)' }}>
                                 <Clock size={14} style={{ color: waitReason === 'failed' ? 'var(--coral)' : 'var(--accent)', flexShrink: 0 }} />
@@ -421,11 +423,6 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
                             </div>
                         )}
 
-                        {isAnalyzing && (
-                            <div className="flex justify-start mb-2 px-1 py-1">
-                                <RokaWorkingIndicator label={t('assistant.rokaWorkingNoEllipsis')} />
-                            </div>
-                        )}
                         <div ref={logEndRef} />
                     </>
                 )}

@@ -342,7 +342,9 @@ class EditorialBrain {
     constructor() {
         // capability: 'chat' — this is text-only reasoning, never vision. Under
         // AI_PROVIDER=groq this is served free; see services/AIProvider.js.
-        this.openai = getAIClient({ capability: 'chat' });
+        // R186: capability 'brain' — AI_BRAIN_PROVIDER can move the Brain
+        // alone (e.g. to OpenAI gpt-4o-mini); unset, it follows AI_PROVIDER.
+        this.openai = getAIClient({ capability: 'brain' });
         this.contextEngine = new ContextEngine();
         this.profileEngine = new UserProfileEngine();
     }
@@ -360,8 +362,9 @@ class EditorialBrain {
             const profile = input?.context?.profile || await this.profileEngine.getProfile(input?.userId);
             const platform = input?.context?.platform || null;
 
-            const cloudModel = resolveModel('gpt-4o', 'chat');
-            const isGroq = resolveProvider({ capability: 'chat' }) === 'groq';
+            const primaryProvider = resolveProvider({ capability: 'brain' });
+            const cloudModel = resolveModel('gpt-4o', 'brain');
+            const isGroq = primaryProvider === 'groq';
 
             // Groq free-tier has a strict 8,000 TPM limit where requested = prompt_tokens + max_tokens.
             // When running under Groq (or when compact mode is requested), compact the prompt
@@ -401,7 +404,7 @@ class EditorialBrain {
 
             let completion;
             if (!completion) {
-                const cloudClient = this.openai || getAIClient({ capability: 'chat' });
+                const cloudClient = this.openai || getAIClient({ capability: 'brain' });
                 if (!cloudClient) {
                     console.warn('[EditorialBrain] No cloud AI client available — using fallback');
                     return this.fallbackOutput(input?.rawInput);
@@ -438,7 +441,12 @@ class EditorialBrain {
                             }
                         }
 
-                        const groqCandidates = [
+                        // The Groq models need a Groq client: the primary one
+                        // when the Brain runs on Groq, else a separate one.
+                        const groqClient = isGroq
+                            ? cloudClient
+                            : (isAIConfigured({ provider: 'groq' }) ? getAIClient({ provider: 'groq', capability: 'chat' }) : null);
+                        const groqCandidates = !groqClient ? [] : [
                             process.env.GROQ_FALLBACK_MODEL,
                             'llama-3.3-70b-versatile',
                             'openai/gpt-oss-20b',
@@ -453,7 +461,7 @@ class EditorialBrain {
                             delete fallbackPayload.reasoning_effort;
                             try {
                                 console.warn(`[EditorialBrain] Trying Groq fallback model "${fallbackModel}"...`);
-                                return await cloudClient.chat.completions.create(fallbackPayload);
+                                return await groqClient.chat.completions.create(fallbackPayload);
                             } catch (fbErr) {
                                 console.warn(`[EditorialBrain] Groq fallback model "${fallbackModel}" failed:`, fbErr.message);
                             }
@@ -463,7 +471,8 @@ class EditorialBrain {
                         // runs (Groq and Gemini both failed) and costs OpenAI
                         // credits when it does. json_object rather than the strict
                         // schema: strict mode needs every property required.
-                        if (isAIConfigured({ provider: 'openai' })) {
+                        // Skipped when OpenAI was the primary: it already failed.
+                        if (primaryProvider !== 'openai' && isAIConfigured({ provider: 'openai' })) {
                             try {
                                 const openaiAi = getAIClient({ provider: 'openai', capability: 'chat' });
                                 const openaiModel = process.env.OPENAI_BRAIN_FALLBACK_MODEL || 'gpt-4o-mini';
