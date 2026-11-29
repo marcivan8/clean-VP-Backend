@@ -2394,6 +2394,16 @@ export class MediaExecutionEngine {
                 const total = (st.tracks || []).reduce((m, t) => Math.max(m, ...(t.clips || []).map(c => (Number(c.start) || 0) + (Number(c.duration) || 0))), 0);
                 if (!(total > 0)) return { action, success: false, message: 'There is nothing on the timeline to finish yet.' };
 
+                // Background transcription stores verified words in source-file
+                // time. After extracting, reordering, or cutting clips, map
+                // them through the current main track before using them for
+                // captions and scene timing.
+                let timelineWords = deriveTimelineTranscript(st.tracks, null) || [];
+                if (timelineWords.length) {
+                    st.setTimelineTranscript?.(timelineWords);
+                    st = useTimelineStore.getState();
+                }
+
                 // The hook title, captions and number pops all read from the
                 // word-level transcript (st.captions). A video that was never
                 // transcribed -- the common case right after upload -- has
@@ -2412,7 +2422,15 @@ export class MediaExecutionEngine {
                         st = useTimelineStore.getState();
                     }
                 }
-                const words = Array.isArray(st.captions) ? st.captions : [];
+                // Recompute after an on-demand transcription too; verified
+                // transcript entries are source-time, but finish works in
+                // timeline-time.
+                timelineWords = deriveTimelineTranscript(st.tracks, null) || timelineWords;
+                if (timelineWords.length) {
+                    st.setTimelineTranscript?.(timelineWords);
+                    st = useTimelineStore.getState();
+                }
+                const words = timelineWords.length ? timelineWords : (Array.isArray(st.captions) ? st.captions : []);
                 const events = await this._fetchSemanticEvents();
                 let plan = null;
                 let scenePlan = null;
@@ -2474,7 +2492,14 @@ export class MediaExecutionEngine {
                 }
                 // Earlier finish replaced, not stacked.
                 const before = JSON.parse(JSON.stringify(st.tracks || []));
-                const sourceTracks = before.map(t => ({ ...t, clips: t.clips.filter(c => !isFinishLayer(c)) }));
+                const isGeneratedCaption = c => String(c?.clipId || c?.id || '').startsWith('caption-');
+                const sourceTracks = before.map(t => ({ ...t, clips: t.clips.filter(c => !isFinishLayer(c) && !isGeneratedCaption(c)) }));
+                const priorCaption = before.flatMap(t => t.clips || []).find(isGeneratedCaption);
+                const captionStyle = priorCaption ? Object.fromEntries(
+                    ['fontFamily', 'fontSize', 'fontWeight', 'color', 'stroke', 'textShadow', 'backgroundColor', 'backgroundPadding', 'captionStyle', 'textAlign', 'x', 'y']
+                        .filter(key => priorCaption[key] !== undefined)
+                        .map(key => [key, priorCaption[key]]),
+                ) : null;
                 // Auto Reel finish uses the same designed scene suite on every
                 // viewport. The old mobile layer preset silently disabled all
                 // class-composed scenes, leaving only captions and camera
@@ -2487,12 +2512,13 @@ export class MediaExecutionEngine {
                     ? args.layers
                     : (isReel ? reelLayers : undefined);
                 const polished = polishShort({ tracks: sourceTracks, duration: total, aspectRatio: st.aspectRatio },
-                    profile, { words, events, plan, scenePlan, referenceStyleProfile, assets: st.assets || [], layers });
+                    profile, { words, events, plan, scenePlan, referenceStyleProfile, captionStyle, assets: st.assets || [], layers });
                 st._saveHistory?.();
                 // Remove the previous finish layers, then write the changes clip by clip.
                 for (const t of (useTimelineStore.getState().tracks || [])) {
                     for (const c of (t.clips || [])) {
                         if (isFinishLayer(c)) useTimelineStore.getState().removeClip(t.id, c.id, { skipHistory: true });
+                        else if (isGeneratedCaption(c)) useTimelineStore.getState().removeClip(t.id, c.id, { skipHistory: true });
                     }
                 }
                 // Old finish clips must not be considered source clips here:

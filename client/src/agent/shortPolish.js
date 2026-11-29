@@ -850,14 +850,12 @@ export function polishShort(built, profile, opts = {}) {
         baseLook.cameraEnergy * (referenceStyle?.motionScale || 1) * approvedCameraEnergy));
     // ── R158 — which layers a short gets by default ──────────────────────────
     //
-    // Was { title, captions, camera, numbers, cuts } all on. The hook title and
-    // the CTA outro are now OFF: an auto-written headline and an auto-written
-    // call to action on someone else's words are the two things most likely to
-    // be wrong, and wrong on screen in the first second. Number pops, the auto
-    // storyboard and transitions are off with them — the brief was captions and
-    // camera.
+    // Keep the conservative captions + camera default for generic shorts, but
+    // Reel finish opts into its designed scene suite: hook, CTA, number and
+    // story graphics. Those use SceneDirector / SceneComposer, not the caption
+    // animation path.
     //
-    // Nothing is deleted. Every layer is still reachable:
+    // Every layer remains explicitly switchable:
     //     polishShort(built, { layers: { title: true, cta: true } })
     // so turning the headline back on, or exposing it as a panel toggle, is a
     // one-line change rather than a rewrite of the scene wiring (R95/R102).
@@ -868,13 +866,14 @@ export function polishShort(built, profile, opts = {}) {
     // scene-plan timed moments) was gated on `want.title`, which meant turning
     // off the headline silently took the body graphics with it — a coupling
     // that had nothing to do with either feature.
+    const reelSuite = profile?.id === 'reels';
     const want = {
-        title: false,
-        cta: false,
+        title: reelSuite,
+        cta: reelSuite,
         captions: true,
         camera: true,
-        numbers: false,
-        graphics: false,
+        numbers: reelSuite,
+        graphics: reelSuite,
         cuts: false,
         popOut: !!opts.popOut,
         ...(opts.layers || {}),
@@ -1049,6 +1048,7 @@ export function polishShort(built, profile, opts = {}) {
                     safeZone: profile?.safeZone,
                     subject: SYNTHETIC_SPEAKER_SUBJECT,
                     palette: { accent: look.accent, text: look.titleColor },
+                    background: { kind: 'gradient-wash', color: look.accent, color2: sourceAccent || '#0B0F15', opacity: 0.14 },
                     fontFamily: referenceStyle?.titleStyle?.fontFamily,
                     titleComponent: referenceStyle?.titleComponent,
                     titlePreset: referenceStyle?.titlePreset,
@@ -1131,6 +1131,7 @@ export function polishShort(built, profile, opts = {}) {
                     safeZone: profile?.safeZone,
                     subject: SYNTHETIC_SPEAKER_SUBJECT,
                     palette: { accent: look.accent, text: look.titleColor },
+                    background: { kind: 'gradient-wash', color: look.accent, color2: sourceAccent || '#0B0F15', opacity: 0.14 },
                 },
             );
             if (designed?.scene) {
@@ -1158,7 +1159,7 @@ export function polishShort(built, profile, opts = {}) {
     // stays silent when there is truly no speech to caption.
     const captionPack = referenceStyle?.captionPack || profile?.captionPack;
     if (want.captions && captionPack) {
-        const baseFields = stylePackToClipFields(captionPack) || {};
+        const baseFields = { ...(stylePackToClipFields(captionPack) || {}), ...(opts.captionStyle || {}) };
         const fields = referenceStyle ? {
             ...baseFields,
             ...(referenceStyle.captionStyle?.fontFamily ? { fontFamily: referenceStyle.captionStyle.fontFamily } : {}),
@@ -1248,10 +1249,12 @@ export function polishShort(built, profile, opts = {}) {
             const overlapsHook = hookDurForCaptions > 0 && (Number(c.start) || 0) < hookDurForCaptions;
             const refX = referenceStyle?.captionStyle?.x;
             const refY = referenceStyle?.captionStyle?.y;
+            const savedX = opts.captionStyle?.x == null ? NaN : Number(opts.captionStyle.x);
+            const savedY = opts.captionStyle?.y == null ? NaN : Number(opts.captionStyle.y);
             Object.assign(c, fields, {
-                x: Number.isFinite(refX) ? refX : 50,
-                y: overlapsHook ? Math.max(belowHookY, Number.isFinite(refY) ? refY : belowHookY)
-                    : Number.isFinite(refY) ? refY : profile.captionY,
+                x: Number.isFinite(refX) ? refX : Number.isFinite(savedX) ? savedX : 50,
+                y: overlapsHook ? Math.max(belowHookY, Number.isFinite(refY) ? refY : Number.isFinite(savedY) ? savedY : belowHookY)
+                    : Number.isFinite(refY) ? refY : Number.isFinite(savedY) ? savedY : profile.captionY,
             });
             if (referenceStyle?.captionStyle?.animationIn) {
                 Object.assign(c, applyPresetToClip(c, referenceStyle.captionStyle.animationIn, { intensity: 0.72 }));

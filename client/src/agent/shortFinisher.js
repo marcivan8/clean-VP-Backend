@@ -297,6 +297,9 @@ export async function finishShort(state, short, opts = {}) {
         ? Promise.resolve(opts.plan)
         : (text ? performanceGuidancePromise.then(guidance =>
             (opts.fetchPlan || fetchShortPlan)(text, profile.id, built.duration, guidance)) : Promise.resolve(null));
+    // Reel finishing is a designed-scene workflow. The model adds transcript-
+    // grounded art direction on desktop; the bounded local planner remains the
+    // fallback for mobile, explicit opt-out, timeout, or provider failure.
     const guidanceAwareScenePlan = (isDesktop && isReel && opts.scenePlan === undefined && opts.generative === true && text)
         ? performanceGuidancePromise.then(guidance => fetchGenerativeScenePlan({
             brief: `Pro finish for ${profile.id === 'reels' ? 'Instagram Reels' : profile.id === 'shorts' ? 'YouTube Shorts' : 'TikTok'}: open strong, surface the key point, and close with a punchy call to action.${guidance ? ` Follow user-approved performance guidance where relevant: ${guidance}` : ''}`,
@@ -327,17 +330,10 @@ export async function finishShort(state, short, opts = {}) {
         ? { ...localPlan, ...generativePlan, beats: generativePlan.beats, source: 'ai-scene-plan' }
         : localPlan;
 
-    // `undefined` means "use polishShort's own defaults" (R158: captions +
-    // camera, no hook title, no CTA, no number pops, no transitions). The
-    // explicit object is the polish-OFF case and names every layer, including
-    // the two added in R158, so a new layer defaulting to on can never leak
-    // into a short the user asked not to polish.
-    // `opts.layers` is forwarded so the layer choice is reachable from here,
-    // not only from a direct polishShort() call — that is what makes the
-    // hook title and CTA genuinely switchable rather than merely present in
-    // the file. Undefined means "use polishShort's defaults" (R158: captions
-    // + camera).
-    const defaultLayers = (isReel && opts.autoReelSuite) ? {
+    // Reel finish uses the designed scene suite by default. Explicit layers
+    // still let a caller tailor it; polish-off disables every generated layer.
+    // Other short formats retain polishShort's more conservative defaults.
+    const defaultLayers = isReel ? {
         title: true, cta: true, captions: true, camera: true,
         numbers: true, graphics: true, cuts: false,
     } : undefined;

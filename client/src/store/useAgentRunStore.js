@@ -47,6 +47,11 @@ function finishOptsFor(run, tlState) {
         brandKit,
         opts: {
             ...finishOpts,
+            // Agent-run Reel finishing should use the directed scene planner,
+            // not stop at the local caption/camera polish path. The finisher
+            // keeps a local scene plan as its fallback if generation is slow
+            // or unavailable; an explicit false remains an opt-out.
+            generative: finishOpts.generative ?? true,
             ...(brandKit ? { brand: brandKit } : {}),
             // The goal's own wishes override the defaults: a brand request
             // turns the hook title on (it carries the brand look), and
