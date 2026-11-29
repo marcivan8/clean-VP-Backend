@@ -866,14 +866,16 @@ export function polishShort(built, profile, opts = {}) {
     // scene-plan timed moments) was gated on `want.title`, which meant turning
     // off the headline silently took the body graphics with it — a coupling
     // that had nothing to do with either feature.
-    const reelSuite = profile?.id === 'reels';
     const want = {
-        title: reelSuite,
-        cta: reelSuite,
+        // Keep the helper's base behavior conservative. Callers that own a
+        // designed finish (such as the Reel finish recipe) opt into the full
+        // scene suite explicitly through opts.layers.
+        title: false,
+        cta: false,
         captions: true,
         camera: true,
-        numbers: reelSuite,
-        graphics: reelSuite,
+        numbers: false,
+        graphics: false,
         cuts: false,
         popOut: !!opts.popOut,
         ...(opts.layers || {}),

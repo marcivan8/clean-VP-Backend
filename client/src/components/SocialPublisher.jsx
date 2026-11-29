@@ -54,7 +54,7 @@ function formatNote(provider, format, t) {
 }
 
 export default function SocialPublisher({ short, mediaUrl, editContext, sourceId, defaultTitle, video, onScheduled,
-    rokaSourceId, rokaDraft = null, onRokaStarted, onRokaPrepared, beforeSubmit, onGoalScheduled, onGoalFailure, allowPublishNow = true }) {
+    rokaSourceId, rokaDraft = null, initialRokaRequest = '', onRokaStarted, onRokaPrepared, beforeSubmit, onGoalScheduled, onGoalFailure, allowPublishNow = true }) {
     const { t } = useTranslation('editor');
     const sourceKey = sourceId || short?.id || null;
     const format = useMemo(() => postFormat(video), [video]);
@@ -64,7 +64,7 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
     const [title, setTitle] = useState(short?.title || defaultTitle || '');
     const [caption, setCaption] = useState(short?.description || '');
     const [context, setContext] = useState(short?.description || short?.title || defaultTitle || '');
-    const [rokaRequest, setRokaRequest] = useState('');
+    const [rokaRequest, setRokaRequest] = useState(() => String(initialRokaRequest || '').slice(0, 500));
     const [rokaGoalActive, setRokaGoalActive] = useState(false);
     const [scheduledAt, setScheduledAt] = useState(() => localInputValue(new Date(Date.now() + 60 * 60_000)));
     const [busy, setBusy] = useState('');
@@ -114,6 +114,10 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
                 ? t('socialPublisher.rokaResumePreparation', 'ROKA restored the interrupted preparation. Resume it to draft the post again.')
                 : t('socialPublisher.rokaResumePost', 'ROKA restored this blocked schedule. Retry only after the original approved details are still correct.') });
     }, [rokaDraft]);
+
+    useEffect(() => {
+        if (initialRokaRequest && !rokaDraft) setRokaRequest(String(initialRokaRequest).slice(0, 500));
+    }, [initialRokaRequest, rokaDraft]);
 
     useEffect(() => {
         const timer = setInterval(() => { load().catch(err => console.warn('[SocialPublisher] refresh failed:', err.message)); }, 60_000);

@@ -43,6 +43,9 @@ export default function AgentRunPresence() {
         useProjectOutcomeRunStore.getState().loadLatest(projectId).catch(error => {
             console.error('[AgentRunPresence] could not load the latest project task:', error);
         });
+    }, [projectId]);
+
+    useEffect(() => {
         let live = true;
         let timer = null;
         const refreshPlatformRuns = async () => {
@@ -57,7 +60,7 @@ export default function AgentRunPresence() {
         };
         refreshPlatformRuns();
         return () => { live = false; if (timer) clearTimeout(timer); };
-    }, [projectId]);
+    }, []);
 
     const projectTask = outcome && (!outcome.projectId || outcome.projectId === projectId) ? outcome : null;
     const projectTaskActive = projectTask && !['done', 'stopped', 'failed'].includes(projectTask.status);
@@ -117,7 +120,10 @@ export default function AgentRunPresence() {
                 {otherPlatformRuns.map(item => {
                     const isPlanner = item.goal?.kind === 'post_export';
                     const area = domainLabels[item.currentDomain] || (isPlanner ? 'Planner' : item.goal?.kind === 'shorts_to_posts' ? 'Publishing' : 'Project');
-                    const open = () => isPlanner ? navigate('/planner') : item.projectId ? navigate(`/editor/${item.projectId}`) : navigate('/planner');
+                    const isDesign = item.currentDomain === 'design_studio' || item.executionPlan?.domains?.includes('design_studio');
+                    const open = () => isPlanner ? navigate('/planner') : isDesign && item.projectId
+                        ? navigate(`/design?projectId=${encodeURIComponent(item.projectId)}`)
+                        : item.projectId ? navigate(`/editor/${item.projectId}`) : navigate('/planner');
                     return <div key={item.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5" style={{ background: 'rgba(255,255,255,0.035)' }}>
                         <span className="min-w-0 flex-1">
                             <span className="block truncate text-[11px]" style={{ color: 'var(--fg)' }}>{item.goal?.request || item.goal?.label || 'ROKA task'}</span>

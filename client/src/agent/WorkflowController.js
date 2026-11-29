@@ -113,6 +113,25 @@ function activityDomain(action) {
 
 const SLOW_AI_COMMAND_MS = 60 * 1000;
 
+function platformHandoffFor(prompt) {
+    const text = String(prompt || '').trim();
+    if (!text || isQuestion(text)) return null;
+    const normalized = text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+    // Hand off only explicit publishing/scheduling requests. The Planner owns
+    // export selection, destination checks, and the final schedule approval.
+    if (/\b(?:schedule|planif(?:y|ie|ier)|program(?:me|mer)|publish|publ(?:ie|ier)|post|poste)\b/.test(normalized)
+        && /\b(?:this|it|ce|cette|le|la|video|edit|montage|export|short|reel|clip|publication|youtube|instagram|tiktok)\b/.test(normalized)) {
+        return { path: '/planner', param: 'rokaCompose', value: '1', requestParam: 'rokaRequest', message: 'I’m opening the Planner. Choose the export and destination there; ROKA will prepare the post, then you approve its exact copy and time before it is scheduled.' };
+    }
+    // Thumbnail and marketing-graphic work belongs to the Design Studio.
+    // Motion graphics for footage remain in the editor's motion pipeline.
+    if (/\b(?:thumbnail|miniature|poster|affiche|cover art|social graphic|social post graphic|visuel|graphique|marketing graphic|ad creative|packaging design|packaging)\b/.test(normalized)
+        && /\b(?:create|make|design|build|generate|redo|update|cree|creer|concois|concevoir|fais|faire)\b/.test(normalized)) {
+        return { path: '/design', param: 'rokaPrompt', value: text, message: 'I’m opening Design Studio with your brief. Name the design project and ROKA will build it on the canvas.' };
+    }
+    return null;
+}
+
 function trackAICommandOutcome(attrs, durationMs) {
     trackEvent('ai_edit_finished', {
         ...attrs,
@@ -124,7 +143,6 @@ function trackAICommandOutcome(attrs, durationMs) {
 async function checkpointClarifiedProjectTask(result, needsClarification = false) {
     try {
         const { default: store } = await import('../store/useProjectOutcomeRunStore.js');
-        const { projectOutcomeCompletion } = await import('./runs/projectOutcomeVerification.js');
         const run = store.getState().run;
         if (run?.goal?.kind !== 'project_outcome' || (run.jobId && result?.jobId && run.jobId !== result.jobId)) return;
         const patch = projectOutcomeCompletion(result);
@@ -310,8 +328,17 @@ const workflowMachine = createMachine({
                         });
                         try {
                             const output = await (auto ? runAutopilot(userPrompt) : editJobManager.processEditRequest(userPrompt));
-                            const patch = projectOutcomeCompletion(output, { auto });
                             const latestRun = outcomeStore.getState().run;
+                            // A real export may finish while the command that
+                            // opened its modal is still unwinding. Never let
+                            // that earlier approval handoff overwrite the
+                            // export completion checkpoint.
+                            const patch = projectOutcomeCompletion(output, { auto });
+                            if (patch.stage === 'approval' && latestRun?.status === 'done') {
+                                await flushActivities();
+                                await Promise.all([writeChain, activityWriteChain]);
+                                return output;
+                            }
                             patch.verification = {
                                 ...platformGoalEvidence({ plan: latestRun?.executionPlan, activities: latestRun?.activities, output, auto }),
                                 status: patch.status === 'done' ? 'passed' : 'blocked',
@@ -768,6 +795,22 @@ export class WorkflowController {
         const goal = resumeProjectOutcomeId ? null : this._shortsGoalFor(prompt);
         if (goal) {
             this._startShortsRun(goal);
+            return;
+        }
+
+        const handoff = resumeProjectOutcomeId ? null : platformHandoffFor(prompt);
+        if (handoff && typeof window !== 'undefined') {
+            const ai = useAIStore.getState();
+            ai.setIsAnalyzing(false);
+            ai.addLog({ id: `roka-handoff-${Date.now()}`, type: 'assistant', message: handoff.message, timestamp: new Date().toLocaleTimeString() });
+            const url = new URL(handoff.path, window.location.origin);
+            url.searchParams.set(handoff.param, handoff.value);
+            if (handoff.requestParam) url.searchParams.set(handoff.requestParam, prompt.trim().slice(0, 500));
+            if (handoff.path === '/planner') {
+                const projectId = useTimelineStore.getState().projectId;
+                if (projectId) url.searchParams.set('rokaProjectId', projectId);
+            }
+            window.location.assign(`${url.pathname}${url.search}`);
             return;
         }
 

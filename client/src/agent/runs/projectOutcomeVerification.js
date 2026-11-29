@@ -1,5 +1,19 @@
 /** Translate editor output into a truthful persisted outcome. */
 export function projectOutcomeCompletion(output, { auto = false } = {}) {
+    const executionDetails = Array.isArray(output?.details) ? output.details : [];
+    const hasApprovalCheckpoint = output?.requiresApproval === true || executionDetails.some(item =>
+        item?.requiresApproval === true || item?.result?.requiresApproval === true);
+    // Some outcomes must pause at a real UI approval point. In particular,
+    // opening export settings is not the same as rendering a file: leave the
+    // task resumable until IDELayout reports the actual export result.
+    if (hasApprovalCheckpoint) {
+        return {
+            status: 'blocked', stage: 'approval', progress: 0,
+            result: { message: output.message || executionDetails.find(item => item?.result?.requiresApproval)?.message || 'Waiting for your confirmation.' },
+            stopReason: output.message || executionDetails.find(item => item?.result?.requiresApproval)?.message || 'Review the settings and confirm to continue.',
+            retrySafe: true,
+        };
+    }
     const report = output?.details?.report || output?.report || null;
     const validation = output?.validation || null;
     const passed = auto ? report?.status === 'complete' : validation?.success === true;

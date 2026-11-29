@@ -25,6 +25,8 @@ ok(checkToolApprovalReceipt('publish_video', { kind: 'publish', decision: 'appro
 ok(Object.values(EFFECT).includes(EFFECT.OUTWARD), 'the common capability effect vocabulary remains intact');
 ok(projectOutcomeCompletion({ success: true, validation: { success: true }, message: 'verified' }).status === 'done', 'a normal project task completes only with successful validation evidence');
 ok(projectOutcomeCompletion({ success: true, validation: { success: false } }).status === 'blocked', 'a nominally successful edit without passing validation remains blocked');
+const exportApproval = projectOutcomeCompletion({ success: true, validation: { success: true }, details: [{ result: { requiresApproval: true, message: 'Review export settings.' } }] });
+ok(exportApproval.status === 'blocked' && exportApproval.stage === 'approval' && exportApproval.retrySafe, 'opening export settings pauses the goal until the user confirms a render');
 const partialAuto = projectOutcomeCompletion({ success: true, operation: 'auto_edit', details: { report: { status: 'partial', steps: [{ key: 'captions', status: 'complete' }, { key: 'cleanup', status: 'skipped' }] } } }, { auto: true });
 ok(partialAuto.status === 'blocked' && partialAuto.retrySafe === false && partialAuto.result.report.steps.length === 2, 'partial Auto playbooks are transparent blockers and are never replayed blindly');
 ok(projectOutcomeCompletion({ success: true, details: { report: { status: 'complete', steps: [] } } }, { auto: true }).status === 'done', 'Auto completes only when its playbook report says every step is complete');
@@ -61,5 +63,11 @@ ok(/loadLatest\(projectId\)/.test(designCopilot) && /run\.stage === 'design_stud
 ok(/handleExecute\(recoverableRun\.goal\?\.request, recoverableRun\)/.test(designCopilot) && /Resume saved request/.test(designCopilot), 'Design Studio resumes the exact saved prompt after a blocker');
 const planner = await readFile(new URL('../client/src/pages/PlannerPage.jsx', import.meta.url), 'utf8');
 ok(/\/api\/agent-runs\/active/.test(planner) && /planner-agent-runs/.test(planner) && /navigate\(`\/editor\//.test(planner), 'the Planner surfaces active outcomes, blockers, and a route back to the owning project');
+const compiler = await readFile(new URL('../client/src/agent/CommandCompiler.js', import.meta.url), 'utf8');
+ok(/cmd\(ENGINE\.STORE, 'open_export_modal'/.test(compiler) && !/endpoint: '\/api\/export\/queue'/.test(compiler), 'ROKA export uses the editor export modal instead of a nonexistent API route');
+const engine = await readFile(new URL('../client/src/agent/MediaExecutionEngine.js', import.meta.url), 'utf8');
+ok(/vp:open-export-modal/.test(engine) && /requiresApproval: true/.test(engine), 'the export handoff is explicit and waits for the user to confirm');
+const editor = await readFile(new URL('../client/src/layouts/IDELayout.jsx', import.meta.url), 'utf8');
+ok(/updateRokaExportOutcome\('complete'/.test(editor) && /updateRokaExportOutcome\('failed'/.test(editor), 'the shared ROKA task completes or blocks from the actual export job result');
 
 console.log('\nProject outcome run checks passed.');

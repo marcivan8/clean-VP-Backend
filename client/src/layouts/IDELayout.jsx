@@ -2251,7 +2251,35 @@ const IDELayout = ({ mode = 'editor' }) => {
     useEffect(() => setShortExporter((settings, override) => shortExportRef.current(settings, override)), []);
     // route responds 500 "Render proxy not configured" and we surface a clear,
     // actionable error instead of a cryptic failure.
+    const updateRokaExportOutcome = async (outcome, details = {}) => {
+        try {
+            const { default: outcomeStore } = await import('../store/useProjectOutcomeRunStore.js');
+            const run = outcomeStore.getState().run;
+            if (run?.goal?.kind !== 'project_outcome' || run.currentDomain !== 'export'
+                || ['done', 'stopped', 'failed'].includes(run.status)) return;
+            const approvals = [...(run.approvals || [])];
+            if (outcome === 'started' && !approvals.some(item => item.kind === 'plan' && item.decision === 'approved')) {
+                approvals.push({ kind: 'plan', decision: 'approved', source: 'user_export_confirmation', at: new Date().toISOString() });
+            }
+            if (outcome === 'started') {
+                await outcomeStore.getState().update({ status: 'finding', stage: 'apply', progress: 1,
+                    approvals, currentActivity: 'Rendering the confirmed export', stopReason: null, retrySafe: false });
+            } else if (outcome === 'complete') {
+                await outcomeStore.getState().update({ status: 'done', stage: 'complete', progress: 100,
+                    currentActivity: null, stopReason: null, retrySafe: false,
+                    result: { export: details, message: 'The video was exported successfully.' },
+                    verification: { status: 'passed', completed: true, domains: ['export'], exportUrl: details.url || null } });
+            } else {
+                await outcomeStore.getState().update({ status: 'blocked', stage: 'blocked', progress: 0,
+                    currentActivity: null, stopReason: details.error || 'The export did not finish.', retrySafe: true,
+                    result: { export: details, message: details.error || 'The export did not finish.' } });
+            }
+        } catch (error) {
+            console.warn('[ROKA] export outcome checkpoint failed:', error.message);
+        }
+    };
     const handleExportConfirm = async (settings) => {
+        await updateRokaExportOutcome('started', { settings });
         trackEvent('video_exported');
         setIsExporting(true);
         setExportResult(null);
@@ -2322,6 +2350,7 @@ const IDELayout = ({ mode = 'editor' }) => {
                 autoQaReport: result.autoQaReport || null,
             });
             setExportUrl(result.url);
+            await updateRokaExportOutcome('complete', { url: result.url, filename: result.filename, metadata: result.metadata });
 
             if (result.autoQaReport?.source === 'auto') {
                 const state = useTimelineStore.getState();
@@ -2353,6 +2382,7 @@ const IDELayout = ({ mode = 'editor' }) => {
         } catch (err) {
             console.error('Export Failed:', err);
             setExportError(err.message);
+            await updateRokaExportOutcome('failed', { error: err.message || 'The export did not finish.' });
             // pollJobResult's own timeout message: "Job <id> timed out after <n>s"
             finishExportMetric(/timed out after/i.test(err?.message || '') ? 'client_timeout' : 'error');
             captureEvent('editor_export_failed', {

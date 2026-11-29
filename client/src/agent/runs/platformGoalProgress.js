@@ -53,16 +53,36 @@ export function mergePlatformPlanActivity(plan, activity) {
 export function platformGoalEvidence({ plan, activities = [], output = null, auto = false } = {}) {
     const planned = Array.isArray(plan?.steps) ? plan.steps : [];
     const observed = Array.isArray(activities) ? activities : [];
-    const successfulActivities = observed.filter(item => !['failed', 'error', 'skipped'].includes(String(item.state || '').toLowerCase()));
-    const completedActions = new Set(successfulActivities.map(item => cleanText(item.action, 80).toLowerCase()).filter(Boolean));
+    const successfulActivities = observed.filter(item => ['done', 'complete', 'completed', 'succeeded', 'observed'].includes(String(item.state || '').toLowerCase()));
+    const failedActivities = observed.filter(item => ['failed', 'error'].includes(String(item.state || '').toLowerCase()));
+    const successCounts = new Map();
+    const failureCounts = new Map();
+    for (const item of successfulActivities) {
+        const action = cleanText(item.action, 80).toLowerCase();
+        if (action) successCounts.set(action, (successCounts.get(action) || 0) + 1);
+    }
+    for (const item of failedActivities) {
+        const action = cleanText(item.action, 80).toLowerCase();
+        if (action) failureCounts.set(action, (failureCounts.get(action) || 0) + 1);
+    }
     const domains = [...new Set([
         ...(Array.isArray(plan?.domains) ? plan.domains : []),
         ...successfulActivities.map(item => item.domain).filter(Boolean),
     ])];
-    const plannedSteps = planned.map(step => ({
-        ...step,
-        status: completedActions.has(step.action) ? 'observed' : (step.status || 'unconfirmed'),
-    }));
+    const plannedSteps = planned.map(step => {
+        const action = cleanText(step.action, 80).toLowerCase();
+        const completed = successCounts.get(action) || 0;
+        const failed = failureCounts.get(action) || 0;
+        if (completed > 0) {
+            successCounts.set(action, completed - 1);
+            return { ...step, status: 'observed' };
+        }
+        if (failed > 0) {
+            failureCounts.set(action, failed - 1);
+            return { ...step, status: 'failed' };
+        }
+        return { ...step, status: step.status === 'done' ? 'unconfirmed' : (step.status || 'unconfirmed') };
+    });
     const report = output?.details?.report || output?.report || null;
     return {
         status: output?.success ? 'reported_success' : 'incomplete',

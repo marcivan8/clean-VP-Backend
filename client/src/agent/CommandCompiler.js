@@ -619,11 +619,15 @@ function compilePrepareExport(step, ctx) {
 
 function compileQueueExport(step, ctx) {
     return ok(step.step_id, [
-        cmd(ENGINE.API, 'queueExport', {
-            endpoint: '/api/export/queue',
-            method: 'POST',
-            payload: { commands: '$computed.export_commands' },
-        }, { source_step_id: step.step_id, symbolic_refs: ['$computed.export_commands'], description: 'Queue export job' }),
+        // Export jobs are created by IDELayout's established FFmpeg flow. The
+        // old /api/export/queue endpoint never existed, so ROKA's export step
+        // silently targeted a dead route. Opening the existing modal keeps
+        // format/resolution selection and the user's final Export confirmation
+        // in the same place as a manual export.
+        cmd(ENGINE.STORE, 'open_export_modal', {
+            format: step.format || null,
+            platform: step.platform || null,
+        }, { source_step_id: step.step_id, description: 'Open export settings for review' }),
     ]);
 }
 

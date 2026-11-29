@@ -107,6 +107,8 @@ export default function PlannerPage() {
     const [hasAnyPosts, setHasAnyPosts] = useState(null);
     const [newPostOpen, setNewPostOpen] = useState(false);
     const [newPostSourceId, setNewPostSourceId] = useState(null);
+    const [newPostRequest, setNewPostRequest] = useState('');
+    const [newPostProjectId, setNewPostProjectId] = useState(null);
     const [platformFilter, setPlatformFilter] = useState('all');
     const [statusFilter, setStatusFilter] = useState('all');
     // R178: the Planner has two views; ?view=performance opens the second.
@@ -116,6 +118,25 @@ export default function PlannerPage() {
             return ['calendar', 'list', 'performance'].includes(requestedView) ? requestedView : 'calendar';
         } catch { return 'calendar'; }
     });
+    // ROKA can hand a publish request from the editor into the existing safe
+    // Planner flow. Consume the URL once and prefill the post brief; never
+    // publish or schedule as a side effect of opening this page.
+    useEffect(() => {
+        try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.get('rokaCompose') !== '1') return;
+            setNewPostRequest(String(url.searchParams.get('rokaRequest') || '').slice(0, 500));
+            setNewPostSourceId(null);
+            setNewPostOpen(true);
+            setNewPostProjectId(url.searchParams.get('rokaProjectId'));
+            url.searchParams.delete('rokaProjectId');
+            url.searchParams.delete('rokaCompose');
+            url.searchParams.delete('rokaRequest');
+            window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+        } catch (error) {
+            console.warn('[Planner] ROKA handoff could not be restored:', error.message);
+        }
+    }, []);
     const switchView = (next) => {
         setView(next);
         try {
@@ -278,10 +299,14 @@ export default function PlannerPage() {
                 t={t}
                 isMobile={isMobile}
                 initialExportId={newPostSourceId}
-                onClose={() => { setNewPostOpen(false); setNewPostSourceId(null); }}
+                initialRequest={newPostRequest}
+                initialProjectId={newPostProjectId}
+                onClose={() => { setNewPostOpen(false); setNewPostSourceId(null); setNewPostRequest(''); setNewPostProjectId(null); }}
                 onScheduled={(post) => {
                     setNewPostOpen(false);
                     setNewPostSourceId(null);
+                    setNewPostRequest('');
+                    setNewPostProjectId(null);
                     setHasAnyPosts(true);
                     if (post?.scheduledAt) {
                         const d = new Date(post.scheduledAt);
@@ -587,7 +612,7 @@ function PostCard({ post, isPro, busy, timeFmt, t, onReschedule, onCancel, onMar
  * R175: pick one of the user's recent exports (any project), then the same
  * publisher the Shorts panel and Export screen use.
  */
-function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = null }) {
+function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = null, initialProjectId = null, initialRequest = '' }) {
     const [state, setState] = useState({ loading: true, exports: [], error: null, storageUnavailable: false });
     const [picked, setPicked] = useState(null);
     const [video, setVideo] = useState(null);
@@ -610,10 +635,11 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = nu
     }, [t]);
 
     useEffect(() => {
-        if (!initialExportId || picked || state.loading) return;
-        const item = state.exports.find(entry => entry.id === initialExportId);
+        if (picked || state.loading) return;
+        const item = (initialExportId && state.exports.find(entry => entry.id === initialExportId))
+            || (initialProjectId && state.exports.find(entry => entry.projectId === initialProjectId || entry.project_id === initialProjectId));
         if (item) setPicked(item);
-    }, [initialExportId, picked, state.exports, state.loading]);
+    }, [initialExportId, initialProjectId, picked, state.exports, state.loading]);
 
     useEffect(() => {
         if (!picked) return undefined;
@@ -759,6 +785,7 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = nu
                             sourceId={`export:${picked.name}`}
                             rokaSourceId={picked.id}
                             rokaDraft={rokaDraft}
+                            initialRokaRequest={initialRequest}
                             defaultTitle={picked.projectName || ''}
                             video={video}
                             onScheduled={onScheduled}

@@ -134,6 +134,7 @@ function DesignProjectGate() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const projectId = searchParams.get('projectId');
+    const rokaPrompt = String(searchParams.get('rokaPrompt') || '').slice(0, 500);
     const [state, setState] = useState({ status: 'loading' });
 
     useEffect(() => {
@@ -169,7 +170,7 @@ function DesignProjectGate() {
         return () => { cancelled = true; };
     }, [projectId, navigate]);
 
-    if (state.status === 'new') return <NewDesignDialog />;
+    if (state.status === 'new') return <NewDesignDialog initialPrompt={rokaPrompt} />;
     if (state.status === 'ready') return <DesignStudioEditor key={projectId} projectId={projectId} projectName={state.name} />;
     if (state.status === 'error') {
         return (
@@ -188,9 +189,9 @@ function DesignProjectGate() {
 }
 
 /** "Name your design" — shown whenever the studio is opened without a design. */
-function NewDesignDialog() {
+function NewDesignDialog({ initialPrompt = '' }) {
     const navigate = useNavigate();
-    const [name, setName] = useState('');
+    const [name, setName] = useState(() => initialPrompt ? 'ROKA design' : '');
     const [format, setFormat] = useState('thumbnail');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -201,12 +202,15 @@ function NewDesignDialog() {
         setBusy(true); setError('');
         const created = await createDesignProject(clean, { selectedFormat: format });
         if (created.error) { setBusy(false); setError(created.error); return; }
-        navigate(`/design?projectId=${created.id}`, { replace: true });
+        const params = new URLSearchParams({ projectId: created.id });
+        if (initialPrompt) params.set('rokaPrompt', initialPrompt.slice(0, 500));
+        navigate(`/design?${params.toString()}`, { replace: true });
     };
     return (
         <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'var(--bg)', color: 'var(--fg)', fontFamily: 'var(--f-sans)' }}>
             <form onSubmit={submit} aria-labelledby="new-design-title" style={{ width: '100%', maxWidth: 440, padding: '28px 24px', borderRadius: 18, background: 'var(--ds-surface-marketing)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <h1 id="new-design-title" style={{ fontFamily: 'var(--f-display)', fontSize: 24, margin: 0 }}>New design</h1>
+                {initialPrompt && <p style={{ margin: 0, color: 'var(--fg-2)', fontSize: 13, lineHeight: 1.5 }}>ROKA has your brief and will start as soon as this project is created.</p>}
                 <label htmlFor="new-design-name" style={{ fontSize: 13, color: 'var(--fg-2)' }}>Project name</label>
                 <input id="new-design-name" autoFocus value={name} maxLength={120} onChange={e => setName(e.target.value)} placeholder="e.g. Launch thumbnail"
                     style={{ height: 44, padding: '0 12px', borderRadius: 10, border: '1px solid var(--line-strong)', background: 'var(--bg-2)', color: 'var(--fg)', fontSize: 15 }} />
@@ -231,6 +235,13 @@ function NewDesignDialog() {
 
 function DesignStudioEditor({ projectId, projectName }) {
     const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const rokaPrompt = String(searchParams.get('rokaPrompt') || '').slice(0, 500);
+    const consumeRokaPrompt = () => {
+        const next = new URLSearchParams(searchParams);
+        next.delete('rokaPrompt');
+        setSearchParams(next, { replace: true });
+    };
     const { addOverlayClip, addAssets } = useTimelineStore();
 
     useEffect(() => {
@@ -2326,6 +2337,8 @@ function DesignStudioEditor({ projectId, projectName }) {
 
                     {/* Floating Collapsible AI Copilot Drawer (Image 1 Inspiration) */}
                     <DesignStudioAiDirector
+                        initialPrompt={rokaPrompt}
+                        onInitialPromptConsumed={consumeRokaPrompt}
                         projectId={projectId}
                         layers={layers}
                         setLayers={setLayers}

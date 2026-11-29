@@ -1213,6 +1213,18 @@ export class MediaExecutionEngine {
         }
 
         switch (action) {
+            case 'open_export_modal': {
+                if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
+                    return { action, success: false, message: 'Export settings are only available in the editor.' };
+                }
+                window.dispatchEvent(new CustomEvent('vp:open-export-modal', {
+                    detail: { format: args.format || null, platform: args.platform || null, source: 'roka' },
+                }));
+                return {
+                    action, success: true, requiresApproval: true,
+                    message: 'Export settings are open. Review them and press Export when you are ready.',
+                };
+            }
             case 'apply_motion_effect_stack':
             case 'apply_motion_expression':
             case 'set_track_matte':

@@ -11,7 +11,7 @@
  * Strictly zero emojis.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
     Sparkles, ArrowUp, CheckCircle2, AlertCircle,
     ChevronDown, ChevronUp, Bot, CornerDownLeft, Plus, Loader2
@@ -54,8 +54,10 @@ export default function DesignStudioAiDirector({
     mediaAssets = [],
     customComponents = [],
     projectId = null,
+    initialPrompt = '',
+    onInitialPromptConsumed = null,
 }) {
-    const [isExpanded, setIsExpanded] = useState(false);
+    const [isExpanded, setIsExpanded] = useState(!!initialPrompt);
     const [promptText, setPromptText] = useState('');
     const [isExecuting, setIsExecuting] = useState(false);
     const [history, setHistory] = useState([
@@ -66,6 +68,7 @@ export default function DesignStudioAiDirector({
     ]);
     const [statusMessage, setStatusMessage] = useState(null);
     const [recoverableRun, setRecoverableRun] = useState(null);
+    const autoStartedRef = useRef(false);
 
     useEffect(() => {
         let live = true;
@@ -209,6 +212,15 @@ export default function DesignStudioAiDirector({
             setTimeout(() => setStatusMessage(null), 6000);
         }
     };
+
+    useEffect(() => {
+        const prompt = String(initialPrompt || '').trim();
+        if (!prompt || !projectId || autoStartedRef.current) return;
+        autoStartedRef.current = true;
+        setIsExpanded(true);
+        onInitialPromptConsumed?.();
+        void handleExecute(prompt);
+    }, [initialPrompt, projectId]);
 
     if (!isExpanded) {
         return (
