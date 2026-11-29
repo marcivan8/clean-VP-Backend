@@ -1721,6 +1721,13 @@ section { padding: 96px 0; position: relative; }
   font-size: 11px;
 }
 .shorts-panel-schedule { margin-bottom: 12px; }
+.shorts-panel-source-note {
+  margin: -4px 2px 12px;
+  color: var(--fg-3);
+  font-family: var(--f-mono);
+  font-size: 9px;
+  line-height: 1.5;
+}
 .shorts-panel-schedule svg,
 .shorts-panel-performance svg { color: var(--ds-accent-highlight); }
 .shorts-panel-options {

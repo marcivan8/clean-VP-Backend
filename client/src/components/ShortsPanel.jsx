@@ -410,6 +410,10 @@ export default function ShortsPanel({ onExport }) {
                 </button>
             )}
 
+            <p className="shorts-panel-source-note" role="note">
+                {t('shortsPanel.sourceNote', 'Shorts are cut from your current timeline edit, including its existing cuts and graphics.')}
+            </p>
+
             {/* Finish treatment toggles */}
             <div className="shorts-panel-options">
                 <label className="shorts-panel-option" title={t('shortsPanel.polishHint')}>

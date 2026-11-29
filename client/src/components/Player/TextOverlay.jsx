@@ -273,6 +273,81 @@ const CaptionWords = ({ content, words, time, reveal, highlight, emphasis, baseC
     );
 };
 
+const clampTextWidth = (value) => Math.max(20, Math.min(100, Number(value) || 80));
+
+/** Side handle that changes text wrapping width while anchoring the far edge. */
+const TextWidthHandle = ({ side, width, centerX, frameRef, onStart, onLive, onCommit, label }) => {
+    const dragRef = React.useRef(null);
+
+    const handlePointerDown = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* best effort */ }
+        const frame = frameRef?.current?.getBoundingClientRect();
+        if (!frame || frame.width <= 0) return;
+        onStart?.();
+        dragRef.current = {
+            pointerId: e.pointerId,
+            startClientX: e.clientX,
+            startWidth: clampTextWidth(width),
+            startCenterX: Number.isFinite(Number(centerX)) ? Number(centerX) : 50,
+            frameWidth: frame.width,
+            latest: null,
+        };
+    };
+
+    const handlePointerMove = (e) => {
+        const drag = dragRef.current;
+        if (!drag || drag.pointerId !== e.pointerId) return;
+        e.stopPropagation();
+        const delta = ((e.clientX - drag.startClientX) / drag.frameWidth) * 100;
+        const nextWidth = clampTextWidth(drag.startWidth + (side === 'right' ? delta : -delta));
+        // Use the clamped width change rather than raw pointer distance so
+        // dragging past the 20–100% limits cannot move the anchored edge.
+        const widthDelta = nextWidth - drag.startWidth;
+        const centerShift = (side === 'right' ? widthDelta : -widthDelta) / 2;
+        const nextX = Math.max(nextWidth / 2, Math.min(100 - nextWidth / 2, drag.startCenterX + centerShift));
+        drag.latest = { textWidth: nextWidth, x: nextX };
+        onLive?.(drag.latest);
+    };
+
+    const handlePointerUp = (e) => {
+        const drag = dragRef.current;
+        if (!drag || drag.pointerId !== e.pointerId) return;
+        e.stopPropagation();
+        if (drag.latest) onCommit?.(drag.latest);
+        dragRef.current = null;
+    };
+
+    return (
+        <button
+            type="button"
+            aria-label={label}
+            title={label}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            className="absolute z-50 flex items-center justify-center rounded-full border-2 border-white bg-[var(--accent,#00e5ff)] shadow-lg"
+            style={{
+                top: '50%',
+                ...(side === 'left' ? { left: -15 } : { right: -15 }),
+                width: 30,
+                height: 46,
+                transform: 'translateY(-50%)',
+                cursor: 'ew-resize',
+                touchAction: 'none',
+                pointerEvents: 'auto',
+                padding: 0,
+            }}
+        >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2 8h12M2 8l3-3M2 8l3 3M14 8l-3-3M14 8l-3 3" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+        </button>
+    );
+};
+
 const TextOverlay = ({ placementFilter = 'all' }) => {
     const { t } = useTranslation('editor');
     const containerRef = React.useRef(null);
@@ -645,7 +720,7 @@ const TextOverlay = ({ placementFilter = 'all' }) => {
                             left: pos.left,
                             top: pos.top,
                             transform,
-                            width: '80%',
+                            width: `${clampTextWidth(clip.textWidth)}%`,
                             fontFamily: FONT_MAP[clip.fontFamily] || FONT_MAP[clip.fontFamily?.split(',')[0]?.trim()] || 'Inter, sans-serif',
                             // See the previewScale comment above the hook that
                             // computes it — clip.fontSize/clip.stroke.width are
@@ -678,29 +753,28 @@ const TextOverlay = ({ placementFilter = 'all' }) => {
                             cursor: 'move',
                             userSelect: 'none',
                             WebkitUserSelect: 'none',
-                            ...(clip.backgroundColor ? {
-                                width: 'fit-content',
-                                maxWidth: '80%',
-                                backgroundColor: clip.backgroundColor,
-                                padding: `0.08em ${Math.max(0.06, Number(clip.backgroundPadding) || 0.16)}em`,
-                                borderRadius: '0.04em',
-                                boxDecorationBreak: 'clone',
-                                WebkitBoxDecorationBreak: 'clone',
-                            } : {}),
                         }}
                     >
-                        {needsWordRender
-                            ? <CaptionWords
-                                  baseColor={clip.color || '#ffffff'}
-                                  content={content}
-                                  words={clip.words}
-                                  time={currentTime}
-                                  reveal={motion.reveal}
-                                  highlight={highlight}
-                                  emphasis={emphasis}
-                              />
-                            : content
-                        }
+                        <span style={clip.backgroundColor ? {
+                            backgroundColor: clip.backgroundColor,
+                            padding: `0.08em ${Math.max(0.06, Number(clip.backgroundPadding) || 0.16)}em`,
+                            borderRadius: '0.04em',
+                            boxDecorationBreak: 'clone',
+                            WebkitBoxDecorationBreak: 'clone',
+                        } : undefined}>
+                            {needsWordRender
+                                ? <CaptionWords
+                                      baseColor={clip.color || '#ffffff'}
+                                      content={content}
+                                      words={clip.words}
+                                      time={currentTime}
+                                      reveal={motion.reveal}
+                                      highlight={highlight}
+                                      emphasis={emphasis}
+                                  />
+                                : content
+                            }
+                        </span>
 
                         {/* Active selection ring hint (mobile: always show when active) */}
                         {isActive && (
@@ -718,6 +792,31 @@ const TextOverlay = ({ placementFilter = 'all' }) => {
                                 onLive={(s) => applyCaptionUpdate({ scale: s }, { clipId: clip.id, skipHistory: true, liveOnly: true })}
                                 onCommit={(s) => applyCaptionUpdate({ scale: s }, { clipId: clip.id, skipHistory: true })}
                             />
+                        )}
+
+                        {isActive && (
+                            <>
+                                <TextWidthHandle
+                                    side="left"
+                                    width={clip.textWidth}
+                                    centerX={typeof clip.x === 'number' ? clip.x : 50}
+                                    frameRef={containerRef}
+                                    label={t('player.textWidthLeft', 'Adjust text width from the left')}
+                                    onStart={() => saveToHistory()}
+                                    onLive={(updates) => applyCaptionUpdate(updates, { clipId: clip.id, scope: 'individual', skipHistory: true, liveOnly: true })}
+                                    onCommit={(updates) => applyCaptionUpdate(updates, { clipId: clip.id, ...(useMobileTextGestures ? { scope: 'individual' } : {}), skipHistory: true })}
+                                />
+                                <TextWidthHandle
+                                    side="right"
+                                    width={clip.textWidth}
+                                    centerX={typeof clip.x === 'number' ? clip.x : 50}
+                                    frameRef={containerRef}
+                                    label={t('player.textWidthRight', 'Adjust text width from the right')}
+                                    onStart={() => saveToHistory()}
+                                    onLive={(updates) => applyCaptionUpdate(updates, { clipId: clip.id, scope: 'individual', skipHistory: true, liveOnly: true })}
+                                    onCommit={(updates) => applyCaptionUpdate(updates, { clipId: clip.id, ...(useMobileTextGestures ? { scope: 'individual' } : {}), skipHistory: true })}
+                                />
+                            </>
                         )}
 
                         {/* Rotate handle (A3) — edits clip.rotation, the layer's base

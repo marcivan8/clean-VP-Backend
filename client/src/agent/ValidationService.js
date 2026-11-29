@@ -96,7 +96,7 @@ export class ValidationService {
             // These change graphic/effect state without changing footage cuts.
             // Existing projects may already contain gaps/overlaps unrelated to
             // the motion action, so validate their own persisted postconditions.
-            'apply_motion_effect_stack', 'design_scene', 'compose_motion', 'add_motion_component',
+            'apply_motion_effect_stack', 'design_scene', 'compose_motion', 'add_motion_component', 'storyboard_video',
         ]);
         const opKey = plan.steps?.[0]?.action || plan.operation || plan.intent_operation;
         const skipIntegrityCheck = RESTRUCTURING_OPS.has(opKey) || opKey === 'addMotionComponent';
@@ -214,6 +214,7 @@ export class ValidationService {
                 return this.validateEffect(plan, state);
 
             case 'apply_motion_effect_stack':
+            case 'storyboard_video':
             case 'design_scene':
             case 'compose_motion':
             case 'add_motion_component':
@@ -293,6 +294,21 @@ export class ValidationService {
         const details = result.details || {};
         const clips = (state.tracks || []).flatMap(track => (track.clips || []).map(clip => ({ track, clip })));
         const clipsById = new Map(clips.map(entry => [entry.clip.id, entry]));
+
+        if (operation === 'storyboard_video') {
+            if (details.dryRun === true) {
+                const beatCount = Array.isArray(details.beats) ? details.beats.length : 0;
+                if (beatCount === 0) return fail('The storyboard preview was reported as ready without any planned beats.');
+                return { outputs: [{ action: operation, status: 'previewed', beatCount }], issues: [], warnings: [] };
+            }
+            const clipIds = Array.isArray(details.clipIds) ? details.clipIds : [];
+            const placed = Number(details.placed) || 0;
+            const persistedIds = clipIds.filter(id => clipsById.has(id));
+            if (placed <= 0 || persistedIds.length === 0 || persistedIds.length < placed) {
+                return fail('The storyboard was reported as placed, but its new timeline graphics could not all be found.');
+            }
+            return { outputs: [{ action: operation, status: 'verified', placed, clipIds: persistedIds }], issues: [], warnings: [] };
+        }
 
         if (operation === 'apply_motion_effect_stack') {
             const clipIds = Array.isArray(details.clipIds) ? details.clipIds : [];

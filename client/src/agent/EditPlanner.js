@@ -616,6 +616,22 @@ export class EditPlanner {
             case 'add_motion_component': {
                 const raw = String(intent.originalPrompt || '');
                 const text = raw.toLowerCase();
+                // A generic request is a whole-video art direction request,
+                // not a request for one title. Keep model-produced intents
+                // on the same path as explicit CommandRegistry phrases;
+                // otherwise the defaults below turn "create motion graphics"
+                // into one oversized title made from the first caption words.
+                const namesOneComponent = /\b(title(?:\s+sequence)?|kinetic(?:\s+title)?|stat(?:\s+callout)?|metric(?:\s+callout)?|growth(?:\s+callout)?|lower\s+third|quote(?:\s+card)?|cta(?:\s+card)?|data\s+counter)\b/i.test(raw);
+                if (!namesOneComponent) {
+                    return this.buildPlan(planId, 'storyboard_video', [
+                        {
+                            step_id: 'step_1',
+                            action: 'storyboard_video',
+                            args: { dryRun: false },
+                            reason: 'Plan and place contextual motion graphics across the whole video',
+                        },
+                    ]);
+                }
                 let component = 'TitleSequence';
                 let preset = 'cinematic';
                 const notCompound = /\b(?:flat|unbundle|separate tracks|flatten)\b/i.test(text);

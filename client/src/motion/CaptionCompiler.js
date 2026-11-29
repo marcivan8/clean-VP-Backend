@@ -448,10 +448,10 @@ export function buildCaptionProgram(tracks, baseClips, opts = {}) {
                 revealSteps,    // [{prefixCount, fromOutput, toOutput}] | null — null means render `text` whole
                 ...(raster ? {
                     raster: {
-                        // The preview box: 80% of the frame wide, pre-wrap,
-                        // centred on (x, y) — TextOverlay.jsx's caption <div>.
+                        // The preview box: authored width (80% by default),
+                        // pre-wrap, centred on (x, y) — TextOverlay.jsx's caption <div>.
                         layout: {
-                            widthFrac: 0.8,
+                            widthFrac: Math.max(0.2, Math.min(1, (Number(clip.textWidth) || 80) / 100)),
                             align: clip.textAlign || 'center',
                             lineHeight: 1.2,
                             // Per-word spans use a 0.25em right margin instead

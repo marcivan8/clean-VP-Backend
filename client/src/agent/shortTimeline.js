@@ -29,6 +29,58 @@ function isCaptionClip(clip, track) {
         || clip?.style === 'subtitle' || String(clip?.clipId || clip?.id || '').startsWith('caption-'));
 }
 
+/** Shift clip-local keyframes when a short trims the head of a clip. */
+function shiftKeyframes(keyframes, head, duration) {
+    if (!keyframes || typeof keyframes !== 'object') return keyframes;
+    const shift = list => Array.isArray(list)
+        ? list.map(k => ({ ...k, time: Math.round(((Number(k.time) || 0) - head) * 1000) / 1000 }))
+            .filter(k => k.time >= -EPS && k.time <= duration + EPS)
+        : list;
+    if (Array.isArray(keyframes)) return shift(keyframes);
+    return Object.fromEntries(Object.entries(keyframes).map(([prop, list]) => [prop, shift(list)]));
+}
+
+/**
+ * A compound graphic is stored as one timeline clip, but its children keep
+ * independent start times. Trim those children with the parent or a short
+ * beginning halfway through a graphic will replay its opening animation.
+ */
+function sliceCompoundLayers(clip, originalStart, visibleStart, visibleEnd) {
+    if (!clip?.isCompound || !Array.isArray(clip.compoundLayers)) return clip?.compoundLayers;
+    return clip.compoundLayers.flatMap(layer => {
+        if (!layer || typeof layer !== 'object') return [];
+        const relativeStart = Number.isFinite(Number(layer.relativeStart))
+            ? Number(layer.relativeStart)
+            : (Number(layer.start) || 0);
+        const childStart = originalStart + relativeStart;
+        const childDuration = Number(layer.duration) > 0 ? Number(layer.duration) : (Number(clip.duration) || 0);
+        const childEnd = childStart + childDuration;
+        const start = Math.max(childStart, visibleStart);
+        const end = Math.min(childEnd, visibleEnd);
+        if (end <= start + EPS) return [];
+        const childHead = start - childStart;
+        const duration = Math.round((end - start) * 1000) / 1000;
+        const next = {
+            ...layer,
+            relativeStart: Math.round((start - visibleStart) * 1000) / 1000,
+            duration,
+        };
+        if (Number.isFinite(Number(layer.offset))) {
+            const speed = Number(layer.speed) > 0 ? Number(layer.speed) : 1;
+            next.offset = Math.round(((Number(layer.offset) || 0) + childHead * speed) * 1000) / 1000;
+        }
+        if (Array.isArray(layer.words)) {
+            next.words = layer.words
+                .filter(w => Number(w?.end) > start && Number(w?.start) < end)
+                .map(w => ({ ...w, start: Math.max(0, Number(w.start) - visibleStart), end: Math.max(0, Number(w.end) - visibleStart) }));
+        }
+        if (layer.keyframes && typeof layer.keyframes === 'object') {
+            next.keyframes = shiftKeyframes(layer.keyframes, childHead, duration);
+        }
+        return [next];
+    });
+}
+
 /**
  * Cut every track down to [start, end] and shift it to start at 0.
  * @returns {{tracks:Array, duration:number}}
@@ -53,6 +105,12 @@ export function sliceTimeline(tracks, start, end) {
                 duration: Math.round((ne - ns) * 1000) / 1000,
             };
             if (Number.isFinite(Number(c.offset))) clip.offset = Math.round(((Number(c.offset) || 0) + head * speed) * 1000) / 1000;
+            if (c.keyframes && typeof c.keyframes === 'object') {
+                clip.keyframes = shiftKeyframes(c.keyframes, head, ne - ns);
+            }
+            if (c.isCompound && Array.isArray(c.compoundLayers)) {
+                clip.compoundLayers = sliceCompoundLayers(c, cs, ns, ne);
+            }
             if (Array.isArray(c.words)) {
                 clip.words = c.words
                     .filter(w => Number(w?.end) > ns && Number(w?.start) < ne)
@@ -60,26 +118,6 @@ export function sliceTimeline(tracks, start, end) {
             }
             // A trimmed head means keyframes/animations authored at clip time 0
             // would now start late; shift what we can, drop what fell off.
-            const clipDur = (ne - ns);
-            if (c.keyframes && typeof c.keyframes === 'object') {
-                if (Array.isArray(c.keyframes)) {
-                    clip.keyframes = c.keyframes
-                        .map(k => ({ ...k, time: Math.round(((Number(k.time) || 0) - head) * 1000) / 1000 }))
-                        .filter(k => k.time >= -EPS && k.time <= clipDur + EPS);
-                } else {
-                    const shifted = {};
-                    for (const [prop, kfs] of Object.entries(c.keyframes)) {
-                        if (Array.isArray(kfs)) {
-                            shifted[prop] = kfs
-                                .map(k => ({ ...k, time: Math.round(((Number(k.time) || 0) - head) * 1000) / 1000 }))
-                                .filter(k => k.time >= -EPS && k.time <= clipDur + EPS);
-                        } else {
-                            shifted[prop] = kfs;
-                        }
-                    }
-                    clip.keyframes = shifted;
-                }
-            }
             clips.push(clip);
         }
         out.push({ ...track, clips });

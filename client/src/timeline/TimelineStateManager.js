@@ -960,6 +960,7 @@ export class TimelineStateManager {
                         color: clip.color,
                         accentColor: clip.accentColor,
                         textAlign: clip.textAlign,
+                        textWidth: clip.textWidth,
                         animation: clip.animation,
                         position: clip.position,
                         style: clip.style,
@@ -1121,6 +1122,7 @@ export class TimelineStateManager {
                                 stroke: legacyClip.stroke,
                                 accentColor: legacyClip.accentColor,
                                 textAlign: legacyClip.textAlign,
+                                textWidth: legacyClip.textWidth,
                                 position: legacyClip.position,
                                 style: legacyClip.style,
                                 // `animation` was PROJECTED OUT by toLegacyTracks

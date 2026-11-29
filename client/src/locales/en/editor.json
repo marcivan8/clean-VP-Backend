@@ -460,7 +460,9 @@
     "sceneIsDragging": "Scene is dragging ({{seconds}}s)",
     "generatingPreview": "Generating preview…",
     "rotate": "Rotate",
-    "rotateHint": "Drag to rotate (Shift: 15° steps)"
+    "rotateHint": "Drag to rotate (Shift: 15° steps)",
+    "textWidthLeft": "Adjust text width from the left",
+    "textWidthRight": "Adjust text width from the right"
   },
   "approvalDialog": {
     "whyNeedsApproval": "Why this needs approval:",
@@ -1593,9 +1595,10 @@
     "find": "Find shorts in this video",
     "findAgain": "Find new shorts",
     "findingMoments": "Finding shorts across video…",
+    "sourceNote": "Shorts are cut from your current timeline edit, including its existing cuts and graphics.",
     "findPrompt": "Repurpose this video into 3 shorts for TikTok, Reels and YouTube Shorts",
     "exportAll": "Export all",
-    "empty": "No shorts yet. The AI picks the strongest moments of your video, one per platform, and keeps your main edit as it is.",
+    "empty": "No shorts yet. The AI picks the strongest moments from your current timeline edit, one per platform, and keeps your main edit as it is.",
     "platform": "Platform",
     "range": "{{from}} to {{to}} · {{len}} s",
     "preview": "Preview",
