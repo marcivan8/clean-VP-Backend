@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useDraggable } from '@dnd-kit/core';
 import { useTranslation } from 'react-i18next';
 import {
@@ -158,11 +159,12 @@ export const DraggableEffectTile = ({ effect, onApply, onApplyAll }) => {
     );
 };
 
-export default function TransitionBox({ isOpen, onClose }) {
+export default function TransitionBox({ isOpen, onClose, anchorRef }) {
     const { t } = useTranslation();
     const [search, setSearch] = useState('');
     const [selectedCategory, setSelectedCategory] = useState('all');
     const [favoritedTransitions, setFavoritedTransitions] = useState(new Set());
+    const [boxPosition, setBoxPosition] = useState({ top: 12, left: 12 });
     const boxRef = useRef(null);
 
     const store = useTimelineStore();
@@ -192,6 +194,37 @@ export default function TransitionBox({ isOpen, onClose }) {
             .catch(() => {});
         return () => { isCancelled = true; };
     }, []);
+
+    // The timeline toolbar scrolls horizontally, which clips descendants even
+    // when overflow-y is left as visible. Render this popover in document.body
+    // and track its trigger so it remains visible and correctly anchored.
+    useEffect(() => {
+        if (!isOpen) return undefined;
+
+        const updatePosition = () => {
+            const anchor = anchorRef?.current;
+            if (!anchor) return;
+            const rect = anchor.getBoundingClientRect();
+            const viewportWidth = window.innerWidth;
+            const viewportHeight = window.innerHeight;
+            const width = Math.min(420, Math.max(0, viewportWidth - 24));
+            const height = Math.min(460, Math.max(0, viewportHeight - 24));
+            const left = Math.max(12, Math.min(rect.left, viewportWidth - width - 12));
+            const below = rect.bottom + 8;
+            const top = below + height <= viewportHeight - 12
+                ? below
+                : Math.max(12, rect.top - height - 8);
+            setBoxPosition({ top, left });
+        };
+
+        updatePosition();
+        window.addEventListener('resize', updatePosition);
+        window.addEventListener('scroll', updatePosition, true);
+        return () => {
+            window.removeEventListener('resize', updatePosition);
+            window.removeEventListener('scroll', updatePosition, true);
+        };
+    }, [isOpen, anchorRef]);
 
     // Close on escape
     useEffect(() => {
@@ -291,11 +324,18 @@ export default function TransitionBox({ isOpen, onClose }) {
 
     if (!isOpen) return null;
 
-    return (
+    return createPortal((
         <div
             ref={boxRef}
-            className="absolute left-3 top-11 z-50 w-[420px] max-w-[calc(100vw-24px)] max-h-[460px] flex flex-col rounded-xl border shadow-2xl backdrop-blur-xl animate-in fade-in-0 zoom-in-95 duration-150"
+            role="dialog"
+            aria-label={t('timeline.transitionsBox', 'Transitions & Effects')}
+            className="fixed z-[1000] flex flex-col rounded-xl border shadow-2xl backdrop-blur-xl animate-in fade-in-0 zoom-in-95 duration-150"
             style={{
+                top: boxPosition.top,
+                left: boxPosition.left,
+                width: 420,
+                maxWidth: 'calc(100vw - 24px)',
+                maxHeight: 'min(460px, calc(100dvh - 24px))',
                 background: 'rgba(18, 19, 24, 0.96)',
                 borderColor: 'var(--line-soft, rgba(255, 255, 255, 0.12))',
                 boxShadow: '0 20px 40px -8px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255,255,255,0.06)'
@@ -453,5 +493,5 @@ export default function TransitionBox({ isOpen, onClose }) {
                 )}
             </div>
         </div>
-    );
+    ), document.body);
 }

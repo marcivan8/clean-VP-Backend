@@ -48,6 +48,7 @@ const Timeline = () => {
     const timeDisplayRef = React.useRef(null);
     const playheadLineRef = React.useRef(null);
     const playheadHandleRef = React.useRef(null);
+    const transitionsToggleRef = React.useRef(null);
     // A seek gesture owns the horizontal coordinate while the pointer is down.
     // Auto-following during that gesture scrolls the ruler underneath a stationary
     // pointer, so the next pointer event maps to a different time and the playhead
@@ -641,8 +642,11 @@ const Timeline = () => {
                     <div className="relative">
                         <button
                             type="button"
+                            ref={transitionsToggleRef}
                             data-transition-toggle="true"
                             onClick={() => setShowTransitionsBox(prev => !prev)}
+                            aria-expanded={showTransitionsBox}
+                            aria-haspopup="dialog"
                             className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] cursor-pointer transition-colors ${
                                 showTransitionsBox
                                     ? 'bg-primary/25 text-primary border border-primary/50'
@@ -657,6 +661,7 @@ const Timeline = () => {
 
                         <TransitionBox
                             isOpen={showTransitionsBox}
+                            anchorRef={transitionsToggleRef}
                             onClose={() => setShowTransitionsBox(false)}
                         />
                     </div>
