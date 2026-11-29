@@ -2328,6 +2328,11 @@ const useTimelineStore = create(
                     scale: Number.isFinite(opts.scale) ? opts.scale : 1,
                     rotation: 0,
                     opacity: 1,
+                    // Stock suggestions may intentionally be composited behind
+                    // a segmented speaker. Keep that semantic on the clip so
+                    // GraphicOverlay's sandwich pass can actually see it.
+                    ...(opts.placement ? { placement: opts.placement } : {}),
+                    ...(opts.behindSubject ? { placement: 'behind_subject' } : {}),
                 });
 
                 return trackId;

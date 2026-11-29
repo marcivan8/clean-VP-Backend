@@ -2695,7 +2695,12 @@ export class VideoEditorTools {
                     scale: 4,
                 });
                 const layoutToApply = args.layout
-                    || (args.autoLayout ? decideAutoLayout(duration, hasSubjectTrackAt(match.timelineTime)) : null);
+                    || (args.autoLayout ? decideAutoLayout(duration, hasSubjectTrackAt(match.timelineTime)) : null)
+                    // Unframed stock video inherits its source dimensions (often
+                    // 16:9), so it ignores the project's 9:16/1:1 canvas in the
+                    // preview. Fullscreen is the correct default cutaway; the
+                    // explicit automatic split/PiP choices still take priority.
+                    || 'fullscreen';
                 if (layoutToApply && trackId) {
                     const placed = (useTimelineStore.getState().tracks.find(t => t.id === trackId)?.clips || [])
                         .find(c => c.assetId === asset.id && Math.abs((Number(c.start) || 0) - match.timelineTime) < 0.01);
@@ -2854,6 +2859,11 @@ export class VideoEditorTools {
                     transitions: suggestion.transitions,
                     behindSubject: suggestion.speakerLayout === 'behind_speaker',
                 });
+                if (trackId) {
+                    const placed = (useTimelineStore.getState().tracks.find(t => t.id === trackId)?.clips || [])
+                        .find(c => c.assetId === asset.id && Math.abs((Number(c.start) || 0) - start) < 0.01);
+                    if (placed) useTimelineStore.getState().applyLayout(trackId, placed.id, 'fullscreen');
+                }
                 if (trackId) placements.push({
                     assetId: asset.id,
                     timelineTime: start,
@@ -3105,6 +3115,11 @@ export class VideoEditorTools {
                 duration: interval.duration,
                 kind: 'video',
             });
+            if (trackId) {
+                const placed = (useTimelineStore.getState().tracks.find(t => t.id === trackId)?.clips || [])
+                    .find(c => c.assetId === asset.id && Math.abs((Number(c.start) || 0) - interval.start) < 0.01);
+                if (placed) useTimelineStore.getState().applyLayout(trackId, placed.id, 'fullscreen');
+            }
 
             const providerLabel = (asset.provider === 'vecteezy' || data?.provider === 'vecteezy') ? 'Vecteezy' : 'Pexels';
             const creditLabel = asset.attribution?.photographer || asset.photographer || asset.user?.name || `${providerLabel} Contributor`;

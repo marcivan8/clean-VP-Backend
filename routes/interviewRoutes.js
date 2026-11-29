@@ -294,7 +294,13 @@ async function detectHostSideViaVision(words, speakers, filename, requestUserId)
         // AI_PROVIDER=groq and AI_VISION_PROVIDER=gemini that sent the model
         // name `gemini-3.8-flash` to api.groq.com, so every call here failed
         // with a model-not-found the route swallowed as "no result".
-        const { client: openai, model: visionModel } = getAIFor('vision', 'gpt-4o-mini', { timeout: 20_000 });
+        const { client: openai, model: visionModel } = getAIFor('vision', 'gpt-4o-mini', {
+            // This is a secondary geometry fallback after the scene-layout
+            // pass. Give hosted vision a little more room and one retry for
+            // transient provider/network timeouts without retrying forever.
+            timeout: 30_000,
+            maxRetries: 1,
+        });
         if (!openai) return null;
 
         // Extract one frame per speaker at the midpoint of their longest solo turn.
@@ -2268,17 +2274,16 @@ router.post('/virtual-multicam', ...authAndGate, async (req, res) => {
         const diarizeServiceUrl = process.env.DIARIZE_SERVICE_URL;
 
         // ── Path a2: derive hostSide from scene-layout anchors (best) ──────────
-        // If the layout pass returned an anchor for each speaker's frame, the
-        // host's horizontal position tells us the side directly — no second
-        // Vision call needed.
+        // The host's own active-speaker anchor is sufficient to identify its
+        // frame half. Requiring a second guest anchor used to launch another
+        // Vision call even when the first pass had already located the host;
+        // that redundant request often timed out and left multicam wide-only.
         if (!hostSide && !effectiveSolo && layout) {
             const hostFrame  = layout.frames.find(f => f.speaker === orderedSpeakers[0]);
-            const guestFrame = layout.frames.find(f => f.speaker === orderedSpeakers[1]);
-            if (hostFrame?.anchor && guestFrame?.anchor
-                && Math.abs(hostFrame.anchor.cx - guestFrame.anchor.cx) > 0.08) {
-                hostSide     = hostFrame.anchor.cx < guestFrame.anchor.cx ? 'left' : 'right';
+            if (Number.isFinite(hostFrame?.anchor?.cx)) {
+                hostSide     = hostFrame.anchor.cx < 0.5 ? 'left' : 'right';
                 faceDetected = true;
-                console.log(`[virtual-multicam] hostSide="${hostSide}" via scene-layout anchors`);
+                console.log(`[virtual-multicam] hostSide="${hostSide}" via host face anchor (cx=${hostFrame.anchor.cx.toFixed(2)})`);
             }
         }
 

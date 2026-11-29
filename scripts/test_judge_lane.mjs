@@ -286,6 +286,7 @@ const withMockJudge = (reply) => {
     const realAI = require.cache[aiPath];
     const realJudge = require.cache[judgePath];
     let sentPrompt = null;
+    const requests = [];
 
     require.cache[aiPath] = {
         id: aiPath, filename: aiPath, loaded: true,
@@ -298,9 +299,11 @@ const withMockJudge = (reply) => {
                     chat: {
                         completions: {
                             create: async (payload) => {
+                                requests.push(payload);
                                 sentPrompt = payload.messages[1].content;
-                                if (reply instanceof Error) throw reply;
-                                return { choices: [{ message: { content: reply } }] };
+                                const nextReply = Array.isArray(reply) ? reply.shift() : reply;
+                                if (nextReply instanceof Error) throw nextReply;
+                                return { choices: [{ message: { content: nextReply } }] };
                             },
                         },
                     },
@@ -314,7 +317,7 @@ const withMockJudge = (reply) => {
         if (realAI) require.cache[aiPath] = realAI; else delete require.cache[aiPath];
         if (realJudge) require.cache[judgePath] = realJudge; else delete require.cache[judgePath];
     };
-    return { svc, restore, sent: () => sentPrompt };
+    return { svc, restore, sent: () => sentPrompt, requests };
 };
 
 const CANDIDATES = [
@@ -369,6 +372,20 @@ await acheck('malformed JSON → null, not a throw', async () => {
     const { svc, restore } = withMockJudge('this is not json');
     try { assert.equal(await svc.judgeCandidates({ candidates: CANDIDATES }), null); }
     finally { restore(); }
+});
+
+await acheck('provider JSON validation failure retries once without response_format', async () => {
+    const { svc, restore, requests } = withMockJudge([
+        Object.assign(new Error('400 Failed to validate JSON. Please adjust your prompt. See failed_generation.'), { status: 400 }),
+        JSON.stringify({ verdicts: [{ id: 'auto_captions', serves_through_line: 4, right_for_style: 4, evidence_is_real: 4, right_moment: 4, why: 'grounded' }] }),
+    ]);
+    try {
+        const out = await svc.judgeCandidates({ candidates: CANDIDATES });
+        assert.ok(out?.auto_captions, 'the safe retry should recover valid verdicts');
+        assert.equal(requests.length, 2, 'only one bounded retry is allowed');
+        assert.ok(requests[0].response_format, 'first attempt keeps the configured structured format');
+        assert.equal(requests[1].response_format, undefined, 'retry drops constrained output mode');
+    } finally { restore(); }
 });
 
 await acheck('an empty verdict list → null', async () => {

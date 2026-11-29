@@ -739,7 +739,7 @@ const TextOverlay = ({ placementFilter = 'all' }) => {
                 return { clip, element };
             });
     return (
-        <div ref={containerRef} className={`absolute inset-0 pointer-events-none overflow-hidden ${placementFilter === 'behind_subject' ? 'z-[2]' : 'z-10'}`}>
+        <div ref={containerRef} className={`absolute inset-0 pointer-events-none overflow-hidden ${placementFilter === 'behind_subject' ? 'z-[2]' : 'z-20'}`}>
             {renderGroupedTextEntries(textEntries, currentTime)}
         </div>
     );

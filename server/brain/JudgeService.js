@@ -49,6 +49,7 @@ const { getAIFor, isAIConfigured } = require('../../services/AIProvider');
 // craft note each, so "is this the right call" has something concrete behind
 // it. Without this the rubric is just four adjectives.
 const { craftNotes, detectSituations } = require('../knowledge/editorialKnowledge');
+const { repairAndParseJSON } = require('../../services/motionProvider');
 
 /** The rubric. Four axes, 0–5 each, so a verdict is cheap to produce and read. */
 const RUBRIC = Object.freeze([
@@ -245,7 +246,7 @@ async function scoreWithRubric({
         const responseFormat = provider === 'groq'
             ? { type: 'json_object' }
             : schema;
-        const reply = await client.chat.completions.create({
+        const request = {
             model,
             // Judgement, not invention: near-deterministic.
             temperature: 0.1,
@@ -255,16 +256,31 @@ async function scoreWithRubric({
                 { role: 'system', content: system },
                 { role: 'user', content: prompt },
             ],
-        }, signal ? { signal } : undefined);
+        };
+        let reply;
+        try {
+            reply = await client.chat.completions.create(request, signal ? { signal } : undefined);
+        } catch (err) {
+            // Groq's JSON-mode validator can reject a generated verdict with
+            // HTTP 400 (`Failed to validate JSON`) even when the request is
+            // valid. This optional ranking hint can safely retry once without
+            // constrained decoding: the parser repairs common formatting
+            // issues below, then candidate IDs and every score are validated.
+            const rejectedGeneratedJson = err?.status === 400
+                && /failed to validate json|failed_generation|validate json/i.test(String(err?.message || ''));
+            if (!rejectedGeneratedJson || signal?.aborted) throw err;
+            console.warn(`[${tag}] ${provider}/${model} rejected constrained JSON; retrying once without response_format`);
+            const { response_format: _responseFormat, ...unconstrainedRequest } = request;
+            reply = await client.chat.completions.create(unconstrainedRequest, signal ? { signal } : undefined);
+        }
 
         const raw = reply?.choices?.[0]?.message?.content;
         if (!raw) return null;
 
-        let parsed;
-        try {
-            parsed = JSON.parse(raw);
-        } catch (err) {
-            console.warn(`[${tag}] unparseable verdict JSON:`, err.message);
+        const parseResult = repairAndParseJSON(raw);
+        const parsed = parseResult?.data;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            console.warn(`[${tag}] unparseable verdict JSON:`, parseResult?.error || 'invalid_object');
             return null;
         }
 
@@ -291,7 +307,7 @@ async function scoreWithRubric({
         return Object.keys(out).length > 0 ? out : null;
     } catch (err) {
         // Rate limit, timeout, abort, provider outage - all the same answer.
-        console.warn(`[${tag}] judging failed, keeping the deterministic ranking:`, err.message);
+        console.warn(`[${tag}] ${provider || 'unknown'}/${model || 'unknown'} judging failed, keeping the deterministic ranking:`, err.message);
         return null;
     }
 }
