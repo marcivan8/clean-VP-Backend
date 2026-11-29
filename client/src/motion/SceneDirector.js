@@ -34,6 +34,7 @@ import { composeComponentScene, LOOKS } from './SceneComposer.js';
 import { harmonisePalette } from './ColorTheory.js';
 import { contentRectFor, resolveFrame } from './SceneLayout.js';
 import { createScene, createGroup, createNode, normalizeScene, sceneContentDuration, NODE_TYPES } from './SceneSchema.js';
+import { auditMotionCraft } from './MotionCraftQA.js';
 
 /** The kinds of beat a graphic sequence is built from. */
 export const BEAT_KINDS = ['intro', 'point', 'stat', 'quote', 'cta', 'outro'];
@@ -857,6 +858,10 @@ export function composeSceneFromBrief(brief, opts = {}) {
             placeholders: placeholders.length,
         },
     }));
+    // ROKA's generated scenes get a deterministic motion-craft pass before
+    // they are handed to the timeline. Findings are recorded for diagnostics
+    // and review; the pass never rewrites a creative choice on its own.
+    scene.meta = { ...(scene.meta || {}), motionCraftQA: auditMotionCraft(scene) };
     return { scene, plan, placement, placeholders };
 }
 

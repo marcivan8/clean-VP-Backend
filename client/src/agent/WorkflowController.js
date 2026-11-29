@@ -123,9 +123,11 @@ function platformHandoffFor(prompt) {
         && /\b(?:this|it|ce|cette|le|la|video|edit|montage|export|short|reel|clip|publication|youtube|instagram|tiktok)\b/.test(normalized)) {
         return { path: '/planner', param: 'rokaCompose', value: '1', requestParam: 'rokaRequest', message: 'I’m opening the Planner. Choose the export and destination there; ROKA will prepare the post, then you approve its exact copy and time before it is scheduled.' };
     }
-    // Thumbnail and marketing-graphic work belongs to the Design Studio.
-    // Motion graphics for footage remain in the editor's motion pipeline.
-    if (/\b(?:thumbnail|miniature|poster|affiche|cover art|social graphic|social post graphic|visuel|graphique|marketing graphic|ad creative|packaging design|packaging)\b/.test(normalized)
+    // A mixed request must stay with the editor agent so it can apply the
+    // footage work first. A thumbnail keyword used to discard those clauses.
+    const asksForVideoWork = /\b(?:edit|editing|clean|cleanup|crop|cropping|speaker|speakers|multicam|multi-camera|cut|trim|caption|captions|subtitle|subtitles|zoom|frame|full screen|full frame|timeline|video|interview|montage|silence|filler)\b/.test(normalized);
+    if (!asksForVideoWork
+        && /\b(?:thumbnail|miniature|poster|affiche|cover art|social graphic|social post graphic|visuel|graphique|marketing graphic|ad creative|packaging design|packaging)\b/.test(normalized)
         && /\b(?:create|make|design|build|generate|redo|update|cree|creer|concois|concevoir|fais|faire)\b/.test(normalized)) {
         return { path: '/design', param: 'rokaPrompt', value: text, message: 'I’m opening Design Studio with your brief. Name the design project and ROKA will build it on the canvas.' };
     }
@@ -810,7 +812,7 @@ export class WorkflowController {
                 const projectId = useTimelineStore.getState().projectId;
                 if (projectId) url.searchParams.set('rokaProjectId', projectId);
             }
-            window.location.assign(`${url.pathname}${url.search}`);
+            window.dispatchEvent(new CustomEvent('vibed:navigate', { detail: { to: `${url.pathname}${url.search}` } }));
             return;
         }
 

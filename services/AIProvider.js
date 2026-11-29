@@ -236,7 +236,7 @@ function effectiveProvider(opts = {}) {
  * @returns {{ client: Object|null, model: string, provider: string }}
  */
 function getAIFor(capability, requestedModel, opts = {}) {
-    const provider = effectiveProvider({ capability });
+    const provider = effectiveProvider({ capability, provider: opts.provider });
     return {
         client: getAIClient({ ...opts, capability, provider }),
         model: resolveModel(requestedModel, { capability, provider }),

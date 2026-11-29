@@ -980,6 +980,17 @@ export class TimelineStateManager {
                         // caption was created; wordShift is how far this placement
                         // has been MOVED since (see withWordShift).
                         words: shiftWords(clip.words, placement.wordShift),
+                        captionTranslation: clip.captionTranslation
+                            ? {
+                                ...clip.captionTranslation,
+                                source: clip.captionTranslation.source
+                                    ? {
+                                        ...clip.captionTranslation.source,
+                                        words: shiftWords(clip.captionTranslation.source.words, placement.wordShift),
+                                    }
+                                    : clip.captionTranslation.source,
+                            }
+                            : null,
                         captionStyle: clip.captionStyle,
                         // R88 — keyword emphasis. Same persistence contract:
                         // also read back in fromLegacyTracks below.
@@ -1130,6 +1141,7 @@ export class TimelineStateManager {
                                 autoAnimate: legacyClip.autoAnimate || undefined,
                                 sfxCue: legacyClip.sfxCue || undefined,
                                 words: legacyClip.words,
+                                captionTranslation: legacyClip.captionTranslation ?? null,
                                 captionStyle: legacyClip.captionStyle,
                                 // R88 — keyword emphasis. Mirrors toLegacyTracks above.
                                 emphasis: legacyClip.emphasis ?? null,

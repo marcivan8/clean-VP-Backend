@@ -1321,7 +1321,7 @@ export class VideoEditorTools {
             case 'layout_fullscreen':         return this.applyLayoutPreset('fullscreen', action.args);
             case 'open_design_studio': {
                 if (typeof window !== 'undefined') {
-                    window.location.href = '/design';
+                    window.dispatchEvent(new CustomEvent('vibed:navigate', { detail: { to: '/design' } }));
                 }
                 return { success: true, message: 'Opening Design Studio.' };
             }

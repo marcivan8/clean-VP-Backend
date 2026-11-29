@@ -21,6 +21,10 @@ import { authFetch } from '../../utils/authFetch.js';
 import { STARTER_COMPONENTS } from '../designSystem.js';
 import { applyDesignOperations, buildComponentCatalog, isBuildRequest } from '../designOperations.js';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore.js';
+import useTimelineStore from '../../store/useTimelineStore.js';
+import { isReferenceAsset } from '../../utils/assetRoles.js';
+import { buildVideoUrls } from '../../utils/captureProjectThumbnail.js';
+import { captureSourceFrameCandidates } from '../sourceFrameCapture.js';
 
 const QUICK_SUGGESTIONS = [
     'Create a bold YouTube thumbnail: big two-line headline, my photo on the right, a red badge',
@@ -56,6 +60,8 @@ export default function DesignStudioAiDirector({
     projectId = null,
     initialPrompt = '',
     onInitialPromptConsumed = null,
+    onAddMediaAsset = null,
+    capturePreview = null,
 }) {
     const [isExpanded, setIsExpanded] = useState(!!initialPrompt);
     const [promptText, setPromptText] = useState('');
@@ -136,7 +142,7 @@ export default function DesignStudioAiDirector({
 
         // Tier 1: fast local parser for single edits (instant, free).
         if (!build) {
-            const localResult = executeDesignCommand(textToRun, ctx);
+            const localResult = await executeDesignCommand(textToRun, ctx);
             const hasUnrecognized = Array.isArray(localResult.results) && localResult.results.some(r => !r.success || /unrecognized/i.test(r.message || ''));
             if (localResult.success && !hasUnrecognized) {
                 await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
@@ -153,9 +159,11 @@ export default function DesignStudioAiDirector({
         // Tier 2: the AI art director, with the real format, brand kit,
         // component library, icons and uploads.
         setIsExecuting(true);
-        setStatusMessage({ type: 'info', text: build ? 'AI is designing the whole composition...' : 'AI is designing...' });
+        setStatusMessage({ type: 'info', text: build ? 'Finding a strong frame and composing the design...' : 'AI is designing...' });
         const components = [...(Array.isArray(customComponents) ? customComponents : []), ...STARTER_COMPONENTS];
-        const media = (Array.isArray(mediaAssets) ? mediaAssets : []).filter(m => m?.url);
+        let media = (Array.isArray(mediaAssets) ? mediaAssets : []).filter(m => m?.url);
+        let sourceFrameContext = '';
+        let selectedFrameAsset = null;
         const fail = (text) => {
             setHistory(prev => [...prev, { role: 'assistant', text, success: false }]);
             setStatusMessage({ type: 'error', text });
@@ -170,6 +178,77 @@ export default function DesignStudioAiDirector({
             });
         };
         try {
+            const wantsSourceFrame = build && /thumbnail|snapshot|\bframe\b|cover(?:\s+image)?|poster|capture|photo from (?:this|the) (?:video|interview)/i.test(textToRun);
+            if (wantsSourceFrame) {
+                setStatusMessage({ type: 'info', text: 'Choosing a clear frame from your edit...' });
+                const timeline = useTimelineStore.getState();
+                const videoTracks = (timeline.tracks || []).filter(track => track?.type === 'video');
+                const videoClips = videoTracks.flatMap(track => track.clips || []).filter(clip => clip?.assetId);
+                const playhead = Number(timeline.currentTime) || 0;
+                const timelineClip = videoClips.find(clip => playhead >= Number(clip.start || 0)
+                    && playhead < Number(clip.start || 0) + Number(clip.duration || clip.sourceDuration || 0)) || videoClips[0];
+                const sourceAsset = (timeline.assets || []).find(asset => asset?.id === timelineClip?.assetId && String(asset?.type || '').toLowerCase() === 'video' && !isReferenceAsset(asset));
+                let candidates = [];
+                for (const url of buildVideoUrls(sourceAsset)) {
+                    candidates = await captureSourceFrameCandidates(url, {
+                        start: Number(timelineClip?.sourceStart ?? timelineClip?.offset ?? timelineClip?.trimStart ?? 0),
+                        duration: Number(timelineClip?.sourceDuration ?? timelineClip?.duration ?? 0),
+                    });
+                    if (candidates.length) break;
+                }
+                if (!candidates.length) {
+                    fail('I could not read frames from the active edit. Confirm the source video is ready in the editor, then retry the design request.');
+                    return;
+                }
+
+                let selected = [...candidates].sort((a, b) => b.clarity - a.clarity)[0];
+                let selectionNotes = 'Selected the clearest sampled frame from the active video.';
+                try {
+                    const selection = await authFetch('/api/ai/design-source-frame', {
+                        method: 'POST',
+                        body: JSON.stringify({ prompt: textToRun, frames: candidates.map(({ time, image, clarity }) => ({ time, image, clarity })) }),
+                    });
+                    const choice = await selection.json().catch(() => null);
+                    if (selection.ok && choice?.success && candidates[choice.bestIndex]) {
+                        selected = candidates[choice.bestIndex];
+                        selectionNotes = [choice.visualNotes, `Subject ${choice.subjectPlacement}; text-safe area ${choice.textSafeArea}`, choice.reason].filter(Boolean).join('. ');
+                    } else if (selection.status === 402) {
+                        fail(choice?.message || 'Visual frame selection used the available AI operations.');
+                        return;
+                    }
+                } catch (selectionError) {
+                    console.warn('[DesignStudioAiDirector] visual source selection unavailable:', selectionError.message);
+                }
+
+                const imageBlob = await (await fetch(selected.image)).blob();
+                const uploadBody = new FormData();
+                uploadBody.append('image', imageBlob, `design-source-frame-${Math.round(selected.time)}s.jpg`);
+                const uploadResponse = await authFetch('/api/assets/image', { method: 'POST', body: uploadBody });
+                const uploaded = await uploadResponse.json().catch(() => null);
+                if (!uploadResponse.ok || !uploaded?.mediaUrl) {
+                    fail(uploaded?.error || 'The chosen source frame could not be saved to Design Studio media.');
+                    return;
+                }
+                const frameAsset = {
+                    id: `source-frame-${Date.now()}`,
+                    name: `Video frame · ${Math.floor(selected.time / 60)}:${String(Math.floor(selected.time % 60)).padStart(2, '0')}`,
+                    url: uploaded.mediaUrl,
+                    sourceUrl: uploaded.sourceUrl,
+                    type: 'image',
+                    mimeType: 'image/jpeg',
+                    origin: 'design-studio-source-frame',
+                    sourceTime: selected.time,
+                };
+                selectedFrameAsset = frameAsset;
+                media = [...media, frameAsset];
+                onAddMediaAsset?.(frameAsset);
+                sourceFrameContext = `${selectionNotes}. The chosen image is available as Media id ${frameAsset.id}. Place it as a deliberate focal image layer and compose typography around its subject.`;
+            }
+
+            setStatusMessage({ type: 'info', text: build ? 'Building the composition around your source material...' : 'AI is designing...' });
+            const modelMedia = selectedFrameAsset
+                ? [...media.filter(item => item.id !== selectedFrameAsset.id).slice(-19), selectedFrameAsset]
+                : media.slice(0, 20);
             const res = await authFetch('/api/ai/design-copilot', {
                 method: 'POST',
                 body: JSON.stringify({
@@ -180,23 +259,120 @@ export default function DesignStudioAiDirector({
                     format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
                     brandKit,
                     catalog: buildComponentCatalog(components),
-                    media: media.map(m => ({ id: m.id, name: m.name })),
+                    media: modelMedia.map(m => ({ id: m.id, name: m.name })),
+                    sourceFrameContext,
                 }),
             });
             const data = await res.json().catch(() => null);
             if (res.status === 402) { fail(data?.message || 'You have used your AI operations for this month.'); return; }
             if (!res.ok || !data?.success) { fail(data?.error || 'The AI could not design that. Try describing it differently.'); return; }
 
-            const result = applyDesignOperations(layers, data.operations, { components, media, format, mode: build ? 'build' : 'edit' });
+            let result = applyDesignOperations(layers, data.operations, { components, media, format, mode: build ? 'build' : 'edit' });
             if (result.applied === 0) {
                 // R30: never "done" over an unchanged canvas.
                 fail(`Nothing was changed. ${result.skipped.length ? `The AI proposed ${result.skipped.slice(0, 3).join(', ')}, which could not be applied.` : 'The AI did not propose a usable change.'}`);
                 return;
             }
+            if (selectedFrameAsset && !result.layers.some(layer => layer.type === 'image' && layer.src === selectedFrameAsset.url)) {
+                const frameLayer = {
+                    id: `source-frame-layer-${Date.now()}`,
+                    name: selectedFrameAsset.name,
+                    type: 'image',
+                    src: selectedFrameAsset.url,
+                    x: 0,
+                    y: 0,
+                    w: Number(format?.w) || 1280,
+                    h: Number(format?.h) || 720,
+                    imageFit: 'cover',
+                    opacity: 100,
+                    visible: true,
+                    locked: false,
+                };
+                const backgroundIndex = result.layers.findIndex(layer => layer.type === 'bg' || layer.id === 'background');
+                const insertAt = backgroundIndex >= 0 ? backgroundIndex + 1 : 0;
+                result.layers.splice(insertAt, 0, frameLayer);
+                result.applied += 1;
+            }
+            let qualityNote = '';
+            if (build && typeof capturePreview === 'function') {
+                setStatusMessage({ type: 'info', text: 'Reviewing the rendered design...' });
+                if (typeof setLayers === 'function') setLayers(result.layers);
+                if (typeof setSelectedLayerIds === 'function') setSelectedLayerIds([]);
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const preview = await capturePreview();
+                if (preview) {
+                    try {
+                        const reviewResponse = await authFetch('/api/ai/design-review', {
+                            method: 'POST',
+                            body: JSON.stringify({ preview, brief: textToRun, format, layers: result.layers }),
+                        });
+                        const review = await reviewResponse.json().catch(() => null);
+                        if (reviewResponse.ok && review?.success) {
+                            let finalReview = review;
+                            let reviewSummary = `Visual check ${review.score}/100.`;
+                            if (review.findings?.length) reviewSummary += ` ${review.findings[0].fix}`;
+                            if (review.findings?.length && review.score < 82) {
+                                setStatusMessage({ type: 'info', text: 'Refining the composition from the visual critique...' });
+                                const repairPrompt = `Refine this existing composition using the visual critic's concrete findings. Preserve the user's intent and the selected source image. Change only what is needed to improve quality. Critic findings: ${JSON.stringify(review.findings)}. Overall critique: ${review.summary || ''}`;
+                                const repairResponse = await authFetch('/api/ai/design-copilot', {
+                                    method: 'POST',
+                                    body: JSON.stringify({
+                                        prompt: repairPrompt,
+                                        mode: 'edit',
+                                        layers: result.layers,
+                                        format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
+                                        brandKit,
+                                        catalog: buildComponentCatalog(components),
+                                        media: modelMedia.map(m => ({ id: m.id, name: m.name })),
+                                        sourceFrameContext,
+                                    }),
+                                });
+                                const repairData = await repairResponse.json().catch(() => null);
+                                if (repairResponse.ok && repairData?.success) {
+                                    const refined = applyDesignOperations(result.layers, repairData.operations, { components, media, format, mode: 'edit' });
+                                    if (refined.applied > 0) {
+                                        result = { ...refined, applied: result.applied + refined.applied, skipped: [...result.skipped, ...refined.skipped] };
+                                        if (typeof setLayers === 'function') setLayers(result.layers);
+                                        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                                        const refinedPreview = await capturePreview();
+                                        if (refinedPreview) {
+                                            try {
+                                                const finalResponse = await authFetch('/api/ai/design-review', {
+                                                    method: 'POST',
+                                                    body: JSON.stringify({ preview: refinedPreview, brief: textToRun, format, layers: result.layers }),
+                                                });
+                                                const finalResult = await finalResponse.json().catch(() => null);
+                                                if (finalResponse.ok && finalResult?.success) finalReview = finalResult;
+                                            } catch (finalReviewError) {
+                                                // Keep the first successful critique and avoid claiming that
+                                                // the entire visual-review pass failed after refinement.
+                                                console.warn('[DesignStudioAiDirector] final visual review unavailable:', finalReviewError.message);
+                                            }
+                                        }
+                                        reviewSummary = `Visual check ${finalReview.score}/100${finalReview === review ? '' : ' after one refinement pass'} for ${review.findings.length} visible issue${review.findings.length === 1 ? '' : 's'}.`;
+                                    }
+                                }
+                            } else if (review.findings?.length) {
+                                reviewSummary += ` ${review.findings[0].fix}`;
+                            } else {
+                                reviewSummary += ' No material visual issues found.';
+                            }
+                            qualityNote = ` ${reviewSummary}`;
+                        } else {
+                            qualityNote = ' Draft created; the visual critic was unavailable.';
+                        }
+                    } catch (reviewError) {
+                        console.warn('[DesignStudioAiDirector] visual review unavailable:', reviewError.message);
+                        qualityNote = ' Draft created; the visual critic was unavailable.';
+                    }
+                } else {
+                    qualityNote = ' Draft created; preview capture was unavailable for visual review.';
+                }
+            }
             if (typeof setLayers === 'function') setLayers(result.layers);
             if (typeof setSelectedLayerIds === 'function' && result.selectIds.length) setSelectedLayerIds(result.selectIds.slice(0, 40));
             const note = result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : '';
-            const replyMessage = `${data.message || 'Updated the design.'}${note} One undo reverts it.`;
+            const replyMessage = `${data.message || 'Updated the design.'}${note}${qualityNote} One undo reverts it.`;
             await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
                 executionPlan: designExecutionPlan(data.operations, replyMessage),
                 verification: { status: 'passed', completed: true, domains: ['design_studio'], plannedCount: result.applied, observedCount: result.applied, unconfirmed: [] },

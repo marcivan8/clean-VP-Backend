@@ -23,7 +23,7 @@
  */
 
 const express        = require('express');
-const { getAIClient, getAIFor, isAIConfigured, resolveModel, resolveProvider, createGeminiChatCompletionWithFailover } = require('../services/AIProvider');
+const { getAIClient, getAIFor, isAIConfigured, resolveModel, resolveProvider, describeAIError, createGeminiChatCompletionWithFailover } = require('../services/AIProvider');
 const { repairAndParseJSON } = require('../services/motionProvider');
 const { sanitizeEditingStyle, rhythmZoomStyle, keepsRecordedOrder } = require('../server/brain/editingStyles');
 const router         = express.Router();
@@ -67,6 +67,42 @@ function rememberFfmpegInput(cacheKey, localPath) {
 }
 
 // ── Host-side detection helpers ───────────────────────────────────────────────
+
+/** Run virtual-multicam vision through the selected provider, then OpenAI. */
+async function completeVirtualMulticamVision(messages, { maxTokens, timeout = 30_000, requestState = null, label }) {
+    const preferred = resolveProvider({ capability: 'vision' });
+    const providers = [...new Set([preferred, 'openai'])].filter(provider =>
+        !requestState?.quotaBlocked?.has(provider) && isAIConfigured({ capability: 'vision', provider })
+    );
+    let lastError = null;
+
+    for (let index = 0; index < providers.length; index++) {
+        const provider = providers[index];
+        const { client, model } = getAIFor('vision', 'gpt-4o-mini', { provider, timeout, maxRetries: 1 });
+        if (!client) continue;
+        try {
+            return await client.chat.completions.create({
+                model,
+                messages: [{ role: 'user', content: messages }],
+                max_tokens: maxTokens,
+                temperature: 0,
+            });
+        } catch (err) {
+            lastError = err;
+            const diagnostic = describeAIError(err);
+            const status = err.status ?? err.statusCode ?? err.response?.status;
+            if (status === 429 || /quota exceeded|resource[_ ]exhausted|rate limit/i.test(diagnostic)) {
+                requestState?.quotaBlocked?.add(provider);
+            }
+            if (index + 1 < providers.length) {
+                console.warn(`[virtual-multicam] ${label} ${provider} failed; trying ${providers[index + 1]}: ${diagnostic}`);
+            }
+        }
+    }
+
+    if (lastError) throw lastError;
+    throw new Error('No configured vision provider is available for virtual multicam.');
+}
 
 /**
  * Find the longest consecutive speaking turn for a given speaker.
@@ -283,26 +319,10 @@ async function extractVideoFrame(gcsPath, timestampSec, requestUserId) {
  *
  * Returns 'left' | 'right' | null on failure.
  */
-async function detectHostSideViaVision(words, speakers, filename, requestUserId) {
-    if (!isAIConfigured()) return null;
+async function detectHostSideViaVision(words, speakers, filename, requestUserId, requestState = null) {
     if (!filename || speakers.length < 2) return null;
 
     try {
-        const OpenAI = require('openai');
-        // R117 - `getAIFor('vision', ...)`, not getAIClient() + resolveModel().
-        // This used to take a CHAT client and a VISION model: with
-        // AI_PROVIDER=groq and AI_VISION_PROVIDER=gemini that sent the model
-        // name `gemini-3.8-flash` to api.groq.com, so every call here failed
-        // with a model-not-found the route swallowed as "no result".
-        const { client: openai, model: visionModel } = getAIFor('vision', 'gpt-4o-mini', {
-            // This is a secondary geometry fallback after the scene-layout
-            // pass. Give hosted vision a little more room and one retry for
-            // transient provider/network timeouts without retrying forever.
-            timeout: 30_000,
-            maxRetries: 1,
-        });
-        if (!openai) return null;
-
         // Extract one frame per speaker at the midpoint of their longest solo turn.
         // Both images go in a single API call to keep latency and cost low.
         const frames = [];
@@ -340,11 +360,11 @@ async function detectHostSideViaVision(words, speakers, filename, requestUserId)
             },
         ];
 
-        const resp = await openai.chat.completions.create({
-            model:       visionModel,
-            messages:    [{ role: 'user', content }],
-            max_tokens:  30,
-            temperature: 0,
+        const resp = await completeVirtualMulticamVision(content, {
+            maxTokens: 30,
+            timeout: 30_000,
+            requestState,
+            label: 'hostSide vision',
         });
 
         const raw  = resp.choices[0]?.message?.content?.trim() || '';
@@ -374,7 +394,7 @@ async function detectHostSideViaVision(words, speakers, filename, requestUserId)
 
         return hostSide; // side of SPEAKER_00 (the host)
     } catch (err) {
-        console.warn('[virtual-multicam] Vision hostSide detection failed:', err.message);
+        console.warn('[virtual-multicam] Vision hostSide detection failed:', describeAIError(err));
         return null;
     }
 }
@@ -462,14 +482,10 @@ async function detectSpeakerSides(words, speakers, filename, diarizeServiceUrl, 
  *   frames: [{ speaker, people, anchor: { cx, cy, h } | null }]
  * }
  */
-async function detectSceneLayout(words, speakers, filename, requestUserId) {
-    if (!isAIConfigured() || !filename) return null;
+async function detectSceneLayout(words, speakers, filename, requestUserId, requestState = null) {
+    if (!filename) return null;
 
     try {
-        const OpenAI = require('openai');
-        const { client: openai, model: visionModel } = getAIFor('vision', 'gpt-4o-mini', { timeout: 25_000 });
-        if (!openai) return null;
-
         // ── Pick sample timestamps ──────────────────────────────────────────
         const samples = []; // { speaker, t }
         if (speakers.length >= 2) {
@@ -515,11 +531,11 @@ async function detectSceneLayout(words, speakers, filename, requestUserId) {
             })),
         ];
 
-        const resp = await openai.chat.completions.create({
-            model:       visionModel,
-            messages:    [{ role: 'user', content }],
-            max_tokens:  200,
-            temperature: 0,
+        const resp = await completeVirtualMulticamVision(content, {
+            maxTokens: 200,
+            timeout: 25_000,
+            requestState,
+            label: 'scene layout vision',
         });
 
         const raw  = resp.choices[0]?.message?.content?.trim() || '';
@@ -552,7 +568,7 @@ async function detectSceneLayout(words, speakers, filename, requestUserId) {
 
         return { onScreenCount, frames: out };
     } catch (err) {
-        console.warn('[virtual-multicam] detectSceneLayout failed:', err.message);
+        console.warn('[virtual-multicam] detectSceneLayout failed:', describeAIError(err));
         return null;
     }
 }
@@ -2232,7 +2248,8 @@ router.post('/virtual-multicam', ...authAndGate, async (req, res) => {
 
         // Primary vision pass: real face anchors + on-screen person count.
         // Everything downstream degrades gracefully when this returns null.
-        const layout = await detectSceneLayout(words, orderedSpeakers, filename, requestUserId);
+        const visionRequestState = { quotaBlocked: new Set() };
+        const layout = await detectSceneLayout(words, orderedSpeakers, filename, requestUserId, visionRequestState);
 
         // Voice-off interviewer: diarization hears 2 speakers but only 1 person
         // is ever on camera → left/right duo crops would frame empty space.
@@ -2292,7 +2309,7 @@ router.post('/virtual-multicam', ...authAndGate, async (req, res) => {
         // to GPT-4o-mini in a single call, and asks which side each active speaker
         // is on. Requires OPENAI_API_KEY and a resolvable filename (GCS or local).
         if (!hostSide && filename && speakers.length >= 2 && !effectiveSolo) {
-            const visionSide = await detectHostSideViaVision(words, orderedSpeakers, filename, requestUserId);
+            const visionSide = await detectHostSideViaVision(words, orderedSpeakers, filename, requestUserId, visionRequestState);
             if (visionSide) {
                 hostSide     = visionSide;
                 faceDetected = true;

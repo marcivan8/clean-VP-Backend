@@ -609,6 +609,15 @@ Completion:     ${ctx.completionScore || 0}/100
 Edits applied:  ${(ctx.editsDone || []).join(', ') || 'none'}
 ${ledgerSection(ctx.editLedger)}
 Effect coverage: camera angles on ${ctx.effects?.multicamClips ?? 0}/${ctx.effects?.totalVideoClips ?? 0} clips (${Math.round((ctx.multicamCoverage || 0) * 100)}%), zoom rhythm on ${ctx.effects?.zoomRhythmClips ?? 0}/${ctx.effects?.totalVideoClips ?? 0} clips (${Math.round((ctx.rhythmCoverage || 0) * 100)}%), ${ctx.effects?.speakerCount ?? 0} speaker(s) diarized across ${ctx.effects?.videoTrackCount ?? 0} video track(s)
+VIDEO QUALITY CHECK (measured evidence; unknown means do not guess):
+${(() => {
+    const q = ctx.videoQuality;
+    if (!q?.criteria) return '(not available)';
+    const lines = Object.entries(q.criteria).map(([id, item]) => item?.status === 'measured'
+        ? `  ${id}: ${item.score}/100 — ${item.evidence}${item.finding ? ` Finding: ${item.finding}` : ''}`
+        : `  ${id}: unmeasured — ${item?.evidence || 'no evidence'}`);
+    return `${lines.join('\n')}\n  Scope: ${q.scope || 'technical/editorial proxies only; never equate these with retention.'}`;
+})()}
 NEVER recommend an edit that "Edits applied" or "Effect coverage" shows is already done — recommend the next thing that genuinely improves THIS project, or a refinement of what's there.
 
 ═══════════════════════════════════════════════

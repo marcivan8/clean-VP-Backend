@@ -11,6 +11,7 @@
 
 const { getPlatform, evaluateAgainstPlatform } = require('./PlatformKnowledge');
 const { sanitizeEditingStyle, expectsMusic } = require('./editingStyles');
+const { assessVideoQuality } = require('./VideoQualityRubric');
 // Dependency-free constant module — safe to import here despite this file being
 // documented as pure/synchronous (no DB, no AI). See analysisStatus.js.
 const { ASSET_ANALYSIS_DONE } = require('./media/analysisStatus');
@@ -58,6 +59,12 @@ class ContextEngine {
 
         // ── Caption / transcript analysis ─────────────────────────────────────
         const captionContext = this._analyzeCaptions(captions, state);
+        const videoQuality = assessVideoQuality({
+            captions,
+            cut: Array.isArray(state.cut) ? state.cut : [],
+            platform,
+            audioQuality: state.audioQuality || null,
+        });
 
         // ── Media bin analysis ────────────────────────────────────────────────
         // assetIntelligence (media_assets rows, fetched server-side by
@@ -107,6 +114,7 @@ class ContextEngine {
             // Captions
             transcriptPreview:    captionContext.transcriptPreview,
             speakingPace:         captionContext.speakingPace,
+            videoQuality,
             topicSentences:       captionContext.topicSentences,
             detectedSpeakers:     captionContext.detectedSpeakers,
             inferredContentType:  captionContext.inferredContentType,

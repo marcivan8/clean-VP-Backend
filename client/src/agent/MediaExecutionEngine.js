@@ -68,7 +68,8 @@ import { PLATFORM_PROFILES, MAX_SHORT_COUNT, assignPlatforms, platformsFromText 
 // source length, editing style) above a one-minute floor, not from a
 // per-platform constant. See agent/shortLength.js.
 import { planShortLength, fitShortCount, MIN_SHORT_SECONDS } from './shortLength.js';
-import { fallbackShortScenePlan, polishShort } from './shortPolish.js'; // R92 round C
+import { applyReferenceMotionToTimeline, fallbackShortScenePlan, polishShort } from './shortPolish.js'; // R92 round C
+import { reviewAutoFinishVisuals } from './autoFinishVisualReview.js';
 import { buildStyleReferencePlan } from '../motion/StyleReferenceAdapter.js';
 import { getReferenceStyleProfile } from './referenceStyleService.js';
 import { packSegments } from './segmentPacking.js';
@@ -89,10 +90,10 @@ async function styleReferenceProfileFor(state, visualProfiles = [], signal) {
     const ids = new Set(references.map(asset => String(asset.id)));
     const cached = visualProfiles.find(profile =>
         profile?.isReference && ids.has(String(profile.assetId)) && profile?.visualStyleProfile
-        && Number(profile.visualStyleProfile.profileVersion) >= 3
+        && Number(profile.visualStyleProfile.profileVersion) >= 4
     )?.visualStyleProfile;
     if (cached) return cached;
-    const localProfile = references.find(asset => Number(asset?.visualStyleProfile?.profileVersion) >= 3)?.visualStyleProfile;
+    const localProfile = references.find(asset => Number(asset?.visualStyleProfile?.profileVersion) >= 4)?.visualStyleProfile;
     if (localProfile) return localProfile;
     const reference = references.find(asset => asset?.id);
     if (!reference) return null;
@@ -1552,7 +1553,7 @@ export class MediaExecutionEngine {
             case 'open_design_studio': {
                 try {
                     if (typeof window !== 'undefined') {
-                        window.location.href = '/design';
+                        window.dispatchEvent(new CustomEvent('vibed:navigate', { detail: { to: '/design' } }));
                     }
                     return { action, success: true, message: 'Opening Design Studio.' };
                 } catch (err) {
@@ -2127,7 +2128,18 @@ export class MediaExecutionEngine {
                     const picked = base ? pickTransitionCuts(base.clips, recipe) : [];
                     if (picked.length > 0) {
                         picked.forEach((clipId, i) => {
+                            const sourceClip = base?.clips?.find(clip => clip.id === clipId);
+                            const cutTime = sourceClip ? (Number(sourceClip.start) || 0) + (Number(sourceClip.duration) || 0) : 0;
+                            const cutProgress = (Number(live.duration) || 0) > 0 ? cutTime / Number(live.duration) : 0;
+                            const transitionCue = (referenceStyle?.motionCues || [])
+                                .filter(cue => cue?.role === 'transition')
+                                .sort((a, b) => {
+                                    const distance = cue => cutProgress < cue.startProgress ? cue.startProgress - cutProgress
+                                        : cutProgress > cue.endProgress ? cutProgress - cue.endProgress : 0;
+                                    return distance(a) - distance(b) || (Number(b.confidence) || 0) - (Number(a.confidence) || 0);
+                                })[0];
                             const tr = recipeTransitionForCut(recipe, i);
+                            if (tr && transitionCue?.transitionAfter) tr.type = transitionCue.transitionAfter;
                             if (tr) useTimelineStore.getState().addTransition(clipId, tr.type, tr.duration || TRANSITION_DEFAULT_DURATION[tr.type]);
                         });
                         done.push(`transitions on ${picked.length} cut(s)`);
@@ -2177,6 +2189,17 @@ export class MediaExecutionEngine {
                     } catch (motionError) {
                         console.warn('[apply_style_recipe] automatic animation failed:', motionError.message);
                         skipped.push('automatic moment animations (service unavailable)');
+                    }
+                    if (referenceStyle?.motionCues?.length) {
+                        const referenceMotion = applyReferenceMotionToTimeline(
+                            useTimelineStore.getState().tracks,
+                            referenceStyle,
+                            useTimelineStore.getState().duration,
+                        );
+                        for (const update of referenceMotion.updates || []) {
+                            useTimelineStore.getState().updateClip(update.trackId, update.clipId, update.patch, { skipHistory: true });
+                        }
+                        if (referenceMotion.changed > 0) done.push(`reference motion on ${referenceMotion.changed} layer(s)`);
                     }
                     const afterMotion = useTimelineStore.getState().tracks;
                     const autoSfxTimes = (afterMotion || []).filter(track => track.type === 'audio')
@@ -2540,6 +2563,7 @@ export class MediaExecutionEngine {
                 const origById = new Map(sourceTracks.flatMap(t => t.clips.map(c => [c.id, { trackId: t.id, clip: c }])));
                 const FIELDS = ['animations', 'animation', 'transition', 'emphasis', 'x', 'y', 'fontFamily', 'fontSize', 'fontWeight', 'color', 'stroke', 'textShadow', 'backgroundColor', 'backgroundPadding', 'captionStyle', 'textAlign', 'layerTarget', 'layerMask'];
                 const newTrackIds = {};
+                const generatedLayersForReview = [];
                 for (const t of polished.tracks) {
                     for (const c of t.clips) {
                         const orig = origById.get(c.id);
@@ -2556,7 +2580,13 @@ export class MediaExecutionEngine {
                             newTrackIds[t.id] = existing?.id || live.addTrack(t.type, { skipHistory: true });
                             if (!existing && newTrackIds[t.id]) useTimelineStore.getState().renameTrack?.(newTrackIds[t.id], t.name);
                         }
-                        if (newTrackIds[t.id]) useTimelineStore.getState().addClip(newTrackIds[t.id], c, { skipHistory: true });
+                        if (newTrackIds[t.id]) {
+                            useTimelineStore.getState().addClip(newTrackIds[t.id], c, { skipHistory: true });
+                            generatedLayersForReview.push({
+                                track: { ...t, id: newTrackIds[t.id] },
+                                clip: c,
+                            });
+                        }
                     }
                 }
                 let brollNote = '';
@@ -2610,6 +2640,13 @@ export class MediaExecutionEngine {
                         if (r.placed) sfxNote = `, ${r.placed} sound effect(s)`;
                     }
                 }
+                // Review what the editor actually rendered after all finish
+                // layers are in place. The reviewer is fail-open and only
+                // receives up to four sampled frames; safe, small edits are
+                // applied inside this same undo step.
+                const visualReview = isReel
+                    ? await reviewAutoFinishVisuals({ generatedLayers: generatedLayersForReview, scenePlan, referenceStyleProfile, signal: job?.signal })
+                    : { status: 'not_requested' };
                 const by = plan?.headline ? `AI headline "${plan.headline}", ` : '';
                 // Say which knowledge-base techniques actually drove the beats,
                 // or why none did. Without this the only honest answer to "are
@@ -2625,9 +2662,18 @@ export class MediaExecutionEngine {
                 } else if (scenePlan) {
                     sceneNote = ' Scene direction used the local transcript and visual planner.';
                 }
+                const visualReviewNote = visualReview.status === 'reviewed'
+                    ? ` Visual review ${visualReview.score}/100: ${visualReview.applied.length} safe correction(s) applied${visualReview.findings.length ? `; ${visualReview.findings.length} finding(s)` : '; no visible issues found'}.`
+                    : visualReview.status === 'unavailable'
+                        ? ' Visual review was unavailable; the generated edit remains in place.'
+                        : '';
+                const motionCraft = polished.quality?.motionCraft;
+                const motionCraftNote = motionCraft?.checked && motionCraft.scenes > 0
+                    ? ` Motion craft checks: ${motionCraft.score}/100 across ${motionCraft.scenes} scene(s), ${motionCraft.findings?.length || 0} suggestion(s).`
+                    : '';
                 const reportStyle = referenceStyleProfile ? buildStyleReferencePlan(referenceStyleProfile) : null;
                 const referenceStatusNote = referenceAnalysisStatus === 'applied'
-                    ? ' Reference visual style was applied.'
+                    ? ` Reference style was analyzed from ${reportStyle?.evidence?.sampleCount || 'multiple'} samples and applied${reportStyle?.motionCues?.length ? ` with ${reportStyle.motionCues.length} time-coded motion cue(s)` : ''}.`
                     : referenceAnalysisStatus === 'low_confidence'
                         ? ' The reference was analyzed, but its profile was too weak to guide the edit; style defaults were used.'
                         : referenceAnalysisStatus === 'unavailable'
@@ -2637,7 +2683,7 @@ export class MediaExecutionEngine {
                                 : '';
                 return {
                     action, success: true,
-                    message: `Finished for ${profile.label}: ${by}${polished.applied.join(', ')}${brollNote}${sfxNote}. One undo reverts it.${sceneNote}${referenceStatusNote}`,
+                    message: `Finished for ${profile.label}: ${by}${polished.applied.join(', ')}${brollNote}${sfxNote}. One undo reverts it.${sceneNote}${motionCraftNote}${referenceStatusNote}${visualReviewNote}`,
                     details: {
                         applied: polished.applied,
                         platform,
@@ -2652,6 +2698,7 @@ export class MediaExecutionEngine {
                         },
                         techniques: usedTechniques,
                         quality: polished.quality || { checked: false, repairs: [], issues: [] },
+                        visualReview,
                         referenceStyleAnalysis: {
                             status: referenceAnalysisStatus,
                             confidence: Number.isFinite(Number(referenceStyleProfile?.confidence)) ? Number(referenceStyleProfile.confidence) : null,
@@ -2672,6 +2719,8 @@ export class MediaExecutionEngine {
                             accent: reportStyle.accent || null,
                             captionTextColor: reportStyle.captionTextColor || null,
                             motifs: Array.isArray(reportStyle.motifs) ? reportStyle.motifs.slice(0, 4) : [],
+                            motionCueCount: Array.isArray(reportStyle.motionCues) ? reportStyle.motionCues.length : 0,
+                            sampledFrames: reportStyle.evidence?.sampleCount ?? null,
                         } : null,
                     },
                 };

@@ -788,19 +788,118 @@ function addAutoStoryboard(tracks, { words, events, duration, aspectRatio, hookS
     return placed;
 }
 
-function applyReferenceTextStyle(placements, directive, fallbackAnimation) {
-    if (!directive || !Array.isArray(placements)) return;
+function referenceMotionCue(referenceStyle, role, progress = 0) {
+    const candidates = (referenceStyle?.motionCues || []).filter(cue => cue?.role === role || (role === 'title' && cue?.role === 'hook'));
+    if (!candidates.length) return null;
+    return candidates.slice().sort((a, b) => {
+        const distance = cue => progress < cue.startProgress ? cue.startProgress - progress
+            : progress > cue.endProgress ? progress - cue.endProgress : 0;
+        return distance(a) - distance(b) || b.confidence - a.confidence;
+    })[0] || null;
+}
+
+function applyReferenceTextStyle(placements, directive, fallbackAnimation, motionCue = null, backgroundCue = null) {
+    if ((!directive && !motionCue && !backgroundCue) || !Array.isArray(placements)) return;
+    const textDirective = directive || {};
     for (const placement of placements) {
-        if (placement.trackType !== 'text' || !placement.clip) continue;
+        if (!placement.clip) continue;
+        const isText = placement.trackType === 'text';
+        const isBackground = placement.clip.layerTarget === 'background'
+            || /background|backdrop|atmosphere|gradient wash/i.test(String(placement.clip.name || ''));
+        const cue = isText ? motionCue : (backgroundCue && isBackground ? backgroundCue : (!backgroundCue ? motionCue : null));
+        if (!isText && !cue) continue;
         const clip = placement.clip;
-        if (directive.fontFamily) clip.fontFamily = directive.fontFamily;
-        if (directive.fontWeight) clip.fontWeight = directive.fontWeight;
-        if (directive.color) clip.color = directive.color;
-        if (directive.x !== undefined) clip.x = directive.x;
-        if (directive.y !== undefined) clip.y = directive.y;
-        const motion = directive.animationIn || fallbackAnimation;
-        if (motion) Object.assign(clip, applyPresetToClip(clip, motion, { intensity: 0.72 }));
+        if (isText && textDirective.fontFamily) clip.fontFamily = textDirective.fontFamily;
+        if (isText && textDirective.fontWeight) clip.fontWeight = textDirective.fontWeight;
+        if (isText && textDirective.color) clip.color = textDirective.color;
+        const from = cue?.from;
+        const to = cue?.to;
+        if (to?.x !== undefined) clip.x = to.x;
+        else if (isText && textDirective.x !== undefined) clip.x = textDirective.x;
+        if (to?.y !== undefined) clip.y = to.y;
+        else if (isText && textDirective.y !== undefined) clip.y = textDirective.y;
+        const motion = (isText && textDirective.animationIn) || cue?.animationIn || fallbackAnimation;
+        const cueDuration = Math.max(0, Number(clip.duration) || 0);
+        const canAnimateCue = !!cue && cueDuration >= 0.24 && ((from || to)
+            || ['fade', 'slide-up', 'slide-down', 'pop', 'scale-reveal', 'blur-reveal', 'glow-reveal'].includes(cue.animationIn)
+            || ['fade', 'slide-up', 'slide-down', 'pop', 'scale-reveal', 'blur-reveal'].includes(cue.animationOut));
+        if (!canAnimateCue && motion) Object.assign(clip, applyPresetToClip(clip, motion, { intensity: 0.72 }));
+        if (canAnimateCue) {
+            const dx = Number.isFinite(Number(from?.x)) && Number.isFinite(Number(to?.x)) ? Number(from.x) - Number(to.x) : 0;
+            const dy = Number.isFinite(Number(from?.y)) && Number.isFinite(Number(to?.y)) ? Number(from.y) - Number(to.y) : 0;
+            const fromScale = Number.isFinite(Number(from?.scale)) ? Number(from.scale) : 1;
+            const toScale = Number.isFinite(Number(to?.scale)) ? Number(to.scale) : 1;
+            const scaleRatio = Math.max(0.65, Math.min(1.5, fromScale / Math.max(0.5, toScale)));
+            const entranceDuration = Math.min(0.65, Math.max(0.18, cueDuration * 0.22));
+            const exitDuration = Math.min(0.55, Math.max(0.18, cueDuration * 0.18));
+            const entrance = { x: dx, y: dy, ...(from?.scale !== undefined || to?.scale !== undefined ? { scale: scaleRatio } : {}) };
+            const settled = { x: 0, y: 0, ...((from?.scale !== undefined || to?.scale !== undefined) ? { scale: 1 } : {}) };
+            const enterKind = cue.animationIn || (isText && textDirective.animationIn) || null;
+            if (enterKind === 'fade' || enterKind === 'blur-reveal' || enterKind === 'glow-reveal') entrance.opacity = 0;
+            if (enterKind === 'slide-up' && !dy) entrance.y = 5;
+            if (enterKind === 'slide-down' && !dy) entrance.y = -5;
+            if (enterKind === 'pop' || enterKind === 'scale-reveal') entrance.scale = Math.min(1, scaleRatio) * 0.82;
+            if (enterKind === 'blur-reveal') entrance.blur = 6;
+            if (enterKind === 'glow-reveal') entrance.glow = 0.5;
+            if (enterKind === 'fade' || enterKind === 'slide-up' || enterKind === 'slide-down' || enterKind === 'pop' || enterKind === 'scale-reveal' || enterKind === 'blur-reveal' || enterKind === 'glow-reveal') settled.opacity = 1;
+            if (enterKind === 'blur-reveal') settled.blur = 0;
+            if (enterKind === 'glow-reveal') settled.glow = 0;
+            const exit = { ...settled };
+            const exitKind = cue.animationOut;
+            const hasExitAnimation = ['fade', 'slide-up', 'slide-down', 'pop', 'scale-reveal', 'blur-reveal'].includes(exitKind);
+            if (hasExitAnimation) exit.opacity = 0;
+            if (exitKind === 'slide-up') exit.y = -5;
+            if (exitKind === 'slide-down') exit.y = 5;
+            if (exitKind === 'pop') exit.scale = 1.08;
+            if (exitKind === 'scale-reveal') exit.scale = 0.92;
+            if (exitKind === 'blur-reveal') exit.blur = 5;
+            const outStart = Math.max(entranceDuration, cueDuration - exitDuration);
+            const animatedProperties = new Set([...Object.keys(entrance), ...Object.keys(settled), ...Object.keys(exit)]);
+            const animations = (Array.isArray(clip.animations) ? clip.animations : []).filter(animation =>
+                !(animation?.keyframes || []).some(keyframe => Object.keys(keyframe?.properties || {}).some(key => animatedProperties.has(key)))
+            );
+            clip.animations = [...animations, {
+                id: `reference-motion-${clip.id || 'text'}`,
+                type: 'translate', startTime: 0, duration: cueDuration, anchor: 'in', easing: 'easeOutCubic',
+                keyframes: [
+                    { time: 0, properties: entrance },
+                    { time: entranceDuration, properties: settled },
+                    ...(outStart > entranceDuration && hasExitAnimation ? [{ time: outStart, properties: settled }, { time: cueDuration, properties: exit }] : []),
+                ],
+            }];
+        }
     }
+}
+
+/** Apply bounded reference motion cues to existing timeline text and graphics. */
+export function applyReferenceMotionToTimeline(tracks, referenceStyle, timelineDuration = 0) {
+    if (!Array.isArray(tracks) || !referenceStyle) return { changed: 0 };
+    const total = Math.max(0.1, Number(timelineDuration) || Math.max(0, ...tracks.flatMap(track => (track.clips || []).map(clip => (Number(clip.start) || 0) + (Number(clip.duration) || 0)))));
+    const updates = [];
+    for (const sourceTrack of tracks) {
+        const track = { ...sourceTrack, clips: (sourceTrack.clips || []).map(clip => ({ ...clip })) };
+        const isTextTrack = track?.type === 'text';
+        if (!isTextTrack && track?.type !== 'overlay') continue;
+        for (const clip of track.clips || []) {
+            const start = Math.max(0, Number(clip.start) || 0);
+            const progress = Math.max(0, Math.min(1, start / total));
+            const isTitle = isTextTrack && /title|headline|hook/i.test(String(clip.name || ''));
+            const isBackground = clip.layerTarget === 'background'
+                || /background|backdrop|atmosphere|gradient wash/i.test(String(clip.name || ''));
+            const cue = referenceMotionCue(referenceStyle, isTextTrack ? (isTitle ? 'title' : 'caption') : (isBackground ? 'background' : 'graphic'), progress);
+            const directive = isTextTrack ? (isTitle ? referenceStyle.titleStyle : referenceStyle.captionStyle) : null;
+            if (!cue && !directive) continue;
+            const before = JSON.stringify({ x: clip.x, y: clip.y, fontFamily: clip.fontFamily, fontWeight: clip.fontWeight, color: clip.color, animations: clip.animations });
+            applyReferenceTextStyle([{ trackType: isTextTrack ? 'text' : 'overlay', clip }], directive, null, cue);
+            if (before !== JSON.stringify({ x: clip.x, y: clip.y, fontFamily: clip.fontFamily, fontWeight: clip.fontWeight, color: clip.color, animations: clip.animations })) {
+                const patch = Object.fromEntries(['x', 'y', 'fontFamily', 'fontWeight', 'color']
+                    .filter(key => clip[key] !== undefined).map(key => [key, clip[key]]));
+                if (Array.isArray(clip.animations)) patch.animations = clip.animations;
+                updates.push({ trackId: track.id, clipId: clip.id, patch });
+            }
+        }
+    }
+    return { changed: updates.length, updates };
 }
 
 /**
@@ -815,6 +914,11 @@ function applyReferenceTextStyle(placements, directive, fallbackAnimation) {
  * @returns {{tracks:Array, duration:number, aspectRatio:string, applied:string[]}}
  */
 export function polishShort(built, profile, opts = {}) {
+    const motionCraftReports = [];
+    const recordMotionCraft = designed => {
+        const report = designed?.scene?.meta?.motionCraftQA;
+        if (report?.checked) motionCraftReports.push(report);
+    };
     const baseLook = POLISH_LOOK[profile?.id] || POLISH_LOOK.tiktok;
     const referenceStyle = buildStyleReferencePlan(opts.referenceStyleProfile);
     const approvedCameraEnergy = opts.plan?.cameraEnergy === 'low' ? 0.78
@@ -1056,10 +1160,12 @@ export function polishShort(built, profile, opts = {}) {
                     titlePreset: referenceStyle?.titlePreset,
                 },
             );
+            recordMotionCraft(designed);
             if (designed?.scene) {
                 const { placements } = flattenScene(designed.scene);
                 applyReferenceTextStyle(placements,
-                    referenceStyle?.sceneDirections?.find(item => item.role === 'hook' || item.role === 'title') || referenceStyle?.titleStyle);
+                    referenceStyle?.sceneDirections?.find(item => item.role === 'hook' || item.role === 'title') || referenceStyle?.titleStyle,
+                    null, referenceMotionCue(referenceStyle, 'title', 0), referenceMotionCue(referenceStyle, 'background', 0));
                 // `short-` prefixed ids (as the old hand-rolled clips always
                 // had) are how `polish_short` finds and replaces this layer
                 // on a re-run instead of stacking a second one - see
@@ -1093,7 +1199,8 @@ export function polishShort(built, profile, opts = {}) {
                 }, { aspectRatio: built?.aspectRatio || '9:16', safeZone: profile?.safeZone });
                 if (scene) {
                     const { placements } = flattenScene(scene);
-                    applyReferenceTextStyle(placements, referenceStyle?.titleStyle);
+                    applyReferenceTextStyle(placements, referenceStyle?.titleStyle, null,
+                        referenceMotionCue(referenceStyle, 'title', 0), referenceMotionCue(referenceStyle, 'background', 0));
                     let textN = 0, gfxN = 0;
                     for (const p of placements) {
                         const isText = p.trackType === 'text';
@@ -1136,6 +1243,7 @@ export function polishShort(built, profile, opts = {}) {
                     background: { kind: 'gradient-wash', color: look.accent, color2: sourceAccent || '#0B0F15', opacity: 0.14 },
                 },
             );
+            recordMotionCraft(designed);
             if (designed?.scene) {
                 const { placements } = flattenScene(designed.scene, { startOffset: ctaStart });
                 let textN = 0, gfxN = 0;
@@ -1258,9 +1366,9 @@ export function polishShort(built, profile, opts = {}) {
                 y: overlapsHook ? Math.max(belowHookY, Number.isFinite(refY) ? refY : Number.isFinite(savedY) ? savedY : belowHookY)
                     : Number.isFinite(refY) ? refY : Number.isFinite(savedY) ? savedY : profile.captionY,
             });
-            if (referenceStyle?.captionStyle?.animationIn) {
-                Object.assign(c, applyPresetToClip(c, referenceStyle.captionStyle.animationIn, { intensity: 0.72 }));
-            }
+            const captionProgress = duration > 0 ? Math.max(0, Math.min(1, (Number(c.start) || 0) / duration)) : 0;
+            const captionCue = referenceMotionCue(referenceStyle, 'caption', captionProgress);
+            applyReferenceTextStyle([{ trackType: 'text', clip: c }], referenceStyle?.captionStyle, null, captionCue);
             // A caption running long (more than ~4 words) renders as 2+ lines
             // at the pack's base size and can grow tall enough to reach back
             // up into the hook's space even after the Y offset above -- scale
@@ -1424,6 +1532,7 @@ export function polishShort(built, profile, opts = {}) {
             const at = Math.max(0, Math.min(duration - 0.5, Number(moment.start) || 0));
             const sceneDuration = Math.max(0.8, Math.min(1.8, duration - at));
             const sceneDirection = referenceStyle?.sceneDirections?.filter(item => item.role === 'graphic' || item.role === 'title')?.[count + 1];
+            const motionCue = referenceMotionCue(referenceStyle, 'graphic', duration > 0 ? at / duration : 0);
             const designed = composeSceneFromBrief('A concise transcript-grounded supporting graphic for a short-form video.', {
                 plan: { beats: [{
                     kind: moment.kind === 'quote' ? 'quote' : 'point',
@@ -1440,9 +1549,11 @@ export function polishShort(built, profile, opts = {}) {
                 palette: { accent: look.accent, text: look.titleColor },
                 fontFamily: sceneDirection?.fontFamily || referenceStyle?.titleStyle?.fontFamily,
             });
+            recordMotionCraft(designed);
             if (!designed?.scene) continue;
             const { placements } = flattenScene(designed.scene, { startOffset: at });
-            applyReferenceTextStyle(placements, sceneDirection || referenceStyle?.titleStyle);
+            applyReferenceTextStyle(placements, sceneDirection || referenceStyle?.titleStyle, null, motionCue,
+                referenceMotionCue(referenceStyle, 'background', duration > 0 ? at / duration : 0));
             for (const p of placements) {
                 const isText = p.trackType === 'text';
                 const t = trackOf(tracks, isText ? 'text' : 'overlay', isText ? 'track-short-moments' : 'track-short-graphics', isText ? 'Moments' : 'Short graphics');
@@ -1522,7 +1633,10 @@ export function polishShort(built, profile, opts = {}) {
                 if (!isSceneShift) return; // Keep conversational jump-cuts clean
 
                 const tr = recipeTransitionForCut(recipe, i);
-                const referenceTransition = referenceStyle?.transitionTypes?.[i % Math.max(1, referenceStyle.transitionTypes.length)];
+                const cutProgress = duration > 0 ? cutTime / duration : 0;
+                const transitionCue = referenceMotionCue(referenceStyle, 'transition', cutProgress);
+                const referenceTransition = transitionCue?.transitionAfter
+                    || referenceStyle?.transitionTypes?.[i % Math.max(1, referenceStyle.transitionTypes.length)];
                 if (tr && referenceTransition) tr.type = referenceTransition;
                 if (tr) { clip.transition = { type: tr.type, duration: tr.duration || TRANSITION_DEFAULT_DURATION[tr.type] }; n += 1; }
             });
@@ -1557,7 +1671,20 @@ export function polishShort(built, profile, opts = {}) {
         duration,
         aspectRatio: built?.aspectRatio || '9:16',
         applied,
-        quality: { checked: true, repairs: finishQa.repairs, issues: finishQa.issues, captions: captionQa },
+        quality: {
+            checked: true,
+            repairs: finishQa.repairs,
+            issues: finishQa.issues,
+            captions: captionQa,
+            motionCraft: {
+                checked: true,
+                scenes: motionCraftReports.length,
+                score: motionCraftReports.length
+                    ? Math.round(motionCraftReports.reduce((sum, report) => sum + (Number(report.score) || 0), 0) / motionCraftReports.length)
+                    : null,
+                findings: motionCraftReports.flatMap(report => report.findings || []).slice(0, 20),
+            },
+        },
     };
 }
 

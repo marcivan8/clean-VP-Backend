@@ -2,8 +2,9 @@ import { useShallow } from 'zustand/react/shallow';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import useTimelineStore from '../store/useTimelineStore';
-import { AlignLeft, AlignCenter, AlignRight, Plus, Bold, Italic, Underline, RotateCcw, Type } from 'lucide-react';
+import { AlignLeft, AlignCenter, AlignRight, Plus, Bold, Italic, Underline, RotateCcw, Type, Languages } from 'lucide-react';
 import SaveAsPresetButton from './SaveAsPresetButton.jsx';
+import { authFetch } from '../utils/authFetch.js';
 import { autoEmphasizeCaptions, clearAllEmphasis, toggleEmphasisWord } from '../utils/captionEmphasis.js';
 import { resolveEmphasis } from '../motion/CaptionModel.js';
 import { findDeletedWords } from '../motion/captionEdits.js';
@@ -29,6 +30,12 @@ const ANIMATION_PRESETS = [
     { id: 'slide-up',     labelKey: 'textPanel.animSlideUp' },
     { id: 'pop',          labelKey: 'textPanel.animPop' },
     { id: 'word-by-word', labelKey: 'textPanel.animWordByWord' },
+];
+
+const CAPTION_LANGUAGES = [
+    ['en', 'English'], ['fr', 'Français'], ['es', 'Español'], ['de', 'Deutsch'],
+    ['it', 'Italiano'], ['pt', 'Português'], ['nl', 'Nederlands'], ['ar', 'العربية'],
+    ['hi', 'हिन्दी'], ['ja', '日本語'], ['ko', '한국어'], ['zh', '中文（简体）'], ['uk', 'Українська'],
 ];
 
 // ── Shared style tokens ────────────────────────────────────────────────────────
@@ -434,6 +441,9 @@ const TextPanel = () => {
     const editMode    = useTimelineStore(s => s.captionEditScope);
     const setEditMode = useTimelineStore(s => s.setCaptionEditScope);
     const [globalFlash, setGlobalFlash] = useState(false);
+    const [translationLanguage, setTranslationLanguage] = useState('');
+    const [translationBusy, setTranslationBusy] = useState(false);
+    const [translationMessage, setTranslationMessage] = useState('');
     // Live drag state: holds position/style values being dragged before store commit.
     // Prevents the N-clip fan-out from firing on every drag pixel.
     const [liveOverride, setLiveOverride] = useState({});
@@ -542,6 +552,134 @@ const TextPanel = () => {
         setActiveClip(id);
     };
 
+    const translateCaptions = async () => {
+        if (!translationLanguage || translationBusy) return;
+        setTranslationBusy(true);
+        setTranslationMessage('');
+        try {
+            const freshTrack = useTimelineStore.getState().tracks.find(track => track.type === 'text');
+            const clips = (freshTrack?.clips || []).slice().sort((a, b) => a.start - b.start);
+            if (!clips.length) return;
+            const pending = [];
+            const requestIds = new Map();
+            clips.forEach((clip, index) => {
+                const stored = clip.captionTranslation || {};
+                const sourceText = stored.source?.content ?? clip.content ?? clip.name ?? '';
+                if (!stored.byLanguage?.[translationLanguage] && sourceText.trim()) {
+                    const id = `caption-${index}`;
+                    requestIds.set(id, clip.id);
+                    pending.push({ id, text: sourceText });
+                }
+            });
+
+            let received = new Map();
+            if (pending.length) {
+                const response = await authFetch('/api/captions/translate', {
+                    method: 'POST',
+                    body: JSON.stringify({ targetLanguage: translationLanguage, captions: pending }),
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.message || data.error || t('textPanel.translationFailed'));
+                received = new Map((data.translations || []).map(row => [row.id, row.text]));
+            }
+
+            const updates = [];
+            for (const clip of clips) {
+                const stored = clip.captionTranslation || {};
+                const source = stored.source || {
+                    content: clip.content ?? clip.name ?? '',
+                    name: clip.name ?? clip.content ?? '',
+                    words: Array.isArray(clip.words) ? clip.words : [],
+                    emphasis: clip.emphasis ?? null,
+                };
+                const requestId = [...requestIds].find(([, clipId]) => clipId === clip.id)?.[0];
+                const translatedText = stored.byLanguage?.[translationLanguage]
+                    || (requestId ? received.get(requestId) : null);
+                if (!translatedText) continue;
+                const byLanguage = { ...(stored.byLanguage || {}), [translationLanguage]: translatedText };
+                updates.push({
+                    clipId: clip.id,
+                    fields: {
+                        content: translatedText,
+                        name: translatedText,
+                        // Source word timestamps refer to source-language tokens;
+                        // keep them in the translation record and avoid applying
+                        // misleading word highlights to translated words.
+                        words: [],
+                        emphasis: null,
+                        captionTranslation: { source, byLanguage, language: translationLanguage },
+                    },
+                });
+            }
+            if (!updates.length) throw new Error(t('textPanel.translationFailed'));
+            const applied = useTimelineStore.getState().applyCaptionTranslations(updates);
+            if (!applied) throw new Error(t('textPanel.translationFailed'));
+            setTranslationMessage(t('textPanel.translationDone', { language: CAPTION_LANGUAGES.find(([code]) => code === translationLanguage)?.[1] || translationLanguage }));
+        } catch (err) {
+            console.error('[TextPanel] caption translation failed:', err);
+            setTranslationMessage(err.message || t('textPanel.translationFailed'));
+        } finally {
+            setTranslationBusy(false);
+        }
+    };
+
+    const restoreOriginalCaptions = () => {
+        const freshTrack = useTimelineStore.getState().tracks.find(track => track.type === 'text');
+        const updates = (freshTrack?.clips || []).flatMap(clip => {
+            const source = clip.captionTranslation?.source;
+            if (!source) return [];
+            return [{
+                clipId: clip.id,
+                fields: {
+                    content: source.content,
+                    name: source.name,
+                    words: source.words || [],
+                    emphasis: source.emphasis ?? null,
+                    captionTranslation: { ...clip.captionTranslation, language: null },
+                },
+            }];
+        });
+        if (!updates.length) return;
+        const applied = useTimelineStore.getState().applyCaptionTranslations(updates);
+        setTranslationMessage(applied ? t('textPanel.translationRestored') : t('textPanel.translationFailed'));
+    };
+
+    const hasTranslation = captionClips.some(clip => !!clip.captionTranslation?.language);
+    const TranslationControls = () => (
+        <section aria-label={t('textPanel.translationTitle')} style={{
+            marginBottom: 14, padding: 10, borderRadius: 9,
+            background: 'color-mix(in oklch, var(--accent) 6%, var(--glass))',
+            border: '1px solid color-mix(in oklch, var(--accent) 24%, var(--line))',
+        }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 }}>
+                <Languages size={13} style={{ color: 'var(--accent)' }} />
+                <span style={{ fontFamily: 'var(--f-sans)', fontSize: 11, fontWeight: 650, color: 'var(--fg)' }}>{t('textPanel.translationTitle')}</span>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+                <select
+                    aria-label={t('textPanel.translationLanguage')}
+                    value={translationLanguage}
+                    onChange={event => setTranslationLanguage(event.target.value)}
+                    disabled={translationBusy}
+                    style={{ ...S.select, flex: 1, minWidth: 0, padding: '7px 8px', borderRadius: 7 }}
+                >
+                    <option value="">{t('textPanel.translationChooseLanguage')}</option>
+                    {CAPTION_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+                </select>
+                <button type="button" onClick={translateCaptions} disabled={!translationLanguage || translationBusy}
+                    style={{ border: 'none', borderRadius: 7, padding: '0 11px', background: 'var(--fg)', color: 'var(--bg)', fontFamily: 'var(--f-sans)', fontSize: 10, fontWeight: 700, cursor: translationLanguage && !translationBusy ? 'pointer' : 'not-allowed', opacity: translationLanguage && !translationBusy ? 1 : 0.55, whiteSpace: 'nowrap' }}>
+                    {translationBusy ? t('textPanel.translationWorking') : t('textPanel.translationAction')}
+                </button>
+                {hasTranslation && <button type="button" onClick={restoreOriginalCaptions} disabled={translationBusy} title={t('textPanel.translationRestore')}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--line)', borderRadius: 7, padding: '0 9px', background: 'transparent', color: 'var(--fg-2)', cursor: 'pointer' }}>
+                    <RotateCcw size={13} />
+                </button>}
+            </div>
+            <div style={{ marginTop: 7, fontFamily: 'var(--f-mono)', fontSize: 9, lineHeight: 1.5, color: 'var(--fg-4)' }}>{t('textPanel.translationHint')}</div>
+            {translationMessage && <div role="status" style={{ marginTop: 7, fontFamily: 'var(--f-sans)', fontSize: 10, color: 'var(--fg-2)' }}>{translationMessage}</div>}
+        </section>
+    );
+
     // ── No captions yet → Add presets ─────────────────────────────────────────
     if (captionClips.length === 0) {
         return (
@@ -637,6 +775,7 @@ const TextPanel = () => {
         return (
             <div>
                 <Header />
+                <TranslationControls />
                 <div style={{
                     display: 'flex', alignItems: 'center', gap: 5,
                     marginBottom: 8, padding: '4px 8px',
@@ -709,6 +848,7 @@ const TextPanel = () => {
     return (
         <div>
             <Header />
+            <TranslationControls />
             <StyleEditor
                 clip={displayClip}
                 onUpdate={handleUpdate}

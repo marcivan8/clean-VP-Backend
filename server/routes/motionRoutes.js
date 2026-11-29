@@ -295,6 +295,9 @@ function buildScenePlanPrompt({ brief, transcript, beats, tone, platform, techni
         ...(visualLines.length ? visualLines : ['- No visual catalog is available; omit visual selections.']),
         'For each beat, add "visual":{"component":"...","preset":"..."} and a short "direction" describing the intended on-screen composition/action and how it advances the sequence.',
         'Make adjacent beats visibly distinct while keeping one visual identity. The selected component and preset are executed by the scene composer; never name options outside the catalog.',
+        'Composition craft: give each beat one clear focal element; use supporting text or accents only when they add hierarchy or explain the spoken point. Preserve negative space around the speaker and keep text inside platform-safe regions. Use stagger only when multiple layers should arrive in sequence; avoid making every layer move at once.',
+        'Motion craft: choose a deliberate entrance, readable hold and purposeful exit from the selected technique. Prefer eased spatial movement for entrances and exits; reserve linear motion for intentional continuous drift or travel. Keep emphasis brief and subordinate to the message. Do not add motion or decoration that competes with the dialogue.',
+        'Typography craft: keep each on-screen phrase short enough to read at phone size, use one display treatment per beat, and make supporting copy visibly subordinate. Do not cover faces, hands, or important source details.',
         'Optionally add one restrained full-frame background motion only when it improves the scene: {"kind":"gradient-wash"|"particles"|"light-sweep","color":"#RRGGBB","color2":"#RRGGBB","opacity":0.08..0.28,"count":6..24,"size":2..6}. Prefer a low-opacity gradient wash; particles or a light sweep should be sparse. Keep the speaker and readable text clear.',
     ];
     if (hasStructure) {
@@ -1005,9 +1008,47 @@ router.post('/scene-review', authenticateUser, async (req, res) => {
         || safeFrames.reduce((total, frame) => total + frame.image.length, 0) > 8_000_000) {
         return res.status(413).json({ error: 'The scene contact sheet is too large.' });
     }
+    const boundedSceneNumber = (value, min, max) => value != null && value !== '' && Number.isFinite(Number(value))
+        ? Math.max(min, Math.min(max, Number(value))) : null;
     const safeScene = {
         name: String(scene?.name || 'Untitled scene').slice(0, 100),
         tone: String(scene?.tone || '').slice(0, 80),
+        referenceStyle: scene?.referenceStyle && typeof scene.referenceStyle === 'object' ? {
+            confidence: Math.max(0, Math.min(1, Number(scene.referenceStyle.confidence) || 0)),
+            visualTone: String(scene.referenceStyle.visualTone || '').slice(0, 40),
+            colorPalette: (Array.isArray(scene.referenceStyle.colorPalette) ? scene.referenceStyle.colorPalette : [])
+                .filter(value => /^#[\da-f]{6}$/i.test(String(value || ''))).slice(0, 5),
+            motifs: (Array.isArray(scene.referenceStyle.motifs) ? scene.referenceStyle.motifs : []).map(value => String(value || '').slice(0, 80)).slice(0, 5),
+            titleStyle: scene.referenceStyle.titleStyle && typeof scene.referenceStyle.titleStyle === 'object' ? {
+                fontFamily: String(scene.referenceStyle.titleStyle.fontFamily || '').slice(0, 40),
+                fontWeight: [400, 500, 600, 700, 800, 900].includes(Number(scene.referenceStyle.titleStyle.fontWeight)) ? Number(scene.referenceStyle.titleStyle.fontWeight) : null,
+                color: /^#[\da-f]{6}$/i.test(String(scene.referenceStyle.titleStyle.color || '')) ? scene.referenceStyle.titleStyle.color : null,
+                x: boundedSceneNumber(scene.referenceStyle.titleStyle.x, 8, 92),
+                y: boundedSceneNumber(scene.referenceStyle.titleStyle.y, 8, 92),
+                animationIn: String(scene.referenceStyle.titleStyle.animationIn || '').slice(0, 30),
+            } : null,
+            captionStyle: scene.referenceStyle.captionStyle && typeof scene.referenceStyle.captionStyle === 'object' ? {
+                fontFamily: String(scene.referenceStyle.captionStyle.fontFamily || '').slice(0, 40),
+                fontWeight: [400, 500, 600, 700, 800, 900].includes(Number(scene.referenceStyle.captionStyle.fontWeight)) ? Number(scene.referenceStyle.captionStyle.fontWeight) : null,
+                color: /^#[\da-f]{6}$/i.test(String(scene.referenceStyle.captionStyle.color || '')) ? scene.referenceStyle.captionStyle.color : null,
+                x: boundedSceneNumber(scene.referenceStyle.captionStyle.x, 8, 92),
+                y: boundedSceneNumber(scene.referenceStyle.captionStyle.y, 8, 92),
+                animationIn: String(scene.referenceStyle.captionStyle.animationIn || '').slice(0, 30),
+            } : null,
+            transitionTypes: (Array.isArray(scene.referenceStyle.transitionTypes) ? scene.referenceStyle.transitionTypes : [])
+                .map(value => String(value || '').slice(0, 30)).slice(0, 5),
+            motionCues: (Array.isArray(scene.referenceStyle.motionCues) ? scene.referenceStyle.motionCues : []).slice(0, 8).map(cue => ({
+                role: String(cue?.role || '').slice(0, 20),
+                startProgress: boundedSceneNumber(cue?.startProgress, 0, 1),
+                endProgress: boundedSceneNumber(cue?.endProgress, 0, 1),
+                from: cue?.from && typeof cue.from === 'object' ? { x: boundedSceneNumber(cue.from.x, 0, 100), y: boundedSceneNumber(cue.from.y, 0, 100), scale: boundedSceneNumber(cue.from.scale, 0.5, 1.8) } : null,
+                to: cue?.to && typeof cue.to === 'object' ? { x: boundedSceneNumber(cue.to.x, 0, 100), y: boundedSceneNumber(cue.to.y, 0, 100), scale: boundedSceneNumber(cue.to.scale, 0.5, 1.8) } : null,
+                animationIn: String(cue?.animationIn || '').slice(0, 30),
+                animationOut: String(cue?.animationOut || '').slice(0, 30),
+                transitionAfter: String(cue?.transitionAfter || '').slice(0, 30),
+                confidence: Math.max(0, Math.min(1, Number(cue?.confidence) || 0)),
+            })),
+        } : null,
         directions: (Array.isArray(scene?.directions) ? scene.directions : []).slice(0, 12).map(item => ({
             beat: Math.max(1, Math.min(12, Number(item?.beat) || 1)),
             kind: String(item?.kind || '').slice(0, 30),
@@ -1034,7 +1075,7 @@ router.post('/scene-review', authenticateUser, async (req, res) => {
             messages: [{
                 role: 'user',
                 content: [
-                    { type: 'text', text: `Act as a senior motion-design art director reviewing a rendered scene. Scene intent and editable layers: ${JSON.stringify(safeScene)}. ${reviewMode === 'motion' ? 'Each image is a beat-specific motion strip, ordered by beat number. Its three labeled columns show enter, hold, and exit. Compare phases within each strip for timing, continuity, readable holds, and purposeful transitions.' : 'The image may contain one frame or a contact sheet; use its labels to understand beat order and time.'} Review progression, consistency, clarity, hierarchy, legibility, balance, and fidelity to the beat directions. Report only concrete issues visible in these frames; do not invent issues. For each issue propose a fix. When a safe, precise one-layer change is apparent, include an edit using only an existing layer id and one or more of: transform.x/transform.y (0-100), style.fontSize (8-400), or duration (0.2-12 seconds) for a non-group layer. Do not change content or invent copy. Return JSON: {"score":0-100,"summary":"one sentence","findings":[{"severity":"high|medium|low","beat":1,"issue":"specific visible issue","fix":"specific change to make","edit":{"nodeId":"existing layer id","transform":{"x":50,"y":50},"style":{"fontSize":48},"duration":3.5}}]}. Limit findings to 5. If it looks good, return an empty findings list.` },
+                    { type: 'text', text: `Act as a senior motion-design art director reviewing a rendered scene. Scene intent and editable layers: ${JSON.stringify(safeScene)}. ${reviewMode === 'motion' ? 'Each image is a beat-specific motion strip, ordered by beat number. Its three labeled columns show enter, hold, and exit. Compare phases within each strip for timing, continuity, readable holds, and purposeful transitions.' : 'The image may contain one frame or a contact sheet; use its labels to understand beat order and time.'} ${safeScene.referenceStyle ? 'Use referenceStyle as a bounded style target: compare visible palette, typography hierarchy, placement, motion cues and transition grammar. Adapt the reference to the source content; do not request copied wording or exact artwork. Distinguish a visible mismatch from an unobservable detail.' : ''} Review progression, consistency, clarity, hierarchy, legibility, balance, and fidelity to the beat directions. Report only concrete issues visible in these frames; do not invent issues. For each issue propose a fix. When a safe, precise one-layer change is apparent, include an edit using only an existing layer id and one or more of: transform.x/transform.y (0-100), style.fontSize (8-400), or duration (0.2-12 seconds) for a non-group layer. Do not change content or invent copy. Return JSON: {"score":0-100,"summary":"one sentence","findings":[{"severity":"high|medium|low","beat":1,"issue":"specific visible issue","fix":"specific change to make","edit":{"nodeId":"existing layer id","transform":{"x":50,"y":50},"style":{"fontSize":48},"duration":3.5}}]}. Limit findings to 5. If it looks good, return an empty findings list.` },
                     ...safeFrames.flatMap(frame => [
                         { type: 'text', text: `Beat ${frame.beat} · ${frame.label || 'Scene beat'} · ${frame.time.toFixed(2)}s` },
                         { type: 'image_url', image_url: { url: frame.image, detail: 'high' } },

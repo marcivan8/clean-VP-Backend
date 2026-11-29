@@ -84,7 +84,7 @@ const dir = code(read('../client/src/design-studio/components/DesignStudioAiDire
 // matters is that the local parser only runs when it is NOT a build.
 ok(/const build = isBuildRequest\(textToRun\);[\s\S]{0,1500}?if \(!build\)/.test(dir), 'a full brief skips the local parser');
 ok(/applyDesignOperations\(layers, data\.operations/.test(dir) && /result\.applied === 0/.test(dir), 'the AI\'s answer goes through the gate, and "nothing changed" is said');
-ok(/catalog: buildComponentCatalog\(components\)/.test(dir) && /media: media\.map\(m => \(\{ id: m\.id, name: m\.name \}\)\)/.test(dir) && /format: \{ w: format\?\.w/.test(dir), 'the AI gets the library, the media ids and the real format size');
+ok(/catalog: buildComponentCatalog\(components\)/.test(dir) && /media: modelMedia\.map\(m => \(\{ id: m\.id, name: m\.name \}\)\)/.test(dir) && /format: \{ w: format\?\.w/.test(dir), 'the AI gets the library, the media ids and the real format size');
 
 console.log('\n§4 server');
 const routes = read('../routes/aiRoutes.js');

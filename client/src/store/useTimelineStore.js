@@ -1247,6 +1247,12 @@ const useTimelineStore = create(
                 if (updates.transition !== undefined) clipUpdates.transition = updates.transition;
                 // Text / visual properties
                 if (updates.content !== undefined) clipUpdates.content = updates.content;
+                // Caption translation metadata keeps the source wording and
+                // language variants attached to the caption entity so users
+                // can switch languages or restore the source without touching
+                // clip timing or style.
+                if (updates.captionTranslation !== undefined) clipUpdates.captionTranslation = updates.captionTranslation;
+                if (updates.words !== undefined) clipUpdates.words = updates.words;
                 if (updates.fontSize !== undefined) clipUpdates.fontSize = updates.fontSize;
                 if (updates.fontFamily !== undefined) clipUpdates.fontFamily = updates.fontFamily;
                 if (updates.fontWeight !== undefined) clipUpdates.fontWeight = updates.fontWeight;
@@ -1746,6 +1752,52 @@ const useTimelineStore = create(
                     timelineManager.rollbackTransaction();
                     set(s => ({ past: s.past.slice(0, -1) }));
                     console.error('[applyCaptionStyleToAll] failed:', err);
+                    return false;
+                }
+                set({ tracks: timelineManager.toLegacyTracks() });
+                return true;
+            },
+
+            /** Apply translated caption text as one undoable timeline edit. */
+            applyCaptionTranslations: (updates) => {
+                if (!Array.isArray(updates) || updates.length === 0) return false;
+                const placements = timelineManager.getState().entities.placements;
+                const entityUpdates = new Map();
+                for (const item of updates) {
+                    if (!item?.clipId || !item?.fields || typeof item.fields !== 'object') continue;
+                    const placement = placements[item.clipId]
+                        || Object.values(placements).find(p => p.clipId === item.clipId);
+                    if (!placement?.clipId) continue;
+                    const shift = Number(placement.wordShift) || 0;
+                    const fields = { ...item.fields };
+                    // The panel receives word times projected into timeline
+                    // time. Keep entity-owned word arrays in source time by
+                    // undoing the placement shift before writing them back.
+                    if (Array.isArray(fields.words)) fields.words = shiftCaptionWords(fields.words, -shift);
+                    if (Array.isArray(fields.captionTranslation?.source?.words)) {
+                        fields.captionTranslation = {
+                            ...fields.captionTranslation,
+                            source: {
+                                ...fields.captionTranslation.source,
+                                words: shiftCaptionWords(fields.captionTranslation.source.words, -shift),
+                            },
+                        };
+                    }
+                    entityUpdates.set(placement.clipId, fields);
+                }
+                if (entityUpdates.size === 0) return false;
+
+                get()._saveHistory();
+                timelineManager.beginTransaction();
+                try {
+                    for (const [entityId, fields] of entityUpdates) {
+                        timelineManager.dispatch(TimelineActions.updateClip(entityId, fields));
+                    }
+                    timelineManager.commitTransaction('Translate Captions');
+                } catch (err) {
+                    timelineManager.rollbackTransaction();
+                    set(s => ({ past: s.past.slice(0, -1) }));
+                    console.error('[applyCaptionTranslations] failed:', err);
                     return false;
                 }
                 set({ tracks: timelineManager.toLegacyTracks() });

@@ -129,22 +129,22 @@ const mockCtx = {
 };
 
 // Test nudge
-const execNudge = executeDesignCommand('nudge left', mockCtx);
+const execNudge = await executeDesignCommand('nudge left', mockCtx);
 check('executeDesignCommand shifts headline left',
     execNudge.success && mockLayers[0].x < 60);
 
 // Test scale
-const execScale = executeDesignCommand('make headline larger', mockCtx);
+const execScale = await executeDesignCommand('make headline larger', mockCtx);
 check('executeDesignCommand scales font size up',
     execScale.success && mockLayers[0].fontSize > 72);
 
 // Test direction
-const execDir = executeDesignCommand('apply 94 rule', mockCtx);
+const execDir = await executeDesignCommand('apply 94 rule', mockCtx);
 check('executeDesignCommand applies direction B',
     execDir.success && mockLayers[0].fill === '#C8622F');
 
 // Test format adaptation
-const execAdapt = executeDesignCommand('adapt to instagram', mockCtx);
+const execAdapt = await executeDesignCommand('adapt to instagram', mockCtx);
 check('executeDesignCommand adapts format to social',
     execAdapt.success && mockCtx.selectedFormat === 'social');
 
@@ -157,7 +157,7 @@ const resBgDelMatch = resolveDesignCommand('delete the background');
 check('resolveDesignCommand maps "delete the background" to ds_remove_background (not ds_delete_layer)',
     resBgDelMatch.match?.id === 'ds_remove_background' && resBgDelMatch.score >= 95);
 
-const execBg = executeDesignCommand('I want to remove the background', mockCtx);
+const execBg = await executeDesignCommand('I want to remove the background', mockCtx);
 check('executeDesignCommand isolates subject and sets backgroundRemoved true',
     execBg.success && mockLayers.find(l => l.id === 'subject')?.backgroundRemoved === true);
 
@@ -182,10 +182,10 @@ const mockCtxWithImage = {
     layers: imageMockLayers,
     setLayers: (l) => { imageMockLayers = typeof l === 'function' ? l(imageMockLayers) : l; },
     applyDirection: (dir) => { imageMockLayers = dir.layers; },
-    handleSaveAsMotionScene: () => { motionSceneTriggered = true; return { success: true }; },
+    handleSaveAsMotionScene: async () => { motionSceneTriggered = true; await Promise.resolve(); return { success: true, message: 'motion placed' }; },
 };
 
-const execThumb = executeDesignCommand(thumbPrompt, mockCtxWithImage);
+const execThumb = await executeDesignCommand(thumbPrompt, mockCtxWithImage);
 check('executeDesignCommand generates thumbnail preserving existing image layer and headline',
     execThumb.success && imageMockLayers.some(l => l.type === 'text' && l.text === "I'm ready") && imageMockLayers.some(l => l.type === 'image' && l.url === 'https://example.com/speaker.jpg'));
 
@@ -194,9 +194,9 @@ const resAnimate = resolveDesignCommand('animate this design');
 check('resolveDesignCommand maps "animate this design" to ds_animate_design',
     resAnimate.match?.id === 'ds_animate_design' && resAnimate.score >= 90);
 
-const execAnimate = executeDesignCommand('animate this design', mockCtxWithImage);
+const execAnimate = await executeDesignCommand('animate this design', mockCtxWithImage);
 check('executeDesignCommand dispatches handleSaveAsMotionScene',
-    execAnimate.success && motionSceneTriggered === true);
+    execAnimate.success && motionSceneTriggered === true && execAnimate.message.includes('motion placed'));
 
 // Test shape creation with adjectives, colors, and noun phrases
 const resWhiteRect = resolveDesignCommand('add white rectangle');
@@ -217,11 +217,11 @@ const mockCtxWithRect = {
     setLayers: (updater) => { rectMockLayers = typeof updater === 'function' ? updater(rectMockLayers) : updater; },
 };
 
-const execUpdateRect = executeDesignCommand('white rectangle', mockCtxWithRect);
+const execUpdateRect = await executeDesignCommand('white rectangle', mockCtxWithRect);
 check('executeDesignCommand updates selected rectangle fill to #FFFFFF when noun phrase is given',
     execUpdateRect.success && rectMockLayers.find(l => l.id === 'rect_test')?.fill === '#FFFFFF');
 
-const execAddWhiteRect = executeDesignCommand('add white rectangle', mockCtxWithRect);
+const execAddWhiteRect = await executeDesignCommand('add white rectangle', mockCtxWithRect);
 check('executeDesignCommand creates new white rectangle when "add" verb is used',
     execAddWhiteRect.success && rectMockLayers.some(l => l.id !== 'rect_test' && l.type === 'rect' && l.fill === '#FFFFFF'));
 
@@ -295,19 +295,19 @@ check('copyLayerProperties and pasteLayerProperties copy visual styling',
 
 // Test Boolean, AutoLayout, Theme commands in registry
 mockCtx.selectedLayerIds = ['headline', 'duration'];
-const execBoolCmd = executeDesignCommand('union', mockCtx);
+const execBoolCmd = await executeDesignCommand('union', mockCtx);
 check('executeDesignCommand executes boolean union on selected shapes',
     execBoolCmd.success);
 
-const execAutoLayoutCmd = executeDesignCommand('apply auto layout with 24px gap', mockCtx);
+const execAutoLayoutCmd = await executeDesignCommand('apply auto layout with 24px gap', mockCtx);
 check('executeDesignCommand applies auto layout',
     execAutoLayoutCmd.success);
 
-const execThemeCmd = executeDesignCommand('apply dark theme', mockCtx);
+const execThemeCmd = await executeDesignCommand('apply dark theme', mockCtx);
 check('executeDesignCommand applies theme tokens',
     execThemeCmd.success);
 
-const execReviewCmd = executeDesignCommand('review design for contrast and hierarchy', mockCtx);
+const execReviewCmd = await executeDesignCommand('review design for contrast and hierarchy', mockCtx);
 check('executeDesignCommand audits design and returns feedback',
     execReviewCmd.success && execReviewCmd.message.includes('WCAG'));
 

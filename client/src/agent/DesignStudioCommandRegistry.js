@@ -1205,12 +1205,17 @@ export const DESIGN_COMMANDS = [
             'make it animated', 'export as motion scene', 'send to timeline as animation',
             'creer une animation', 'animer ce design', 'animate scene'
         ],
-        execute: (params, ctx) => {
+        execute: async (params, ctx) => {
             if (typeof ctx.handleSaveAsMotionScene === 'function') {
-                const res = ctx.handleSaveAsMotionScene();
-                return { success: true, message: 'Converted design into an animated motion scene on the video timeline.' };
+                try {
+                    const res = await ctx.handleSaveAsMotionScene();
+                    if (!res?.success) return { success: false, message: res?.message || 'The motion scene could not be placed on the video timeline.' };
+                    return { ...res, message: res.message || 'Converted design into an animated motion scene on the video timeline.' };
+                } catch (err) {
+                    return { success: false, message: err?.message || 'The motion scene could not be placed on the video timeline.' };
+                }
             }
-            return { success: true, message: 'Ready to animate. Click "Save as Animated Scene" to place it on the timeline.' };
+            return { success: false, message: 'The motion scene action is unavailable in this view.' };
         },
     },
 ];
@@ -1882,9 +1887,9 @@ export function resolveDesignCommand(clauseText) {
  *
  * @param {string} promptText
  * @param {object} ctx
- * @returns {{ success: boolean, message: string, results: object[] }}
+ * @returns {Promise<{ success: boolean, message: string, results: object[] }>}
  */
-export function executeDesignCommand(promptText, ctx) {
+export async function executeDesignCommand(promptText, ctx) {
     if (!promptText || !promptText.trim()) {
         return { success: false, message: 'Empty design command.' };
     }
@@ -1895,7 +1900,7 @@ export function executeDesignCommand(promptText, ctx) {
     const directMatch = resolveDesignCommand(trimmed);
     if (directMatch.match && directMatch.score >= 85) {
         try {
-            const res = directMatch.match.execute(directMatch.params, ctx);
+            const res = await directMatch.match.execute(directMatch.params, ctx);
             return {
                 success: res.success !== false,
                 message: res.message || 'Updated canvas layout.',
@@ -1919,7 +1924,7 @@ export function executeDesignCommand(promptText, ctx) {
 
         if (match) {
             try {
-                const res = match.execute(params, ctx);
+                const res = await match.execute(params, ctx);
                 results.push({ clause, commandId: match.id, ...res });
                 if (!res.success) allSucceeded = false;
             } catch (err) {
@@ -1932,32 +1937,32 @@ export function executeDesignCommand(promptText, ctx) {
             if (s.includes('left') || s.includes('right') || s.includes('up') || s.includes('down')) {
                 const nudgeCmd = DESIGN_COMMANDS.find(c => c.id === 'ds_nudge_layer');
                 const p = extractDesignParams(nudgeCmd, clause);
-                const res = nudgeCmd.execute(p, ctx);
+                const res = await nudgeCmd.execute(p, ctx);
                 results.push({ clause, commandId: nudgeCmd.id, ...res });
             } else if (s.includes('larger') || s.includes('smaller') || s.includes('bigger')) {
                 const scaleCmd = DESIGN_COMMANDS.find(c => c.id === 'ds_scale_layer');
                 const p = extractDesignParams(scaleCmd, clause);
-                const res = scaleCmd.execute(p, ctx);
+                const res = await scaleCmd.execute(p, ctx);
                 results.push({ clause, commandId: scaleCmd.id, ...res });
             } else if (s.includes('thumbnail') || s.includes('cover') || s.includes('graphic')) {
                 const thumbCmd = DESIGN_COMMANDS.find(c => c.id === 'ds_generate_thumbnail');
                 const p = extractDesignParams(thumbCmd, clause);
-                const res = thumbCmd.execute(p, ctx);
+                const res = await thumbCmd.execute(p, ctx);
                 results.push({ clause, commandId: thumbCmd.id, ...res });
             } else if (s.includes('animate') || s.includes('motion')) {
                 const animCmd = DESIGN_COMMANDS.find(c => c.id === 'ds_animate_design');
                 const p = extractDesignParams(animCmd, clause);
-                const res = animCmd.execute(p, ctx);
+                const res = await animCmd.execute(p, ctx);
                 results.push({ clause, commandId: animCmd.id, ...res });
             } else if (s.includes('background') && (s.includes('remove') || s.includes('cut') || s.includes('isolate') || s.includes('transparent'))) {
                 const bgCmd = DESIGN_COMMANDS.find(c => c.id === 'ds_remove_background');
                 const p = extractDesignParams(bgCmd, clause);
-                const res = bgCmd.execute(p, ctx);
+                const res = await bgCmd.execute(p, ctx);
                 results.push({ clause, commandId: bgCmd.id, ...res });
             } else if (/\b(?:rectangle|rect|circle|box|square|star|badge|pill|line)\b/i.test(s)) {
                 const shapeCmd = DESIGN_COMMANDS.find(c => c.id === 'ds_add_shape');
                 const p = extractDesignParams(shapeCmd, clause);
-                const res = shapeCmd.execute(p, ctx);
+                const res = await shapeCmd.execute(p, ctx);
                 results.push({ clause, commandId: shapeCmd.id, ...res });
             } else {
                 results.push({

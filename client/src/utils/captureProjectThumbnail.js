@@ -72,7 +72,7 @@ function buildVideoUrl(asset) {
     return null;
 }
 
-function buildVideoUrls(asset) {
+export function buildVideoUrls(asset) {
     if (!asset) return [];
     return [...new Set([
         buildVideoUrl(asset),

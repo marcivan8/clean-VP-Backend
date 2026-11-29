@@ -10,6 +10,8 @@ const {
     reorderClipsHandler,
     detectRepeatedTakesHandler,
     designCopilotHandler,
+    designSourceFrameHandler,
+    designReviewHandler,
     designVariationsHandler,
 } = require('../controllers/aiAgentController');
 const { authenticateUser } = require('../middleware/auth');
@@ -28,6 +30,8 @@ router.post('/smart-cleanup',      authenticateUser, aiGate, smartCleanupHandler
 router.post('/reorder-clips',      authenticateUser, aiGate, reorderClipsHandler);
 router.post('/detect-repeated-takes', authenticateUser, aiGate, detectRepeatedTakesHandler);
 router.post('/design-copilot',     authenticateUser, designStudioGate, aiGate, designCopilotHandler);
+router.post('/design-source-frame', authenticateUser, designStudioGate, aiGate, designSourceFrameHandler);
+router.post('/design-review',        authenticateUser, designStudioGate, aiGate, designReviewHandler);
 router.post('/design-variations',  authenticateUser, designStudioGate, aiGate, designVariationsHandler); // R170
 
 module.exports = router;

@@ -24,7 +24,7 @@ const validIdentifier = (value, allowed) => {
     return allowed.has(normalized) ? normalized : null;
 };
 const hex = value => /^#[\da-f]{6}$/i.test(String(value || '').trim()) ? String(value).trim().toUpperCase() : null;
-const bounded = (value, min, max) => Number.isFinite(Number(value)) && Number(value) >= min && Number(value) <= max ? Number(value) : null;
+const bounded = (value, min, max) => value != null && value !== '' && Number.isFinite(Number(value)) && Number(value) >= min && Number(value) <= max ? Number(value) : null;
 const textStyle = raw => {
     if (!raw || typeof raw !== 'object') return null;
     const fontFamily = FONTS.has(raw.fontFamily) ? raw.fontFamily : null;
@@ -72,7 +72,7 @@ export function buildStyleReferencePlan(raw) {
     const captionStyle = withoutMotion(raw.captionStyle);
     const transitionTypes = [...new Set((hasTemporalEvidence && Array.isArray(raw.transitionTypes) ? raw.transitionTypes : [])
         .map(value => validIdentifier(value, TRANSITIONS)).filter(Boolean))].slice(0, 4);
-    const sceneDirections = (hasTemporalEvidence && Array.isArray(raw.sceneDirections) ? raw.sceneDirections : []).slice(0, 9).map(item => {
+    const sceneDirections = (hasTemporalEvidence && Array.isArray(raw.sceneDirections) ? raw.sceneDirections : []).slice(0, 17).map(item => {
         if (!item || typeof item !== 'object') return null;
         const directionStyle = textStyle({ ...item, color: item.textColor });
         const role = validEnum(item.role, new Set(['hook', 'title', 'caption', 'graphic', 'transition', 'unknown']));
@@ -81,10 +81,36 @@ export function buildStyleReferencePlan(raw) {
         const confidence = bounded(item.confidence, 0, 1);
         return { ...(time !== null ? { time } : {}), ...(role ? { role } : {}), ...(directionStyle || {}), ...(transitionAfter ? { transitionAfter } : {}), ...(confidence !== null ? { confidence } : {}) };
     }).filter(item => item && (item.confidence === undefined || item.confidence >= 0.45));
+    const referenceDuration = bounded(raw.durationSec, 0.1, 24 * 60 * 60);
+    const motionCues = (hasTemporalEvidence && Array.isArray(raw.motionCues) ? raw.motionCues : []).slice(0, 12).map(item => {
+        if (!item || typeof item !== 'object') return null;
+        const role = validEnum(item.role, new Set(['hook', 'title', 'caption', 'graphic', 'background', 'transition']));
+        const start = bounded(item.startSec, 0, referenceDuration || 24 * 60 * 60);
+        const end = bounded(item.endSec, 0, referenceDuration || 24 * 60 * 60);
+        const confidence = bounded(item.confidence, 0, 1);
+        if (!role || start === null || end === null || end < start || confidence === null || confidence < 0.55) return null;
+        const point = value => {
+            if (!value || typeof value !== 'object') return null;
+            const x = bounded(value.x, 8, 92);
+            const y = bounded(value.y, 8, 92);
+            const scale = bounded(value.scale, 0.5, 1.8);
+            return x === null && y === null && scale === null ? null : { ...(x !== null ? { x } : {}), ...(y !== null ? { y } : {}), ...(scale !== null ? { scale } : {}) };
+        };
+        return {
+            role,
+            startProgress: referenceDuration ? start / referenceDuration : 0,
+            endProgress: referenceDuration ? end / referenceDuration : 1,
+            from: point(item.from), to: point(item.to),
+            animationIn: validIdentifier(item.animationIn, ANIMATIONS),
+            animationOut: validIdentifier(item.animationOut, ANIMATIONS),
+            transitionAfter: validIdentifier(item.transitionAfter, TRANSITIONS),
+            confidence,
+        };
+    }).filter(Boolean);
     const evidenceCount = [motionEnergy, captionTreatment, titleTreatment, graphicsDensity, transitionPacing, visualTone]
         .filter(Boolean).length + (colors.length ? 1 : 0) + (motifs.length ? 1 : 0)
         + (titleStyle ? 1 : 0) + (captionStyle ? 1 : 0) + (transitionTypes.length ? 1 : 0)
-        + (sceneDirections.length ? 1 : 0);
+        + (sceneDirections.length ? 1 : 0) + (motionCues.length ? 1 : 0);
     if (evidenceCount < 2) return null;
 
     const captionPack = ({
@@ -152,10 +178,13 @@ export function buildStyleReferencePlan(raw) {
         captionStyle,
         transitionTypes,
         sceneDirections,
+        motionCues,
         evidence: {
             mediaKind: raw.mediaKind || 'unknown',
             sampleCount: Number.isFinite(Number(raw.sampleCount)) ? Number(raw.sampleCount) : null,
             temporal: hasTemporalEvidence,
+            motionCueCount: motionCues.length,
+            profileVersion: Number(raw.profileVersion) || null,
         },
     };
 }

@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect } from 'react';
 import { bindEditSteps } from './store/useEditStepsStore';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { MARKET_ENABLED } from './lib/marketFlag';
 import ConsentBanner from './components/ConsentBanner';
 import { supabase } from './lib/supabaseClient';
@@ -56,6 +56,7 @@ function App() {
 
     return (
         <BrowserRouter>
+            <AppNavigationBridge />
             <Suspense fallback={null}>
                 <Routes>
                     <Route path="/"        element={<HomePage />} />
@@ -105,6 +106,19 @@ function App() {
             <ConsentBanner />
         </BrowserRouter>
     );
+}
+
+function AppNavigationBridge() {
+    const navigate = useNavigate();
+    useEffect(() => {
+        const handleNavigation = (event) => {
+            const { to, replace = false, state } = event.detail || {};
+            if (typeof to === 'string' && to.startsWith('/')) navigate(to, { replace, state });
+        };
+        window.addEventListener('vibed:navigate', handleNavigation);
+        return () => window.removeEventListener('vibed:navigate', handleNavigation);
+    }, [navigate]);
+    return null;
 }
 
 export default App;

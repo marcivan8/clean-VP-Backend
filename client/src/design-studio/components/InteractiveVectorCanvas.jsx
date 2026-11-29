@@ -36,6 +36,7 @@ export default function InteractiveVectorCanvas({
     onContextMenu,
     onUpdateLayer,
     onAddLayer,
+    canvasRef = null,
 }) {
     const containerRef = useRef(null);
     const svgRef = useRef(null);
@@ -593,7 +594,11 @@ export default function InteractiveVectorCanvas({
 
                 return (
                     <svg
-                        ref={svgRef}
+                        ref={(node) => {
+                            svgRef.current = node;
+                            if (canvasRef) canvasRef.current = node;
+                        }}
+                        data-design-artboard="true"
                         viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}
                         style={{
                             width: `${canvasWidth * zoom}px`,
@@ -635,6 +640,7 @@ export default function InteractiveVectorCanvas({
                         {/* Interactive Clickable Background Layer */}
                         {isBgVisible && (
                             <rect
+                                data-design-background="true"
                                 x={0}
                                 y={0}
                                 width={canvasWidth}

@@ -1613,6 +1613,58 @@ function DesignStudioEditor({ projectId, projectName }) {
         return canvas.toDataURL('image/png');
     };
 
+    const captureDesignPreview = async () => {
+        const source = canvasContainerRef.current?.querySelector('svg[data-design-artboard="true"]');
+        if (!source) return null;
+        const svg = source.cloneNode(true);
+        svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        svg.setAttribute('width', String(currentFormat.w));
+        svg.setAttribute('height', String(currentFormat.h));
+        svg.style.background = 'transparent';
+        svg.style.boxShadow = 'none';
+        svg.style.borderRadius = '0';
+        svg.style.overflow = 'hidden';
+        // Keep only the actual design layers and artboard background. The editor
+        // selection handles, layout guides and active drawing previews are UI.
+        Array.from(svg.children).forEach((child) => {
+            if (child.tagName.toLowerCase() === 'defs'
+                || child.hasAttribute('data-layer-id')
+                || child.hasAttribute('data-design-background')) return;
+            child.remove();
+        });
+        svg.querySelectorAll('image').forEach((image) => {
+            for (const attr of ['href', 'xlink:href']) {
+                const href = image.getAttribute(attr);
+                if (!href || href.startsWith('data:')) continue;
+                try { image.setAttribute(attr, new URL(href, window.location.href).href); } catch { /* invalid source is omitted by image decoding */ }
+            }
+        });
+        const markup = new XMLSerializer().serializeToString(svg);
+        const blobUrl = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
+        try {
+            const image = new Image();
+            await new Promise((resolve, reject) => {
+                const timeout = setTimeout(() => reject(new Error('Preview rendering timed out.')), 10000);
+                image.onload = () => { clearTimeout(timeout); resolve(); };
+                image.onerror = () => { clearTimeout(timeout); reject(new Error('Preview rendering failed.')); };
+                image.src = blobUrl;
+            });
+            const scale = Math.min(1, 1280 / currentFormat.w);
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(currentFormat.w * scale));
+            canvas.height = Math.max(1, Math.round(currentFormat.h * scale));
+            const context = canvas.getContext('2d');
+            if (!context) return null;
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            return canvas.toDataURL('image/jpeg', 0.86);
+        } catch (error) {
+            console.warn('[DesignStudioPage] rendered artboard capture failed:', error.message);
+            return null;
+        } finally {
+            URL.revokeObjectURL(blobUrl);
+        }
+    };
+
     // Save to active project timeline as overlay track
     const handleSaveToTimeline = () => {
         const dataUrl = renderCanvasToImage(currentFormat.w, currentFormat.h);
@@ -1662,132 +1714,108 @@ function DesignStudioEditor({ projectId, projectName }) {
     // Save to active project timeline as a live After Effects motion scene
     const handleSaveAsMotionScene = async () => {
         try {
-            const { createScene, NODE_TYPES } = await import('../motion/SceneSchema.js');
+            const { createNode, createScene, NODE_TYPES } = await import('../motion/SceneSchema.js');
             const state = useTimelineStore.getState();
 
             const frameW = currentFormat.w || 1280;
             const frameH = currentFormat.h || 720;
             const isPortrait = currentFormat.id === 'portrait' || currentFormat.aspect === '9/16';
 
-            // Convert Design Studio layers into SceneSchema nodes
+            // Convert Design Studio layers into the actual scene schema. The
+            // old bridge used legacy `text`/`box`/`x` fields that SceneSchema
+            // silently discarded, so the timeline could receive an empty or
+            // static-looking scene while the UI still reported success.
             const visibleLayers = layers.filter(l => l.visible !== false);
             const nodes = [];
-
             let staggerDelay = 0;
+            const entrance = (duration = 0.6, fromScale = 0.96) => ({
+                startTime: 0,
+                duration,
+                anchor: 'in',
+                easing: 'easeOutCubic',
+                keyframes: [
+                    { time: 0, properties: { opacity: 0, scale: fromScale, y: 8 } },
+                    { time: duration, properties: { opacity: 1, scale: 1, y: 0 } },
+                ],
+            });
+            const pushText = (layer, x, y, w, h, start, name = 'Headline') => {
+                nodes.push(createNode(NODE_TYPES.TEXT, {
+                    id: `scene_text_${layer.id || Math.random().toString(36).slice(2, 9)}_${nodes.length}`,
+                    name: layer.name || name,
+                    start,
+                    duration: 3.5,
+                    transform: { x, y },
+                    size: { w, h },
+                    content: String(layer.text || 'I\'M READY'),
+                    style: {
+                        fontSize: Number(layer.fontSize) || 72,
+                        fontFamily: layer.fontFamily || 'Plus Jakarta Sans',
+                        color: layer.fill || '#FFFFFF',
+                        fill: layer.fill || '#FFFFFF',
+                        fontWeight: 700,
+                        align: layer.textAlign || 'left',
+                    },
+                    animations: [entrance()],
+                }));
+            };
+
             for (const layer of visibleLayers) {
-                // Convert pixel coords to frame percent (0-100)
-                const pctX = Math.round(((layer.x || 0) / frameW) * 100);
-                const pctY = Math.round(((layer.y || 0) / frameH) * 100);
-                const boxW = layer.w || 300;
-                const boxH = layer.h || 100;
+                const pctX = Math.max(0, Math.min(100, ((Number(layer.x) || 0) / frameW) * 100));
+                const pctY = Math.max(0, Math.min(100, ((Number(layer.y) || 0) / frameH) * 100));
+                const boxW = Math.max(1, Number(layer.w) || 300);
+                const boxH = Math.max(1, Number(layer.h) || 100);
+                const nodeStart = staggerDelay;
 
                 if (layer.type === 'text') {
-                    nodes.push({
-                        id: `scene_text_${layer.id || Math.random().toString(36).substr(2, 7)}`,
-                        name: layer.name || 'Headline',
-                        type: NODE_TYPES.TEXT,
-                        text: layer.text || 'I\'M READY',
-                        x: pctX,
-                        y: pctY,
-                        box: { w: boxW, h: boxH },
-                        style: {
-                            fontSize: layer.fontSize || 72,
-                            fontFamily: layer.fontFamily || 'Plus Jakarta Sans',
-                            fill: layer.fill || '#FFFFFF',
-                            fontWeight: 'bold',
-                        },
-                        animations: [
-                            {
-                                type: 'entrance',
-                                preset: 'kinetic_slide_up',
-                                duration: 0.7,
-                                delay: staggerDelay,
-                                keyframes: [
-                                    { time: 0, properties: { opacity: 0, y: 15 } },
-                                    { time: 0.7, properties: { opacity: 1, y: 0 }, easing: 'easeOutBack' },
-                                ],
-                            },
-                        ],
-                    });
+                    pushText(layer, pctX, pctY, boxW, boxH, nodeStart);
                     staggerDelay += 0.15;
                 } else if (layer.type === 'badge') {
-                    nodes.push({
-                        id: `scene_badge_${layer.id || Math.random().toString(36).substr(2, 7)}`,
-                        name: layer.name || 'Badge',
-                        type: NODE_TYPES.SHAPE,
-                        shape: 'roundedRect',
-                        x: pctX,
-                        y: pctY,
-                        box: { w: boxW, h: boxH },
-                        text: layer.text || '',
-                        style: {
-                            fill: layer.fill || '#00E5FF',
-                            cornerRadius: 8,
-                        },
-                        animations: [
-                            {
-                                type: 'entrance',
-                                preset: 'pop_in',
-                                duration: 0.45,
-                                delay: staggerDelay + 0.1,
-                                keyframes: [
-                                    { time: 0, properties: { opacity: 0, scale: 0.7 } },
-                                    { time: 0.45, properties: { opacity: 1, scale: 1 }, easing: 'easeOutBack' },
-                                ],
-                            },
-                        ],
-                    });
-                    staggerDelay += 0.1;
+                    nodes.push(createNode(NODE_TYPES.SHAPE, {
+                        id: `scene_badge_${layer.id || Math.random().toString(36).slice(2, 9)}`,
+                        name: layer.name || 'Badge background',
+                        start: nodeStart,
+                        duration: 3.5,
+                        transform: { x: pctX, y: pctY },
+                        size: { w: boxW, h: boxH },
+                        template: { kind: 'highlight-box', params: { color: layer.fill || '#00E5FF' } },
+                        animations: [entrance(0.45, 0.88)],
+                    }));
+                    if (layer.text) pushText(layer, pctX, pctY, boxW, boxH, nodeStart, 'Badge label');
+                    staggerDelay += 0.12;
                 } else if (layer.type === 'image') {
-                    nodes.push({
-                        id: `scene_img_${layer.id || Math.random().toString(36).substr(2, 7)}`,
+                    const url = layer.src || layer.url || layer.sourceUrl;
+                    if (!url) continue;
+                    nodes.push(createNode(NODE_TYPES.IMAGE, {
+                        id: `scene_img_${layer.id || Math.random().toString(36).slice(2, 9)}`,
                         name: layer.name || 'Subject Cutout',
-                        type: NODE_TYPES.IMAGE,
-                        url: layer.src || layer.url || layer.sourceUrl,
-                        sourceUrl: layer.sourceUrl || layer.url || layer.src,
-                        x: pctX,
-                        y: pctY,
-                        box: { w: boxW, h: boxH },
-                        animations: [
-                            {
-                                type: 'entrance',
-                                preset: 'scale_reveal',
-                                duration: 0.8,
-                                delay: 0.05,
-                                keyframes: [
-                                    { time: 0, properties: { opacity: 0, scale: 0.92 } },
-                                    { time: 0.8, properties: { opacity: 1, scale: 1 }, easing: 'easeOutCubic' },
-                                ],
-                            },
-                        ],
-                    });
+                        start: nodeStart,
+                        duration: 3.5,
+                        transform: { x: pctX, y: pctY },
+                        size: { w: boxW, h: boxH },
+                        source: { url },
+                        animations: [entrance(0.8, 0.92)],
+                    }));
+                    staggerDelay += 0.1;
                 } else if (layer.type === 'line' || layer.type === 'shape' || layer.type === 'circle' || layer.type === 'star') {
-                    nodes.push({
-                        id: `scene_shape_${layer.id || Math.random().toString(36).substr(2, 7)}`,
+                    const kind = layer.type === 'circle' ? 'circle-callout'
+                        : layer.type === 'line' ? 'underline'
+                            : layer.type === 'star' ? 'burst' : 'highlight-box';
+                    nodes.push(createNode(NODE_TYPES.SHAPE, {
+                        id: `scene_shape_${layer.id || Math.random().toString(36).slice(2, 9)}`,
                         name: layer.name || 'Graphic Shape',
-                        type: NODE_TYPES.SHAPE,
-                        shape: layer.type,
-                        x: pctX,
-                        y: pctY,
-                        box: { w: boxW, h: boxH },
-                        style: {
-                            fill: layer.fill || '#00E5FF',
-                        },
-                        animations: [
-                            {
-                                type: 'entrance',
-                                preset: 'fade_in',
-                                duration: 0.5,
-                                delay: staggerDelay,
-                                keyframes: [
-                                    { time: 0, properties: { opacity: 0 } },
-                                    { time: 0.5, properties: { opacity: 1 } },
-                                ],
-                            },
-                        ],
-                    });
+                        start: nodeStart,
+                        duration: 3.5,
+                        transform: { x: pctX, y: pctY },
+                        size: { w: boxW, h: boxH },
+                        template: { kind, params: { color: layer.fill || '#00E5FF' } },
+                        style: { fill: layer.fill || '#00E5FF', color: layer.fill || '#00E5FF' },
+                        animations: [entrance(0.5)],
+                    }));
+                    staggerDelay += 0.1;
                 }
             }
+
+            if (!nodes.length) return { success: false, message: 'There are no visible text, image, or graphic layers to animate.' };
 
             const rawScene = createScene({
                 name: `${projectName || 'Design'} Animated Scene`,
@@ -1801,8 +1829,9 @@ function DesignStudioEditor({ projectId, projectName }) {
                 const res = state._placeScene(rawScene, {
                     label: `${projectName || 'Design'} Motion Scene`,
                     start: state.currentTime || 0,
-                    asCompound: false,
+                    asCompound: true,
                 });
+                if (!res?.success) return { success: false, message: res?.error || 'The animated scene could not be added to the timeline.' };
                 if (typeof state.addAssets === 'function') {
                     const assetId = `motion_asset_${Date.now()}`;
                     state.addAssets([{
@@ -1814,21 +1843,15 @@ function DesignStudioEditor({ projectId, projectName }) {
                         createdAt: Date.now(),
                     }]);
                 }
-                if (res?.success) {
-                    showToast('Placed animated motion scene on the video timeline!');
-                    return { success: true };
-                }
+                showToast('Placed animated motion scene as one compound clip on the video timeline!');
+                return { success: true, message: 'Placed the animated motion scene as one compound clip on the video timeline.', details: { sceneId: res.sceneId, clipId: res.compoundClipId, clipCount: res.clipCount } };
             }
 
-            // Fallback: place high-res overlay asset with animation
-            handleSaveToTimeline();
-            showToast('Saved design with motion presets to timeline!');
-            return { success: true };
+            return { success: false, message: 'The timeline scene placement action is unavailable.' };
         } catch (err) {
             console.error('[DesignStudioPage] handleSaveAsMotionScene error:', err);
-            handleSaveToTimeline();
-            showToast('Saved design to timeline.');
-            return { success: true };
+            showToast('Could not place the animated scene on the timeline.');
+            return { success: false, message: err?.message || 'Could not place the animated scene on the timeline.' };
         }
     };
 
@@ -2301,6 +2324,7 @@ function DesignStudioEditor({ projectId, projectName }) {
                         onContextMenu={(ctx) => setContextMenu(ctx)}
                         onUpdateLayer={handleUpdateLayer}
                         onAddLayer={handleAddLayer}
+                        canvasRef={canvasContainerRef}
                     />
 
                     {/* Bottom Breadcrumb Bar (Image 5 Inspiration) */}
@@ -2358,6 +2382,8 @@ function DesignStudioEditor({ projectId, projectName }) {
                         format={currentFormat}
                         brandKit={brandKit}
                         mediaAssets={studioMediaAssets}
+                        onAddMediaAsset={(asset) => setStudioMediaAssets(prev => prev.some(item => item.id === asset.id) ? prev : [...prev, asset])}
+                        capturePreview={captureDesignPreview}
                         customComponents={customComponents}
                     />
 

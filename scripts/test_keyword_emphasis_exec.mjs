@@ -94,7 +94,9 @@ const fs = await import('fs');
 const path = await import('path');
 const captionSrc = fs.readFileSync(path.resolve('./routes/captionRoutes.js'), 'utf8');
 assert.ok(/executeChatCompletionWithFailover/.test(captionSrc), 'captionRoutes must use executeChatCompletionWithFailover');
-assert.ok(!/return res\.status\(502\)\.json/.test(captionSrc), 'captionRoutes must not throw 502 on keywords failure');
+const keywordsRoute = captionSrc.slice(captionSrc.indexOf("router.post('/keywords'")).split(/\nrouter\./)[0];
+assert.ok(keywordsRoute.startsWith("router.post('/keywords'"), 'captionRoutes must define /keywords');
+assert.ok(!/return res\.status\(502\)\.json/.test(keywordsRoute), 'captionRoutes must not throw 502 on keywords failure');
 assert.ok(/return res\.json\(\{\s*picks:\s*\[\],\s*fallback:\s*true\s*\}\)/.test(captionSrc), 'captionRoutes must return { picks: [], fallback: true }');
 ok('captionRoutes.js has robust AI failover and graceful fallback');
 

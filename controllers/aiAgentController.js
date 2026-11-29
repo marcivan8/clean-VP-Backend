@@ -1,5 +1,5 @@
 const OpenAI = require('openai');
-const { getAIClient, isAIConfigured, resolveModel, resolveProvider, createGeminiChatCompletionWithFailover } = require('../services/AIProvider');
+const { getAIClient, getAIFor, isAIConfigured, resolveModel, resolveProvider, createGeminiChatCompletionWithFailover } = require('../services/AIProvider');
 const { repairAndParseJSON } = require('../services/motionProvider');
 const { analyzeStructure } = require('../viralEngine/structure.js');
 
@@ -2733,12 +2733,15 @@ async function callDesignModel(systemPrompt, userContent, { maxTokens = 3000, te
 const DESIGN_RULES = `Design principles:
 - Strong hierarchy: one dominant headline, at most two supporting text levels. Short, punchy copy; never lorem ipsum.
 - High contrast between text and what is behind it. Keep 48px safe margins from every edge.
+- Compose deliberately: establish a clear focal point, balance image mass against copy, align elements to a consistent grid, and preserve negative space. Use one dominant image and one headline before adding supporting detail.
+- For thumbnail work, make the subject and headline readable at phone size. Do not place type over a face. Use a restrained scrim, gradient, or panel only where needed for contrast. Prefer asymmetrical editorial layouts over piles of badges and decoration.
+- Use no more than two accent colors beyond the base palette; every shape must support hierarchy, framing, or meaning. Avoid generic stars, random pills, excess outlines, and filler copy.
 - Use the brand kit colours and fonts when one is given. Fonts available: Plus Jakarta Sans, Instrument Serif, Geist, Inter, Anton, Montserrat, Oswald, Bebas Neue, Playfair Display, JetBrains Mono.
 - Fills: hex colours, rgba(), or linear-gradient(...)/radial-gradient(...) strings.
 - Layer types you may create: "rect", "ellipse", "star", "line", "badge", "text". Reuse components and icons from the catalog instead of drawing them from shapes.
 - Images: only reuse an image from "Media" by its mediaId; never invent images or urls.`;
 
-function designCopilotPrompt({ format, layers, selectedLayerId, brandKit, catalog, media, mode }) {
+function designCopilotPrompt({ format, layers, selectedLayerId, brandKit, catalog, media, mode, sourceFrameContext }) {
     const W = Number(format?.w) || 1280, H = Number(format?.h) || 720;
     return `You are VIBED Design Studio's AI art director. You turn a request into canvas operations.
 Canvas: ${W}x${H} px. Coordinates are pixels from the top-left. ${mode === 'build' ? 'The user wants a COMPLETE design: build the whole composition (background, headline, supporting text, accents, components or icons), typically 5 to 20 layers. Replace placeholder layers rather than piling on top of them.' : 'Make the change the user asks for. When a layer is selected and the request is about it, update that layer instead of adding one.'}
@@ -2749,6 +2752,7 @@ ${JSON.stringify(layers)}
 Component catalog (insert with add_component; "slots" are text layers you may rewrite):
 ${JSON.stringify(catalog || [])}
 Media (images the user uploaded): ${JSON.stringify(media || [])}
+${sourceFrameContext ? `User-owned source frame selected from the active edit: ${String(sourceFrameContext).slice(0, 1200)}. Use this source image as a key visual when relevant; preserve the depicted person's identity and do not invent a replacement image.` : ''}
 ${DESIGN_RULES}
 Reply with JSON only:
 {
@@ -2766,7 +2770,7 @@ Reply with JSON only:
 
 const designCopilotHandler = async (req, res) => {
     try {
-        const { prompt, layers = [], selectedLayerId = null, format = { w: 1280, h: 720 }, brandKit = null, catalog = [], media = [], mode = 'edit' } = req.body || {};
+        const { prompt, layers = [], selectedLayerId = null, format = { w: 1280, h: 720 }, brandKit = null, catalog = [], media = [], mode = 'edit', sourceFrameContext = '' } = req.body || {};
         if (!prompt || typeof prompt !== 'string') return res.status(400).json({ error: 'Prompt is required' });
         const system = designCopilotPrompt({
             format,
@@ -2776,6 +2780,7 @@ const designCopilotHandler = async (req, res) => {
             catalog: (Array.isArray(catalog) ? catalog : []).slice(0, 160),
             // Ids and names only: uploads are data: URLs, far too large for a prompt.
             media: (Array.isArray(media) ? media : []).slice(0, 20).map(m => ({ id: String(m?.id || '').slice(0, 80), name: String(m?.name || '').slice(0, 60) })).filter(m => m.id),
+            sourceFrameContext,
             mode: mode === 'build' ? 'build' : 'edit',
         });
         const result = await callDesignModel(system, `Request: "${prompt.slice(0, 4000)}"`, { maxTokens: mode === 'build' ? 3500 : 1800, temperature: 0.3 });
@@ -2784,6 +2789,106 @@ const designCopilotHandler = async (req, res) => {
     } catch (err) {
         console.error('[DesignCopilot] error:', err.message);
         return res.status(500).json({ error: err.message, success: false });
+    }
+};
+
+function parseVisionJSON(completion) {
+    const raw = completion?.choices?.[0]?.message?.content;
+    const parsed = repairAndParseJSON(typeof raw === 'string' ? raw : '');
+    if (!parsed.data || typeof parsed.data !== 'object') throw new Error(`Failed to parse vision response: ${parsed.error || 'empty response'}`);
+    return parsed.data;
+}
+
+function validDataImage(value, maxLength = 1_800_000) {
+    return typeof value === 'string'
+        && value.length <= maxLength
+        && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
+}
+
+/** Select a useful, composition-friendly moment from frames sampled only from the active edit. */
+const designSourceFrameHandler = async (req, res) => {
+    try {
+        const frames = Array.isArray(req.body?.frames) ? req.body.frames.slice(0, 5) : [];
+        const prompt = String(req.body?.prompt || '').slice(0, 1200);
+        if (!frames.length || frames.some(frame => !validDataImage(frame?.image))) {
+            return res.status(400).json({ error: 'Up to five valid source frames are required.' });
+        }
+        if (!isAIConfigured({ capability: 'vision' })) return res.status(503).json({ error: 'Source frame selection needs a configured vision model.' });
+        const vision = getAIFor('vision', 'gpt-4o');
+        if (!vision?.client) return res.status(503).json({ error: 'Source frame selection needs a configured vision model.' });
+        const content = [
+            { type: 'text', text: `Choose the best actual frame for this design request: ${JSON.stringify(prompt)}. The frames are from the user's active source video and are labeled with source time. Select a frame with a clear, relevant subject, useful expression/action, good sharpness, and enough negative space for likely text. Do not invent scene details. Return JSON only: {"bestIndex":0,"visualNotes":"brief factual description","subjectPlacement":"left|center|right|unknown","textSafeArea":"left|center|right|top|bottom|none","reason":"one concise reason"}. Index must refer to the labeled frame.` },
+            ...frames.flatMap((frame, index) => [
+                { type: 'text', text: `Frame ${index}, source time ${Number(frame.time || 0).toFixed(2)}s, local clarity score ${Math.round(Number(frame.clarity) || 0)}/100` },
+                { type: 'image_url', image_url: { url: frame.image, detail: 'low' } },
+            ]),
+        ];
+        const completion = await vision.client.chat.completions.create({
+            model: vision.model,
+            messages: [{ role: 'user', content }],
+            response_format: { type: 'json_object' },
+            temperature: 0.1,
+            max_tokens: 240,
+        });
+        const result = parseVisionJSON(completion);
+        const bestIndex = Math.max(0, Math.min(frames.length - 1, Math.floor(Number(result.bestIndex) || 0)));
+        return res.json({
+            success: true,
+            bestIndex,
+            visualNotes: String(result.visualNotes || '').slice(0, 500),
+            subjectPlacement: ['left', 'center', 'right'].includes(result.subjectPlacement) ? result.subjectPlacement : 'unknown',
+            textSafeArea: ['left', 'center', 'right', 'top', 'bottom', 'none'].includes(result.textSafeArea) ? result.textSafeArea : 'none',
+            reason: String(result.reason || '').slice(0, 300),
+            provider: vision.provider,
+            model: vision.model,
+        });
+    } catch (err) {
+        console.error('[DesignSourceFrame] selection failed:', err.message);
+        return res.status(502).json({ error: 'Could not visually evaluate the source frames.', success: false });
+    }
+};
+
+/** Critique the actual rendered Design Studio artboard, with concrete visual findings. */
+const designReviewHandler = async (req, res) => {
+    try {
+        const { preview, brief = '', format = {}, layers = [] } = req.body || {};
+        if (!validDataImage(preview, 2_400_000)) return res.status(400).json({ error: 'A rendered artboard image is required.' });
+        if (!isAIConfigured({ capability: 'vision' })) return res.status(503).json({ error: 'Visual design review needs a configured vision model.' });
+        const vision = getAIFor('vision', 'gpt-4o');
+        if (!vision?.client) return res.status(503).json({ error: 'Visual design review needs a configured vision model.' });
+        const W = Math.max(1, Math.min(4000, Number(format?.w) || 1280));
+        const H = Math.max(1, Math.min(4000, Number(format?.h) || 720));
+        const layerSummary = (Array.isArray(layers) ? layers : []).slice(0, 50).map(layer => ({
+            name: String(layer?.name || '').slice(0, 60),
+            type: String(layer?.type || '').slice(0, 20),
+            text: String(layer?.text || '').slice(0, 120),
+            x: Number.isFinite(Number(layer?.x)) ? Number(layer.x) : undefined,
+            y: Number.isFinite(Number(layer?.y)) ? Number(layer.y) : undefined,
+            w: Number.isFinite(Number(layer?.w)) ? Number(layer.w) : undefined,
+            h: Number.isFinite(Number(layer?.h)) ? Number(layer.h) : undefined,
+        }));
+        const completion = await vision.client.chat.completions.create({
+            model: vision.model,
+            messages: [{ role: 'user', content: [
+                { type: 'text', text: `You are a demanding senior art director reviewing an actual rendered marketing design, not its source code. Brief: ${JSON.stringify(String(brief).slice(0, 1200))}. Artboard: ${W}x${H}. Layer inventory (context only): ${JSON.stringify(layerSummary)}. Score only visible qualities: hierarchy, composition/balance, typography and phone-size legibility, contrast, spacing/safe area, brand coherence, image/copy integration, and unnecessary decoration. Compare to professional editorial/brand work, not generic AI template output. Report concrete visible defects only; do not invent invisible problems. Return JSON only: {"score":0-100,"summary":"one sentence","findings":[{"severity":"high|medium|low","area":"hierarchy|composition|type|contrast|spacing|brand|imagery|restraint","issue":"specific visible issue","fix":"specific actionable correction"}]}. Maximum 5 findings. If no material changes are needed, return an empty findings array.` },
+                { type: 'image_url', image_url: { url: preview, detail: 'high' } },
+            ] }],
+            response_format: { type: 'json_object' },
+            temperature: 0.15,
+            max_tokens: 650,
+        });
+        const raw = parseVisionJSON(completion);
+        const score = Math.max(0, Math.min(100, Math.round(Number(raw.score) || 0)));
+        const findings = (Array.isArray(raw.findings) ? raw.findings : []).slice(0, 5).map(item => ({
+            severity: ['high', 'medium', 'low'].includes(item?.severity) ? item.severity : 'low',
+            area: String(item?.area || 'composition').slice(0, 40),
+            issue: String(item?.issue || '').trim().slice(0, 280),
+            fix: String(item?.fix || '').trim().slice(0, 320),
+        })).filter(item => item.issue && item.fix);
+        return res.json({ success: true, score, summary: String(raw.summary || '').slice(0, 400), findings, provider: vision.provider, model: vision.model });
+    } catch (err) {
+        console.error('[DesignReview] failed:', err.message);
+        return res.status(502).json({ error: 'The visual critic could not review this draft.', success: false });
     }
 };
 
@@ -2827,5 +2932,7 @@ module.exports = {
     reorderClipsHandler,
     detectRepeatedTakesHandler,
     designCopilotHandler,
+    designSourceFrameHandler,
+    designReviewHandler,
     designVariationsHandler,
 };
