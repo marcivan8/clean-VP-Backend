@@ -29,7 +29,7 @@ assert.match(read('client/src/hooks/useBrain.js'), /responseRevision:\s*\+\+resp
     'each completed Brain response gets a fresh identity even when its content repeats');
 assert.match(reasoningPanel, /brainLastResponse\.responseRevision != null[\s\S]{0,140}responseRevision/,
     'Brain advisory dedupe distinguishes fresh analyses with identical content');
-assert.match(reasoningPanel, /\}, \[visibleFeedItems\]\);/,
+assert.match(reasoningPanel, /\}, \[visibleFeedItems(?:, \w+)*\]\);/,
     'feed autoscroll runs when a Brain card is replaced without changing item count');
 
 console.log('Single command suggestion checks passed');

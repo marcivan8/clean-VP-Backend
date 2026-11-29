@@ -80,7 +80,9 @@ await check('ReasoningPanel renders ChatComposer with the same input ref, send a
 });
 await check('the in-feed Cancel and the stop button share one cancel path', () => {
     assert.equal((rp.match(/cancelCurrentJob\(\)/g) || []).length, 1);
-    assert.ok(/onClick=\{cancelRun\}/.test(rp));
+    // The in-feed Cancel now lives in RokaWorkJournal, which gets cancelRun as onCancel.
+    assert.ok(/<RokaWorkJournal[^>]*onCancel=\{cancelRun\}/.test(rp));
+    assert.ok(/onClick=\{onCancel\}/.test(fs.readFileSync(new URL("../client/src/components/Assistant/RokaWorkJournal.jsx", import.meta.url), "utf8")));
 });
 await check('the textarea is uncontrolled and keeps the onboarding anchor', () => {
     assert.ok(/data-hint="assistant-input"/.test(cc));
