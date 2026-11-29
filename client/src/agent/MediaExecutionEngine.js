@@ -2475,15 +2475,17 @@ export class MediaExecutionEngine {
                 // Earlier finish replaced, not stacked.
                 const before = JSON.parse(JSON.stringify(st.tracks || []));
                 const sourceTracks = before.map(t => ({ ...t, clips: t.clips.filter(c => !isFinishLayer(c)) }));
-                // On Reels:
-                // Desktop: full After Effects suite (hook headline, CTA outro, captions, camera moves, stat/quote callouts, story graphics).
-                // Mobile: lightweight restrained fallback (captions + camera moves only, zero remote latency).
-                // On other formats/styles: respect args.layers or default to R158 standard (captions + camera only).
-                const reelDesktopLayers = { title: true, cta: true, captions: true, camera: true, numbers: true, graphics: true, cuts: false };
-                const reelMobileLayers = { title: false, cta: false, captions: true, camera: true, numbers: false, graphics: false, cuts: false };
+                // Auto Reel finish uses the same designed scene suite on every
+                // viewport. The old mobile layer preset silently disabled all
+                // class-composed scenes, leaving only captions and camera
+                // motion and making mobile look like it had fallen back to the
+                // basic motion path. Remote scene-plan generation remains
+                // desktop-only above; the local transcript plan still drives
+                // SceneDirector / SceneComposer on mobile.
+                const reelLayers = { title: true, cta: true, captions: true, camera: true, numbers: true, graphics: true, cuts: false };
                 const layers = args.layers !== undefined
                     ? args.layers
-                    : (isReel ? (isDesktop ? reelDesktopLayers : reelMobileLayers) : undefined);
+                    : (isReel ? reelLayers : undefined);
                 const polished = polishShort({ tracks: sourceTracks, duration: total, aspectRatio: st.aspectRatio },
                     profile, { words, events, plan, scenePlan, referenceStyleProfile, assets: st.assets || [], layers });
                 st._saveHistory?.();
@@ -2576,6 +2578,9 @@ export class MediaExecutionEngine {
                 // the techniques being used?" was to read the server logs.
                 const usedTechniques = [...new Set((Array.isArray(scenePlan?.beats) ? scenePlan.beats : [])
                     .map(b => b?.technique).filter(Boolean))];
+                const classComposedScenes = polished.applied.filter(label =>
+                    /^(?:hook sequence|hook title|cta outro|moment graphics|timed story graphics)\b/.test(label),
+                );
                 let sceneNote = '';
                 if (usedTechniques.length > 0) {
                     sceneNote = ` Motion techniques: ${usedTechniques.slice(0, 4).join(', ')}.`;
@@ -2600,6 +2605,13 @@ export class MediaExecutionEngine {
                         platform,
                         duration: total,
                         sceneSource: scenePlan?.source || null,
+                        sceneComposer: {
+                            status: classComposedScenes.length ? 'used' : 'not_used',
+                            compositions: classComposedScenes,
+                            enabledLayers: Object.entries(layers || {})
+                                .filter(([, enabled]) => enabled === true)
+                                .map(([name]) => name),
+                        },
                         techniques: usedTechniques,
                         quality: polished.quality || { checked: false, repairs: [], issues: [] },
                         referenceStyleAnalysis: {

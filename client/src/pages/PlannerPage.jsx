@@ -27,20 +27,21 @@ import { useUserPlan } from '../hooks/useUserPlan.js';
 import useDeviceType from '../hooks/useDeviceType';
 import ProFeatureLock from '../components/ProFeatureLock.jsx';
 import PerformanceDashboard from '../components/planner/PerformanceDashboard.jsx';
+import './workspace-pages.css';
 import {
     canScheduleAt, dayKey, gridRange, groupByDay, localInputValue, monthGrid, moveToDay, postActions, postTime,
 } from '../lib/socialCalendar.js';
 
-const PROVIDER_COLOR = { youtube: '#ff4d4d', instagram: '#d946ef', tiktok: '#22d3ee' };
+const PROVIDER_COLOR = { youtube: '#c52222', instagram: '#a51b78', tiktok: '#007c91' };
 const STATUS_COLOR = {
-    scheduled: 'var(--accent)', publishing: 'var(--accent)', published: 'var(--mint, #34d399)',
-    manual_reminder: 'var(--warning, #f5a524)', failed: 'var(--coral, #ff6b6b)',
+    scheduled: 'var(--accent)', publishing: 'var(--accent)', published: 'var(--mint, #08764f)',
+    manual_reminder: 'var(--warning, #925000)', failed: 'var(--coral, #b42318)',
 };
 const PROVIDER_LABEL = { youtube: 'YouTube', instagram: 'Instagram', tiktok: 'TikTok' };
 
-const surface = { background: 'var(--ds-surface-marketing)', border: '1px solid var(--line)', borderRadius: 18 };
+const surface = { background: '#ffffff', border: '1px solid var(--line)', borderRadius: 18, boxShadow: '0 12px 30px rgba(20,31,48,.07)' };
 const ghostBtn = {
-    background: 'rgba(255,255,255,0.07)', color: 'var(--fg)', border: '1px solid rgba(255,255,255,0.13)', borderRadius: 999,
+    background: '#ffffff', color: 'var(--fg)', border: '1px solid rgba(17,24,39,.14)', borderRadius: 999,
     minHeight: 44, padding: '0 16px', fontFamily: 'var(--f-sans)', fontSize: 14, fontWeight: 600,
     cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8,
 };
@@ -62,12 +63,12 @@ const filterLabel = {
 };
 const filterSelect = {
     maxWidth: 142, border: 0, outline: 0, color: 'var(--fg)', background: 'transparent',
-    font: '600 12px var(--f-sans)', cursor: 'pointer', colorScheme: 'dark',
+    font: '600 12px var(--f-sans)', cursor: 'pointer', colorScheme: 'light',
 };
 
 function SummaryCard({ label, value, detail, color, icon }) {
     return (
-        <div style={{ ...surface, padding: '14px 16px', minHeight: 74, boxSizing: 'border-box' }}>
+        <div className="workspace-card planner-summary-card" style={{ ...surface, padding: '16px 18px', minHeight: 86, boxSizing: 'border-box' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <span style={{ color: 'var(--fg-3)', fontSize: 11 }}>{label}</span>
                 <span style={{ color, display: 'inline-flex', alignItems: 'center' }}>{icon}</span>
@@ -292,7 +293,7 @@ export default function PlannerPage() {
                 }}
             />
         )}
-        <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--fg)', fontFamily: 'var(--f-sans)', padding: isMobile ? '20px 16px 64px' : '36px 24px 80px', boxSizing: 'border-box' }}>
+        <div className="vibed-planner-page" style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--fg)', fontFamily: 'var(--f-sans)', padding: isMobile ? '20px 16px 64px' : '36px 24px 80px', boxSizing: 'border-box' }}>
             <div style={{ maxWidth: 1240, margin: '0 auto' }}>
                 <div style={{ height: 1, background: 'linear-gradient(90deg, var(--accent), var(--violet), transparent)', marginBottom: 22, borderRadius: 1 }} />
                 <button type="button" onClick={() => navigate('/dashboard')} style={{ ...ghostBtn, minHeight: 34, border: 'none', padding: '0 4px', marginBottom: 10, color: 'var(--fg-3)', fontSize: 12 }}>
@@ -351,7 +352,7 @@ export default function PlannerPage() {
                     <SummaryCard label={t('planner.monthScheduled', 'Scheduled')} value={scheduledCount} detail={t('planner.thisMonth', 'this month')} color="var(--accent)" icon={<CalendarDays size={16} />} />
                     <SummaryCard label={t('planner.monthPublished', 'Published')} value={publishedCount} detail={t('planner.thisMonth', 'this month')} color="var(--mint, #34d399)" icon={<Check size={16} />} />
                     <SummaryCard label={t('planner.needsAttention', 'Needs attention')} value={attentionCount} detail={t('planner.manualFallback', 'manual or failed')} color="var(--warning, #f5a524)" icon={<BarChart3 size={16} />} />
-                    <div style={{ ...surface, padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, gridColumn: isMobile ? '1 / -1' : 'auto' }}>
+                    <div className="workspace-card" style={{ ...surface, padding: '16px 18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, gridColumn: isMobile ? '1 / -1' : 'auto' }}>
                         <div><div style={{ color: 'var(--fg-3)', fontSize: 11 }}>{t('planner.queueHealth', 'Queue health')}</div><div style={{ marginTop: 5, fontWeight: 650, fontSize: 14 }}>{attentionCount ? t('planner.reviewQueue', 'Review your queue') : t('planner.queueReady', 'Looking good')}</div></div>
                         <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 99, background: attentionCount ? 'var(--warning, #f5a524)' : 'var(--mint, #34d399)', boxShadow: `0 0 16px ${attentionCount ? 'var(--warning, #f5a524)' : 'var(--mint, #34d399)'}` }} />
                     </div>
@@ -422,7 +423,7 @@ export default function PlannerPage() {
 
                 <div style={{ display: isMobile ? 'block' : 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: 16, alignItems: 'start' }}>
                     {/* ── Month grid ── */}
-                    <div style={{ ...surface, padding: isMobile ? 8 : 10, position: 'relative' }}>
+                    <div className="workspace-card planner-calendar-card" style={{ ...surface, padding: isMobile ? 8 : 12, position: 'relative' }}>
                         {loading && <Loader2 size={16} className="animate-spin" style={{ position: 'absolute', top: 10, right: 10, color: 'var(--fg-3)' }} />}
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: isMobile ? 2 : 4 }}>
                             {weekdays.map((w, i) => (
@@ -434,6 +435,7 @@ export default function PlannerPage() {
                                 return (
                                     <div
                                         key={day.key}
+                                        className={`planner-day-cell${selected ? ' is-selected' : ''}${day.key === todayKey ? ' is-today' : ''}`}
                                         role="button"
                                         tabIndex={0}
                                         aria-pressed={selected}
@@ -495,7 +497,7 @@ export default function PlannerPage() {
                     </div>
 
                     {/* ── The selected day ── */}
-                    <div style={{ ...surface, padding: 16, marginTop: isMobile ? 16 : 0 }}>
+                    <div className="workspace-card" style={{ ...surface, padding: 18, marginTop: isMobile ? 16 : 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 }}>
                             <h2 style={{ fontFamily: 'var(--f-display)', fontSize: 16, fontWeight: 650, margin: 0, textTransform: 'capitalize' }}>{dayFmt.format(new Date(`${selectedDay}T12:00:00`))}</h2>
                             <span style={{ minWidth: 24, height: 24, padding: '0 6px', display: 'grid', placeItems: 'center', borderRadius: 99, background: 'rgba(255,255,255,.07)', color: 'var(--fg-2)', font: '11px var(--f-mono)' }}>{selectedPosts.length}</span>
@@ -531,7 +533,7 @@ function PostCard({ post, isPro, busy, timeFmt, t, onReschedule, onCancel, onMar
     };
 
     return (
-        <div style={{ ...surface, padding: 12, borderLeft: `2px solid ${STATUS_COLOR[post.status] || 'var(--fg-3)'}` }}>
+        <div className="workspace-card planner-post-card" style={{ ...surface, padding: 14, borderLeft: `2px solid ${STATUS_COLOR[post.status] || 'var(--fg-3)'}` }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, color: 'var(--fg-3)' }}>
                 <span><span style={{ color: PROVIDER_COLOR[post.provider] }}>●</span> {PROVIDER_LABEL[post.provider] || post.provider} · {timeFmt.format(new Date(postTime(post)))}</span>
                 <span style={{ color: STATUS_COLOR[post.status] }}>{post.postedManually ? t('planner.status.postedManually', 'Posted by you') : t(`planner.status.${post.status}`, post.status)}</span>

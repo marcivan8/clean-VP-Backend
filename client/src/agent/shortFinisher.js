@@ -337,7 +337,7 @@ export async function finishShort(state, short, opts = {}) {
     // hook title and CTA genuinely switchable rather than merely present in
     // the file. Undefined means "use polishShort's defaults" (R158: captions
     // + camera).
-    const defaultLayers = (isReel && isDesktop && opts.autoReelSuite) ? {
+    const defaultLayers = (isReel && opts.autoReelSuite) ? {
         title: true, cta: true, captions: true, camera: true,
         numbers: true, graphics: true, cuts: false,
     } : undefined;

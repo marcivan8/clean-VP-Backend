@@ -126,7 +126,8 @@ const TaskCompletionCard = ({ log }) => {
                                 {issues ? `${issues} title layout issue${issues === 1 ? '' : 's'} need review` : 'Title layout checked'}
                                 {repairs > 0 ? ` · ${repairs} title${repairs === 1 ? '' : 's'} adjusted to fit` : ''}
                                 {captions?.checked ? ` · captions ${Math.round((Number(captions.coverage) || 0) * 100)}% covered` : ''}
-                                {finish?.sceneSource === 'local-fallback' ? ' · local scene fallback' : ''}
+                                {finish?.sceneSource === 'local-fallback' ? ' · transcript-led scene direction' : ''}
+                                {finish?.sceneComposer?.status === 'used' ? ` · ${finish.sceneComposer.compositions.length} designed scene${finish.sceneComposer.compositions.length === 1 ? '' : 's'}` : ''}
                                 {unavailable ? ` · ${unavailable} media service${unavailable === 1 ? '' : 's'} unavailable` : ''}
                             </div>
                             {capabilities && (

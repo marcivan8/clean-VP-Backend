@@ -25,6 +25,7 @@ import { authFetch } from '../utils/authFetch.js';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft } from 'lucide-react';
+import './workspace-pages.css';
 
 // Same "back to projects" control as the Planner, on every state of the page.
 function BackToProjects() {
@@ -34,6 +35,7 @@ function BackToProjects() {
         <button
             type="button"
             onClick={() => navigate('/dashboard')}
+            className="style-back-link"
             style={{ background: 'transparent', border: 'none', color: 'var(--fg-2, #b4b4c4)', fontSize: 13, padding: '4px 0', marginBottom: 12, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'inherit' }}
         >
             <ArrowLeft size={14} /> {t('planner.back', 'Projects')}
@@ -49,55 +51,56 @@ const S = {
         background: 'var(--bg, #09090d)',
         color:      'var(--fg, #f0f0f5)',
         fontFamily: 'var(--f-sans, Geist, system-ui, sans-serif)',
-        padding:    '48px 24px 80px',
+        padding:    '36px 24px 80px',
         boxSizing:  'border-box',
     },
     inner: {
-        maxWidth:  680,
+        maxWidth:  1080,
         margin:    '0 auto',
     },
     accentBar: {
-        height:     1,
-        background: 'linear-gradient(90deg, var(--accent, #00e5ff), var(--violet, #8a2be2))',
-        marginBottom: 32,
-        borderRadius: 1,
+        height:     2,
+        background: 'linear-gradient(90deg, var(--accent, #8a2be2), var(--accent-2, #00e5ff), transparent)',
+        marginBottom: 22,
+        borderRadius: 2,
     },
     heading: {
         fontFamily: 'var(--f-display)',
-        fontSize:   24,
+        fontSize:   40,
         fontWeight: 700,
         letterSpacing: '-0.03em',
-        marginBottom: 4,
+        marginBottom: 8,
         color:      'var(--fg, #f0f0f5)',
     },
     subheading: {
-        fontSize:   13,
+        fontSize:   15,
         color:      'var(--fg-3, #666)',
-        marginBottom: 36,
+        marginBottom: 24,
         lineHeight: 1.5,
     },
     card: {
-        background:   'var(--ds-surface-marketing)',
-        border:       '1px solid var(--line)',
+        background:   'rgba(255,255,255,.055)',
+        border:       '1px solid rgba(255,255,255,.11)',
         borderRadius: 18,
-        padding:      '20px 22px',
-        marginBottom: 14,
+        padding:      '22px 24px',
+        marginBottom: 0,
+        boxShadow:    'var(--ds-shadow-card)',
     },
     cardTitle: {
-        fontSize:     10,
+        fontSize:     11,
         fontWeight:   700,
         letterSpacing: '0.08em',
         textTransform: 'uppercase',
-        color:         'var(--fg-3, #666)',
-        marginBottom:  14,
+        color:         'var(--accent-2, #a88bff)',
+        marginBottom:  18,
     },
     row: {
         display:       'flex',
         justifyContent: 'space-between',
         alignItems:    'center',
         paddingBottom: 10,
-        borderBottom:  '0.5px solid rgba(255,255,255,0.06)',
-        marginBottom:  10,
+        borderBottom:  '1px solid rgba(255,255,255,0.08)',
+        marginBottom:  12,
     },
     rowLast: {
         display:       'flex',
@@ -105,12 +108,12 @@ const S = {
         alignItems:    'center',
     },
     rowLabel: {
-        fontSize:  12,
+        fontSize:  13,
         color:     'var(--fg-3, #888)',
         minWidth:  140,
     },
     rowValue: {
-        fontSize:  13,
+        fontSize:  14,
         fontWeight: 500,
         color:     'var(--fg, #f0f0f5)',
         textAlign: 'right',
@@ -118,8 +121,8 @@ const S = {
     badge: {
         display:      'inline-block',
         padding:      '2px 8px',
-        borderRadius: 4,
-        fontSize:     11,
+        borderRadius: 999,
+        fontSize:     12,
         fontWeight:   600,
         background:   'color-mix(in oklch, var(--accent, #00e5ff) 14%, transparent)',
         border:       '0.5px solid color-mix(in oklch, var(--accent, #00e5ff) 28%, transparent)',
@@ -129,21 +132,21 @@ const S = {
         display:      'inline-flex',
         alignItems:   'center',
         gap:          5,
-        padding:      '3px 10px',
+        padding:      '7px 12px',
         borderRadius: 20,
-        fontSize:     11,
+        fontSize:     12,
         fontWeight:   500,
         marginRight:  6,
         marginBottom: 4,
     },
     pillOn: {
-        background: 'color-mix(in oklch, #00e5ff 12%, transparent)',
-        border:     '0.5px solid color-mix(in oklch, #00e5ff 30%, transparent)',
-        color:      '#00e5ff',
+        background: 'color-mix(in oklch, var(--accent-2, #00e5ff) 12%, transparent)',
+        border:     '1px solid color-mix(in oklch, var(--accent-2, #00e5ff) 28%, transparent)',
+        color:      'var(--accent-2, #00e5ff)',
     },
     pillOff: {
-        background: 'rgba(255,255,255,0.04)',
-        border:     '0.5px solid rgba(255,255,255,0.08)',
+        background: 'rgba(255,255,255,0.045)',
+        border:     '1px solid rgba(255,255,255,0.09)',
         color:      'var(--fg-3, #666)',
     },
     emptyState: {
@@ -169,8 +172,8 @@ const S = {
         minHeight:    52,
         padding:      '0 24px',
         borderRadius: 999,
-        border:       '1px solid rgba(255,255,255,0.13)',
-        background:   'rgba(255,255,255,0.07)',
+        border:       '1px solid rgba(255,255,255,0.16)',
+        background:   'rgba(255,255,255,0.09)',
         color:        'var(--fg, #f0f0f5)',
         fontSize:     15,
         fontWeight:   600,
@@ -276,7 +279,7 @@ export default function UserStylePage() {
 
     if (loading) {
         return (
-            <div style={S.page}>
+            <div className="vibed-style-page" style={S.page}>
                 <div style={S.inner}>
                     <div style={S.accentBar} />
                     <BackToProjects />
@@ -288,7 +291,7 @@ export default function UserStylePage() {
 
     if (resetDone) {
         return (
-            <div style={S.page}>
+            <div className="vibed-style-page" style={S.page}>
                 <div style={S.inner}>
                     <div style={S.accentBar} />
                     <BackToProjects />
@@ -304,7 +307,7 @@ export default function UserStylePage() {
 
     if (error) {
         return (
-            <div style={S.page}>
+            <div className="vibed-style-page" style={S.page}>
                 <div style={S.inner}>
                     <div style={S.accentBar} />
                     <BackToProjects />
@@ -318,28 +321,34 @@ export default function UserStylePage() {
     const hasData = profile?.dataAvailable;
 
     return (
-        <div style={S.page}>
+        <div className="vibed-style-page" style={S.page}>
             <div style={S.inner}>
                 {/* Top accent bar */}
                 <div style={S.accentBar} />
                     <BackToProjects />
 
-                {/* Page heading */}
-                <h1 style={S.heading}>Your Style</h1>
-                <p style={S.subheading}>
-                    Vibed learns your editing preferences over time and uses them to give
-                    you better suggestions. Here's what it knows about you.
-                </p>
+                <header className="style-hero">
+                    <div>
+                        <div className="style-eyebrow">YOUR CREATIVE PROFILE</div>
+                        <h1 style={S.heading}>Your Style</h1>
+                        <p style={S.subheading}>
+                            Vibed learns your editing preferences over time and uses them to give
+                            you better suggestions. Here's what it knows about you.
+                        </p>
+                    </div>
+                    <div className="style-learning-badge"><span /> {hasData ? 'Personalization active' : 'Learning from your edits'}</div>
+                </header>
 
                 {!hasData ? (
-                    <div style={{ ...S.card, ...S.emptyState }}>
+                    <div className="style-empty-card" style={{ ...S.card, ...S.emptyState }}>
                         No data yet — your style will appear here after a few editing sessions.
                     </div>
                 ) : (
-                    <>
+                    <div className="style-insights-grid">
                         {/* ── Editing style ───────────────────────────────── */}
-                        <div style={S.card}>
+                        <div className="style-insight-card style-primary-card" style={S.card}>
                             <div style={S.cardTitle}>Editing Style</div>
+                            <p className="style-card-intro">A snapshot of the creative choices that shape your edits.</p>
 
                             <div style={S.row}>
                                 <span style={S.rowLabel}>Pace preference</span>
@@ -368,7 +377,7 @@ export default function UserStylePage() {
 
                         {/* ── Common workflow ─────────────────────────────── */}
                         {profile.commonWorkflow?.length > 0 && (
-                            <div style={S.card}>
+                            <div className="style-insight-card" style={S.card}>
                                 <div style={S.cardTitle}>Common Workflow</div>
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                                     {profile.commonWorkflow.map((cmd, i) => (
@@ -381,7 +390,7 @@ export default function UserStylePage() {
                         )}
 
                         {/* ── Pattern flags ────────────────────────────────── */}
-                        <div style={S.card}>
+                        <div className="style-insight-card" style={S.card}>
                             <div style={S.cardTitle}>Editing Patterns</div>
                             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                                 {[
@@ -401,7 +410,7 @@ export default function UserStylePage() {
 
                         {/* ── Favorites ────────────────────────────────────── */}
                         {(profile.favoriteLUT || profile.favoritePreset || profile.preferredSounds?.length > 0) && (
-                            <div style={S.card}>
+                            <div className="style-insight-card" style={S.card}>
                                 <div style={S.cardTitle}>Favorites</div>
 
                                 {profile.favoriteLUT && (
@@ -438,13 +447,13 @@ export default function UserStylePage() {
                                 )}
                             </div>
                         )}
-                    </>
+                    </div>
                 )}
 
                 {/* ── Controls ──────────────────────────────────────────────── */}
-                <div style={S.divider} />
+                <div className="style-settings-divider" style={S.divider} />
 
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <div className="style-actions" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                     <button
                         style={S.btnDanger}
                         onClick={handleReset}
@@ -453,6 +462,7 @@ export default function UserStylePage() {
                         {resetting ? 'Deleting…' : 'Reset my style data'}
                     </button>
                     <button
+                        className="style-export-button"
                         style={S.btnSecondary}
                         onClick={handleExport}
                         disabled={exporting}
