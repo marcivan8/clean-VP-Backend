@@ -97,26 +97,29 @@ function AppliedCard({ log }) {
     const setTaskOutcome = useAIStore(s => s.setTaskOutcome);
     const steps = log.data?.stepsApplied ?? 0;
     return (
-        <div className="mb-2" style={{ borderRadius: 'var(--r-sm)', border: '1px solid color-mix(in oklch, var(--mint) 35%, transparent)', background: 'color-mix(in oklch, var(--mint) 7%, transparent)', padding: '10px 12px' }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                <Check size={16} style={{ color: 'var(--mint)', flexShrink: 0, marginTop: 2 }} />
-                <span style={{ ...bubbleBase, maxWidth: 'none', fontWeight: 600, color: 'var(--fg)' }}>{log.message}</span>
+        <div className="roka-action-card roka-action-card--success mobile-roka-action-card">
+            <div className="roka-action-card__head">
+                <span className="roka-action-card__icon"><Check size={16} /></span>
+                <span className="roka-action-card__eyebrow">{t('assistant.editApplied')}</span>
+                {steps > 0 && <span className="roka-action-card__count">{t('assistant.editsCount', { count: steps })}</span>}
             </div>
+            <p className="roka-action-card__title">{log.message}</p>
+            {log.data?.editDescription && <p className="roka-action-card__description">{log.data.editDescription}</p>}
             {steps > 0 && !outcome && (
-                <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                <div className="roka-action-card__buttons">
                     <button
                         type="button"
                         onClick={() => { undoTaskEdits(log.data?.preTaskHistoryLen); setTaskOutcome(log.id, 'undone'); }}
-                        style={{ height: 40, padding: '0 14px', borderRadius: 10, border: '1px solid var(--line-strong)', background: 'transparent', color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 13.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        className="vl-action-secondary roka-action-card__undo"
                     >
                         <Undo2 size={15} /> {t('mobileRoka.undo')}
                     </button>
                     <button
                         type="button"
                         onClick={() => setTaskOutcome(log.id, 'kept')}
-                        style={{ height: 40, padding: '0 14px', borderRadius: 10, border: 0, background: 'var(--accent-soft)', color: 'var(--accent)', fontFamily: 'var(--f-sans)', fontSize: 13.5, fontWeight: 600 }}
+                        className="vl-action-primary roka-action-card__keep"
                     >
-                        {t('mobileRoka.keep')}
+                        <Check size={15} /> {t('mobileRoka.keep')}
                     </button>
                 </div>
             )}
@@ -384,10 +387,11 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
                             }
                             if (log.type === 'assistant') {
                                 return (
-                                    <div key={log.id} className="mb-2 flex justify-start">
-                                        <span className="rounded-2xl px-3 py-2" style={{ ...bubbleBase, color: 'var(--fg)', background: 'var(--bg-3)', borderBottomLeftRadius: 6 }}>
+                                    <div key={log.id} className="roka-chat-message mobile-roka-chat-message">
+                                        <div className="roka-chat-message__head"><SparklesIcon /><span>ROKA</span></div>
+                                        <p>
                                             {text}
-                                        </span>
+                                        </p>
                                     </div>
                                 );
                             }

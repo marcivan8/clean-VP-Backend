@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
-import { Scissors, Merge, Play, Type, Trash2 } from 'lucide-react';
+import { Scissors, Merge, Play, Type, Trash2, ArrowRight } from 'lucide-react';
 import useAIStore from '../store/useAIStore';
 import useTimelineStore from '../store/useTimelineStore';
 import { findDeletedWords } from '../motion/captionEdits.js';
@@ -358,14 +358,14 @@ export function CaptionStyleCallout() {
         <button
             type="button"
             onClick={() => open('style')}
-            className="mb-2"
-            style={{
-                width: '100%', display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, padding: '0 12px', textAlign: 'left',
-                borderRadius: 'var(--r-sm)', border: '1px solid var(--line-strong)', background: 'var(--bg-3)', color: 'var(--fg)', cursor: 'pointer',
-            }}
+            className="roka-caption-style-callout"
         >
-            <Type size={18} style={{ color: 'var(--accent)' }} />
-            <span style={{ flex: 1, fontFamily: 'var(--f-sans)', fontSize: 14, fontWeight: 600 }}>{t('mobileCaptions.styleCallout')}</span>
+            <span className="roka-caption-style-callout__icon"><Type size={18} /></span>
+            <span className="roka-caption-style-callout__copy">
+                <span>{t('mobileCaptions.styleCallout')}</span>
+                <small>{t('assistant.captionStyleDescription')}</small>
+            </span>
+            <ArrowRight size={17} aria-hidden="true" />
         </button>
     );
 }

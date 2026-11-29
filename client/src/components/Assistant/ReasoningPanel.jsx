@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
-import { Sparkles, Brain, Check, X, ArrowRight, Activity, MessageSquare, Loader2, Shield, Type } from 'lucide-react';
+import { Sparkles, Brain, Check, X, Activity, Loader2, Shield, Type, Undo2 } from 'lucide-react';
 import useAIStore from '../../store/useAIStore';
 import { useShallow } from 'zustand/react/shallow';
 import useTimelineStore from '../../store/useTimelineStore';
@@ -7,10 +7,8 @@ import useJobStore, { JOB_STATES, TERMINAL_STATES } from '../../store/useJobStor
 import useEditStepsStore from '../../store/useEditStepsStore.js';
 import { parseAgentCommand } from '../../services/autoEditService';
 import classNames from 'classnames';
-import useUserPreferences from '../../store/useUserPreferences';
 import { workflowController } from '../../agent/WorkflowController.js';
 import { useBrain } from '../../hooks/useBrain.js';
-import { buildProposals } from '../../agent/DirectorIntelligence.js';
 // R61 — motion behaviour for this card's caption style packs. See
 // LEGACY_PACK_MOTION for why the mapping lives there rather than a second picker.
 import { CAPTION_STYLES, FONT_STACK, captionPackUpdates, previewStyle, sampleParts } from './captionStylePacks.js';
@@ -49,13 +47,12 @@ const UserMessageItem = ({ log }) => {
 };
 
 const AssistantLogItem = ({ log }) => (
-    <div className="rounded-xl mb-2 animate-in fade-in slide-in-from-bottom-2 duration-300"
-         style={{ background: 'rgba(255,255,255,0.05)', border: '0.5px solid rgba(255,255,255,0.1)' }}>
-        <div style={{ padding: '8px 12px 6px', borderBottom: '0.5px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Sparkles className="w-3 h-3" style={{ color: 'var(--accent)' }} />
-            <span style={{ fontFamily: 'var(--f-mono)', fontSize: 9, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>ROKA</span>
+    <div className="roka-chat-message animate-in fade-in slide-in-from-bottom-2 duration-300">
+        <div className="roka-chat-message__head">
+            <Sparkles size={14} aria-hidden="true" />
+            <span>ROKA</span>
         </div>
-        <p className="whitespace-pre-wrap" style={{ fontFamily: 'var(--f-sans)', fontSize: 13, color: 'var(--fg)', lineHeight: 1.6, padding: '10px 12px 12px', margin: 0 }}>
+        <p className="whitespace-pre-wrap">
             {log.message}
         </p>
     </div>
@@ -68,9 +65,6 @@ const TaskCompletionCard = ({ log }) => {
     const stepsApplied   = log.data?.stepsApplied   ?? 0;
     const preTaskHistoryLen = log.data?.preTaskHistoryLen ?? 0;
     const editDescription   = log.data?.editDescription;
-    const nextSuggestion    = log.data?.nextSuggestion;
-    const nextSuggestionPrompt = log.data?.nextSuggestionPrompt;
-    const nextSuggestionTab = log.data?.nextSuggestionTab;
 
     if (dismissed) return null;
 
@@ -92,37 +86,19 @@ const TaskCompletionCard = ({ log }) => {
         setDismissed(true);
     };
 
-    const handleSuggestion = () => {
-        if (nextSuggestionTab) {
-            useAIStore.getState().setActiveTab(nextSuggestionTab);
-        } else if (nextSuggestionPrompt) {
-            // Find the ReasoningPanel textarea and fill it
-            const textarea = document.querySelector('textarea[placeholder]');
-            if (textarea) { textarea.value = nextSuggestionPrompt; textarea.focus(); }
-        }
-        setDismissed(true);
-    };
-
     return (
-        <div className="rounded-xl mb-2 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-300"
-             style={{ background: 'rgba(52,211,153,0.05)', border: '0.5px solid rgba(52,211,153,0.2)' }}>
-            {/* Part 1: Bold confirmation header */}
-            <div className="px-3 py-2.5 flex items-center gap-2" style={{ borderBottom: '0.5px solid rgba(52,211,153,0.12)', background: 'rgba(52,211,153,0.07)' }}>
-                <Check className="w-3.5 h-3.5 shrink-0" style={{ color: '#34d399' }} />
-                <span className="font-semibold" style={{ fontFamily: 'var(--f-sans)', fontSize: 13, color: 'var(--fg)' }}>
-                    {log.message}
-                </span>
-                {stepsApplied > 0 && (
-                    <span className="ml-auto shrink-0" style={{ fontFamily: 'var(--f-mono)', fontSize: 10, color: 'var(--fg-3)' }}>
-                        {t('assistant.editsCount', { count: stepsApplied })}
-                    </span>
-                )}
+        <div className="roka-action-card roka-action-card--success animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="roka-action-card__head">
+                <span className="roka-action-card__icon"><Check size={16} /></span>
+                <span className="roka-action-card__eyebrow">{t('assistant.editApplied')}</span>
+                {stepsApplied > 0 && <span className="roka-action-card__count">{t('assistant.editsCount', { count: stepsApplied })}</span>}
             </div>
-
-            <div className="p-3">
-                {/* Part 2: Editorial description */}
+            <div className="roka-action-card__body">
+                <p className="roka-action-card__title">
+                    {log.message}
+                </p>
                 {editDescription && (
-                    <p className="mb-3 leading-relaxed" style={{ fontFamily: 'var(--f-sans)', fontSize: 12, color: 'var(--fg-2)' }}>
+                    <p className="roka-action-card__description">
                         {editDescription}
                     </p>
                 )}
@@ -142,8 +118,7 @@ const TaskCompletionCard = ({ log }) => {
                     const unavailable = [capabilities?.broll, capabilities?.soundEffects]
                         .filter(item => item?.status === 'unavailable').length;
                     return (
-                        <div className="mb-3 rounded-md px-2.5 py-2"
-                             style={{ background: 'rgba(255,255,255,0.04)', border: '0.5px solid rgba(255,255,255,0.08)' }}>
+                        <div className="roka-action-card__quality">
                             <div style={{ fontFamily: 'var(--f-mono)', fontSize: 10, color: 'var(--fg-2)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
                                 Auto edit check
                             </div>
@@ -176,40 +151,17 @@ const TaskCompletionCard = ({ log }) => {
                     </ul>
                 )}
 
-                {/* Part 3: Proactive suggestion */}
-                {nextSuggestion && (
-                    <div className="mb-3 rounded-md px-2.5 py-2 flex items-center justify-between"
-                         style={{ background: 'rgba(255,255,255,0.05)', border: '0.5px solid rgba(255,255,255,0.1)' }}>
-                        <span style={{ fontFamily: 'var(--f-sans)', fontSize: 12, color: 'var(--fg-2)' }}>
-                            {t('assistant.next')} <strong style={{ color: 'var(--fg)' }}>{nextSuggestion}</strong>
-                        </span>
-                        <button
-                            onClick={handleSuggestion}
-                            className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] transition-colors hover:opacity-80 shrink-0 ml-2"
-                            style={{ background: 'color-mix(in oklch, var(--accent) 18%, transparent)', border: '0.5px solid color-mix(in oklch, var(--accent) 35%, transparent)', color: 'var(--accent)', fontFamily: 'var(--f-mono)' }}
-                        >
-                            <ArrowRight className="w-2.5 h-2.5" /> {t('assistant.go')}
-                        </button>
-                    </div>
-                )}
-
-                {/* Accept / Reject */}
                 {stepsApplied > 0 ? (
-                    <div className="flex gap-2">
-                        <button onClick={handleAccept}
-                            className="flex-1 text-xs py-1.5 rounded-md transition-all font-medium flex items-center justify-center gap-1.5"
-                            style={{ background: 'color-mix(in oklch, var(--accent) 18%, transparent)', border: '0.5px solid color-mix(in oklch, var(--accent) 35%, transparent)', color: 'var(--accent)' }}>
-                            <Check className="w-3 h-3" /> {t('assistant.keep')}
+                    <div className="roka-action-card__buttons">
+                        <button onClick={handleAccept} className="vl-action-primary roka-action-card__keep">
+                            <Check size={15} /> {t('assistant.keep')}
                         </button>
-                        <button onClick={handleReject} disabled={rejecting}
-                            className="flex-1 text-xs py-1.5 rounded-md transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                            style={{ background: 'rgba(255,255,255,0.04)', border: '0.5px solid var(--line)', color: 'var(--fg-3)' }}>
-                            <X className="w-3 h-3" /> {rejecting ? t('assistant.undoing') : t('assistant.undo')}
+                        <button onClick={handleReject} disabled={rejecting} className="vl-action-secondary roka-action-card__undo">
+                            <Undo2 size={15} /> {rejecting ? t('assistant.undoing') : t('assistant.undo')}
                         </button>
                     </div>
                 ) : (
-                    <button onClick={handleAccept} className="text-xs px-3 py-1 rounded-md"
-                        style={{ background: 'rgba(255,255,255,0.04)', color: 'var(--fg-3)', border: '0.5px solid var(--line)' }}>
+                    <button onClick={handleAccept} className="vl-action-secondary roka-action-card__ok">
                         {t('assistant.ok')}
                     </button>
                 )}
@@ -553,8 +505,7 @@ const CaptionStylesCard = ({ log }) => {
 
     return (
         <div
-            className="rounded-xl p-3 mb-2 animate-in fade-in slide-in-from-bottom-2 duration-300"
-            style={{ background: 'rgba(0,0,0,0.3)', border: '0.5px solid rgba(255,255,255,0.07)' }}
+            className="roka-caption-styles animate-in fade-in slide-in-from-bottom-2 duration-300"
         >
             {/* Header */}
             <div className="flex items-center gap-2 mb-3">
@@ -569,6 +520,7 @@ const CaptionStylesCard = ({ log }) => {
                     {t('assistant.captionStyle')}
                 </span>
             </div>
+            <p className="roka-caption-styles__description">{t('assistant.captionStyleDescription')}</p>
 
             {/* Style cards */}
             <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
@@ -578,7 +530,8 @@ const CaptionStylesCard = ({ log }) => {
                         <button
                             key={style.id}
                             onClick={() => applyStyle(style)}
-                            className="flex-shrink-0 transition-all"
+                            className="roka-caption-styles__option flex-shrink-0 transition-all"
+                            aria-pressed={isActive}
                             style={{
                                 minWidth: 82,
                                 borderRadius: 10,
@@ -675,21 +628,19 @@ const CaptionStylesCard = ({ log }) => {
 
 const ReasoningPanel = ({ className, onImportMedia }) => {
     const { t } = useTranslation('editor');
-    const { logs, suggestions, isAnalyzing, setIsAnalyzing, addLog, addSuggestion, removeSuggestion, contextualSuggestion, quickChips, setActiveTab } = useAIStore();
+    const { logs, isAnalyzing, setIsAnalyzing, addLog, contextualSuggestion, quickChips, setActiveTab } = useAIStore();
     // R91: Auto mode changes the input hint (EditingStylePicker below the box);
     // a style change re-reads the project for the Brain (effect below).
     const editingMode = useTimelineStore(s => s.editingMode);
     const editingStyle = useTimelineStore(s => s.editingStyle);
     const autoEditReports = useTimelineStore(s => s.autoEditReports);
     const lastAutoEdit = Array.isArray(autoEditReports) ? autoEditReports[autoEditReports.length - 1] : null;
-    const { uploadedFile, performAction, assets, projectId } = useTimelineStore(useShallow(state => ({
+    const { uploadedFile, assets, projectId } = useTimelineStore(useShallow(state => ({
         uploadedFile:  state.uploadedFile,
-        performAction: state.performAction,
         assets:        state.assets,
         projectId:     state.projectId,
     })));
 
-    const { recordDecision } = useUserPreferences();
     const scrollRef = useRef(null);
     const editStepsRevision = useEditStepsStore(state => `${state.jobId || ''}:${state.steps.length}:${state.steps[state.steps.length - 1]?.state || ''}`);
     const [referenceDocuments, setReferenceDocuments] = useState([]);
@@ -697,77 +648,20 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
 
     useEffect(() => { setReferenceDocuments([]); setReferenceMedia([]); }, [projectId]);
 
-    // Single chronological feed: logs and suggestions interleaved by the `_seq`
-    // counter stamped in useAIStore when each was created. Rendering them as two
-    // separate blocks (the previous behaviour) pinned every suggestion card below
-    // the entire conversation regardless of when it appeared.
-    // Items predating the counter (or added by other means) fall back to the old
-    // ordering: logs first, then suggestions, both stable within their group.
-    const feedItems = useMemo(() => {
-        const tagged = [
-            ...logs.map((l, i)        => ({ ...l, _kind: 'log',        _seq: l._seq ?? i })),
-            ...suggestions.map((s, i) => ({ ...s, _kind: 'suggestion', _seq: s._seq ?? (logs.length + i) })),
-        ];
-        return tagged.sort((a, b) => (a._seq - b._seq));
-    }, [logs, suggestions]);
-    // Internal operation-by-operation updates remain in the store for
-    // diagnostics, but don't belong in the user-facing conversation.
-    const visibleFeedItems = useMemo(
-        () => feedItems.filter(item => !(item._kind === 'log' && item.type === 'step')),
-        [feedItems],
-    );
+    // The conversation is ROKA's chat. Internal operation updates and
+    // suggestion cards stay out of the visible stream.
+    const visibleFeedItems = useMemo(() => logs.filter(item => item.type !== 'step'), [logs]);
 
-    // Auto-scroll to bottom whenever the feed changes (so new cards like
-    // caption_styles — and suggestion cards — are always visible)
+    // Auto-scroll to the latest ROKA message or kept action card.
     useEffect(() => {
         const el = scrollRef.current;
         if (!el) return;
         el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    // Brain advisories replace the prior live card, so the feed length can stay
-    // constant even though a new item was appended at the end. Scroll on the
-    // memoized feed itself so a fresh analysis is not left below the viewport.
+    // Scroll on the feed itself so a fresh analysis is not left below the viewport.
     }, [visibleFeedItems, editStepsRevision]);
 
     const proxying = assets.filter(a => a.isProxying);
     const isEmpty = visibleFeedItems.length === 0 && !isAnalyzing;
-
-    const handleAccept = async (suggestion, commandText = null) => {
-        if (suggestion.type === 'agent_plan') {
-            // V2: Plans auto-execute, but legacy approval still supported
-            removeSuggestion(suggestion.id);
-            return;
-        }
-
-        // next_actions: user clicked a specific suggestion chip — submit it as a command
-        if (suggestion.type === 'next_actions') {
-            removeSuggestion(suggestion.id);
-            if (commandText && inputRef.current) {
-                inputRef.current.value = commandText;
-                await processCommand();
-            }
-            return;
-        }
-
-        // 🧠 Memory: Record Decision
-        if (suggestion.type === 'silence') recordDecision('silence', true);
-        if (suggestion.type === 'music') recordDecision('music', true, suggestion.data);
-        if (suggestion.type === 'captions') recordDecision('captions', true);
-
-        if (suggestion.executionData) performAction(suggestion.executionData);
-
-        removeSuggestion(suggestion.id);
-    };
-
-    const handleReject = (id) => {
-        const suggestion = suggestions.find(s => s.id === id);
-        if (suggestion) {
-            // 🧠 Memory: Record Rejection
-            if (suggestion.type === 'silence') recordDecision('silence', false);
-            if (suggestion.type === 'music') recordDecision('music', false);
-            if (suggestion.type === 'captions') recordDecision('captions', false);
-        }
-        removeSuggestion(id);
-    };
 
     // ... imports
     // ... imports removed
@@ -779,9 +673,8 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
     // The Brain used to re-interpret every typed command with its own separate
     // GPT-4o call (see git history) — a second, independent guess at the same
     // input that could disagree with the real pipeline below, and whose
-    // "execution" never actually touched the timeline. It's now advisory-only:
-    // it observes project state via analyzeProject() and surfaces suggestions/
-    // warnings in BrainPanel. It no longer parses raw user text.
+    // "execution" never actually touched the timeline. It now reports completed
+    // analysis in ROKA's chat and keeps only its processing cue in BrainPanel.
     const {
         analyzeProject,
         sendFeedback:   brainSendFeedback,
@@ -842,7 +735,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
         return undefined;
     }, [editingStyle, projectId, scheduleEditAnalysis]);
 
-    // Advisory trigger: analyze when a new asset finishes uploading ("asset_added").
+    // Analyze when a new asset finishes uploading ("asset_added").
     // Tracks the count of non-proxying assets so it only fires once per new asset,
     // not on every proxy-progress re-render. Seeded with the CURRENT count (not 0)
     // so re-opening a project that already has clips doesn't immediately double-fire
@@ -885,14 +778,12 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
             const r = out?.response || {};
             const spoke = !!(r.message || r.insight || (r.suggestions || []).length || (r.warnings || []).length);
             if (!spoke) {
-                const vids = (st.assets || []).filter(a => (a.type || '').toLowerCase().includes('video'));
-                if (vids.length > 1) {
-                    const fmt = s => `${Math.floor(s / 60)}:${Math.floor(s % 60).toString().padStart(2, '0')}`;
+                const mediaCount = (st.assets || []).filter(a => ['video', 'image'].includes((a.type || '').toLowerCase()) && !a.assistantReference).length;
+                if (mediaCount > 0) {
                     addLog({
                         id: 'bin-ready-' + Date.now(),
-                        type: 'info',
-                        message: t('assistant.clipsReadyHeader', { count: vids.length }) + '\n' +
-                            vids.map(a => `  — ${a.name} (${fmt(a.duration || a.sourceDuration || 0)})`).join('\n'),
+                        type: 'assistant',
+                        message: t('assistant.analysisFallbackBrief'),
                         timestamp: new Date().toLocaleTimeString(),
                     });
                 }
@@ -902,9 +793,9 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
         return () => {
             if (assetSettleTimerRef.current) clearTimeout(assetSettleTimerRef.current);
         };
-    }, [assets, projectId, analyzeProject]);
+    }, [assets, projectId, analyzeProject, t]);
 
-    // Advisory trigger: re-analyze after edits settle. Auto runs can record
+    // Re-analyze after edits settle. Auto runs can record
     // several successful operations; scheduleEditAnalysis coalesces the burst
     // into one request using the latest edit ledger and timeline.
     const editCount = useTimelineStore(s => (s.editHistory || []).length);
@@ -937,34 +828,20 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
         return () => { offTimeline(); offAI(); };
     }, [t]);
 
-    // Push each NEW Brain advisory into the chronological feed.
-    // BrainPanel used to be a fixed element rendered after the feed, so its card
-    // always appeared below everything regardless of when the advice was
-    // produced. Emitting it as a feed item timestamps it in place.
+    // Send one concise ROKA chat reply for each completed analysis.
     const lastBrainKeyRef = useRef(null);
     useEffect(() => {
         if (!brainLastResponse) return;
         const r = brainLastResponse.response || {};
-
-        // DirectorIntelligence turns the raw project/story maps into ranked,
-        // verified-executable proposals (server/brain/ProjectIntelligence.js +
-        // StoryIntelligence.js already derived these — this was previously the
-        // dead end: the maps reached the client via useBrain but nothing ever
-        // called buildProposals() on them, so two real GPT-4o analyses were
-        // computed on every advisory call and then thrown away). Pure and
-        // synchronous — safe to run on every render of this effect.
-        const directorProposals = buildProposals({
-            storyMap:   brainLastResponse.storyMap   || null,
-            projectMap: brainLastResponse.projectMap || null,
-            // R91: no "move the hook to the front" for vlog / interview / podcast.
-            editingStyle: useTimelineStore.getState().editingStyle || null,
-        });
-
-        const hasContent = !!(
-            r.message || r.insight || (r.suggestions || []).length || (r.warnings || []).length
-            || directorProposals.proposals.length
-        );
-        if (!hasContent) return;
+        const candidates = [r.message, r.insight, r.summary, r.suggestions?.[0], r.warnings?.[0]]
+            .map(value => {
+                const text = typeof value === 'string' ? value : value?.reason || value?.message || value?.text || value?.label;
+                return typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
+            })
+            .filter(Boolean);
+        const fullBrief = [...new Set(candidates)].slice(0, 2).join(' ');
+        const brief = fullBrief.length > 320 ? `${fullBrief.slice(0, 317).trimEnd()}…` : fullBrief;
+        if (!brief) return;
 
         // De-dupe unrelated re-renders, not completed analyses. Text and
         // proposal IDs can be identical across valid re-analyses, so use the
@@ -972,17 +849,18 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
         const key = brainLastResponse.responseRevision != null
             ? `${projectId || ''}:${brainLastResponse.responseRevision}`
             : brainLastResponse.sessionId
-                ? `${projectId || ''}:${brainLastResponse.sessionId}:${r.message || ''}:${directorProposals.proposals.map(p => p.id).join(',')}`
-                : `${projectId || ''}:${r.message || ''}|${(r.suggestions || []).map(s => s.type || s.text || s.label).join(',')}|${directorProposals.proposals.map(p => p.id).join(',')}`;
+                ? `${projectId || ''}:${brainLastResponse.sessionId}:${brief}`
+                : `${projectId || ''}:${brief}`;
         if (lastBrainKeyRef.current === key) return;
         lastBrainKeyRef.current = key;
 
-        addSuggestion({
-            id:   'brain-' + Date.now(),
-            type: 'brain_advisory',
-            data: { ...brainLastResponse, directorProposals },
+        addLog({
+            id: `brain-brief-${Date.now()}`,
+            type: 'assistant',
+            message: brief,
+            timestamp: new Date().toLocaleTimeString(),
         });
-    }, [brainLastResponse, addSuggestion]);
+    }, [brainLastResponse, projectId, addLog]);
 
     // --- Command Handling Logic ---
     const inputRef = useRef(null);
@@ -1193,47 +1071,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
                     </div>
                 )}
 
-                {/* Unified chronological stream.
-                    Logs and suggestions used to be rendered as two sequential
-                    blocks, so EVERY suggestion/brain card appeared below the whole
-                    conversation no matter when it was actually produced — a card
-                    generated before three later messages still sat under them.
-                    Both collections are stamped with a monotonic `_seq` in
-                    useAIStore, so interleaving them restores real chronology. */}
-                {visibleFeedItems.map(item => (
-                    item._kind === 'log' ? (
-                        <LogItem key={item.id} log={item} />
-                    ) : item.type === 'brain_advisory' ? (
-                        <BrainPanel
-                            key={item.id}
-                            brainOutput={item.data}
-                            isProcessing={false}
-                            onSendCommand={handleBrainCommand}
-                            onSendFeedback={brainSendFeedback}
-                        />
-                    ) : item.type === 'agent_plan' ? (
-                        <AgentPlanCard
-                            key={item.id}
-                            suggestion={item}
-                            onAccept={handleAccept}
-                            onReject={removeSuggestion}
-                        />
-                    ) : item.type === 'next_actions' ? (
-                        <NextActionsCard
-                            key={item.id}
-                            suggestion={item}
-                            onAccept={handleAccept}
-                            onReject={removeSuggestion}
-                        />
-                    ) : (
-                        <SuggestionCard
-                            key={item.id}
-                            suggestion={item}
-                            onAccept={handleAccept}
-                            onReject={removeSuggestion}
-                        />
-                    )
-                ))}
+                {visibleFeedItems.map(item => <LogItem key={item.id} log={item} />)}
 
                 <RokaWorkJournal logs={logs} active={isAnalyzing} onCancel={cancelRun} />
 

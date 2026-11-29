@@ -1778,6 +1778,93 @@ section { padding: 96px 0; position: relative; }
 .shorts-panel-thumbnail { border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; background: #05070B; }
 .shorts-panel-platform { border-color: rgba(255, 255, 255, 0.12); border-radius: 7px; padding: 3px 6px; color: var(--fg); }
 .shorts-panel-export { min-height: 27px; padding: 0 9px; gap: 5px; font-size: 9px; }
+
+/* ROKA conversation cards: keep outcomes and caption controls in the chat,
+   while giving them the same restrained glass finish as the landing page. */
+.roka-chat-message {
+  width: fit-content;
+  max-width: 92%;
+  margin: 0 0 12px;
+  padding: 11px 14px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px 16px 16px 5px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.025));
+  box-shadow: 0 10px 30px -24px rgba(0, 229, 255, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+.roka-chat-message__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+  color: var(--ds-accent-highlight, var(--accent));
+  font-family: var(--f-mono);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.14em;
+}
+.roka-chat-message p { margin: 0; color: var(--fg); font: 400 13px/1.6 var(--f-sans); }
+.roka-action-card,
+.roka-caption-styles {
+  margin: 0 0 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 17px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.065), rgba(11, 14, 21, 0.9) 58%, rgba(138, 43, 226, 0.055));
+  box-shadow: 0 16px 36px -30px rgba(0, 229, 255, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+.roka-action-card--success { border-color: rgba(0, 229, 255, 0.22); }
+.roka-action-card__head { display: flex; align-items: center; gap: 8px; padding: 11px 13px; border-bottom: 1px solid rgba(255, 255, 255, 0.075); }
+.roka-action-card__icon { display: grid; width: 27px; height: 27px; flex: none; place-items: center; border: 1px solid rgba(0, 229, 255, 0.22); border-radius: 9px; background: rgba(0, 229, 255, 0.09); color: var(--ds-accent-highlight, var(--accent)); }
+.roka-action-card__eyebrow { color: var(--fg-2); font: 600 10px/1.2 var(--f-mono); letter-spacing: 0.1em; text-transform: uppercase; }
+.roka-action-card__count { margin-left: auto; color: var(--fg-3); font: 500 10px/1 var(--f-mono); }
+.roka-action-card__body { padding: 13px; }
+.roka-action-card__title { margin: 0; color: var(--fg); font: 650 13px/1.5 var(--f-sans); }
+.roka-action-card__description { margin: 5px 0 0; color: var(--fg-2); font: 400 12px/1.55 var(--f-sans); }
+.roka-action-card__quality { margin: 11px 0; padding: 9px 10px; border: 1px solid rgba(255, 255, 255, 0.075); border-radius: 11px; background: rgba(0, 0, 0, 0.24); }
+.roka-action-card__buttons { display: flex; gap: 8px; margin-top: 13px; }
+.roka-action-card__keep,
+.roka-action-card__undo,
+.roka-action-card__ok { min-height: 38px; padding: 0 14px; font-size: 12px; }
+.roka-action-card__keep { flex: 1; }
+.roka-action-card__undo { flex: 1; background: rgba(255, 255, 255, 0.035); }
+.roka-action-card__ok { min-height: 34px; }
+.roka-caption-styles { padding: 13px; }
+.roka-caption-styles__description { margin: -5px 0 12px 24px; color: var(--fg-3); font: 400 11px/1.5 var(--f-sans); }
+.roka-caption-styles__option { min-width: 96px !important; border-radius: 12px !important; }
+.roka-caption-styles__option > div { min-height: 100%; }
+.roka-caption-style-callout {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 11px;
+  min-height: 64px;
+  margin-bottom: 10px;
+  padding: 9px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 15px;
+  background: linear-gradient(115deg, rgba(0, 229, 255, 0.09), rgba(255, 255, 255, 0.035) 48%, rgba(138, 43, 226, 0.1));
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+.roka-caption-style-callout__icon { display: grid; width: 36px; height: 36px; flex: none; place-items: center; border: 1px solid rgba(0, 229, 255, 0.24); border-radius: 11px; background: rgba(0, 229, 255, 0.09); color: var(--ds-accent-highlight, var(--accent)); }
+.roka-caption-style-callout__copy { display: grid; flex: 1; gap: 3px; color: var(--fg); font: 650 13px/1.25 var(--f-sans); }
+.roka-caption-style-callout__copy small { color: var(--fg-3); font: 400 10.5px/1.35 var(--f-sans); }
+.roka-caption-style-callout > svg { color: var(--fg-3); }
+.mobile-roka-action-card { padding-bottom: 11px; }
+.mobile-roka-action-card .roka-action-card__title,
+.mobile-roka-action-card .roka-action-card__description { margin-right: 12px; margin-left: 12px; }
+.mobile-roka-action-card .roka-action-card__buttons { margin: 12px 12px 0; }
+.mobile-roka-chat-message { max-width: 94%; }
+.mobile-roka-chat-message .roka-chat-message__head svg { width: 14px; height: 14px; }
+@media (max-width: 520px) {
+  .roka-chat-message { max-width: 96%; }
+  .roka-chat-message p { font-size: 13.5px; }
+  .roka-action-card__keep,
+  .roka-action-card__undo,
+  .roka-action-card__ok { min-height: 42px; }
+}
 @media (max-width: 420px) {
   .shorts-panel-shell { margin: 8px 6px 10px; padding: 11px; }
   .shorts-panel-option-label { font-size: 10px; }
