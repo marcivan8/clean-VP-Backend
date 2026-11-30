@@ -280,6 +280,236 @@
   margin: 28px 0 20px !important;
 }
 
+/* Reusable editing skills in Your Style */
+.style-skills-section {
+  margin-top: 26px;
+  padding: 28px;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 26px;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgba(138,43,226,.13), transparent 34rem),
+    linear-gradient(145deg, rgba(255,255,255,.065), rgba(255,255,255,.025));
+  box-shadow: var(--ds-shadow-card), inset 0 1px rgba(255,255,255,.07);
+}
+
+.style-skills-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 22px;
+  margin-bottom: 24px;
+}
+
+.style-skills-header > div:first-child { min-width: 0; }
+.style-skills-header h2 { font-family: var(--f-display, inherit); }
+.style-skills-header .style-primary-button,
+.style-skills-header .style-secondary-button { flex: 0 0 auto; }
+
+.style-skills-group + .style-skills-group { margin-top: 26px; }
+
+.style-skills-group-title {
+  margin: 0 0 12px;
+  color: var(--fg-3, #8b8b98);
+  font: 600 11px var(--f-mono, monospace);
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+
+.style-skill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.style-skill-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 20px;
+  border: 1px solid rgba(255,255,255,.11);
+  border-radius: 20px;
+  background: rgba(8,10,16,.5);
+  box-shadow: inset 0 1px rgba(255,255,255,.045);
+  transition: transform .2s ease, border-color .2s ease, background .2s ease;
+}
+
+.style-skill-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(0,229,255,.3);
+  background: linear-gradient(145deg, rgba(0,229,255,.045), rgba(138,43,226,.055)), rgba(8,10,16,.58);
+}
+
+.style-skill-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.style-skill-icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 1px solid rgba(0,229,255,.24);
+  border-radius: 12px;
+  background: rgba(0,229,255,.08);
+  color: var(--accent-2, #00e5ff);
+}
+
+.style-skill-state {
+  padding: 6px 9px;
+  border: 1px solid rgba(255,255,255,.11);
+  border-radius: 999px;
+  color: var(--fg-3, #9299a6);
+  font: 600 10px var(--f-mono, monospace);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.style-skill-state.is-active {
+  border-color: rgba(0,229,255,.24);
+  background: rgba(0,229,255,.08);
+  color: var(--accent-2, #00e5ff);
+}
+
+.style-skill-card h3 {
+  margin: 16px 0 7px;
+  color: var(--fg, #f0f0f5);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+}
+
+.style-skill-card > p {
+  min-height: 42px;
+  margin: 0 0 14px;
+  color: var(--fg-3, #9aa1ad);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.style-skill-card details {
+  margin-bottom: 18px;
+  color: var(--fg-2, #c0c5ce);
+  font-size: 12px;
+}
+
+.style-skill-card summary { cursor: pointer; color: var(--accent-2, #00e5ff); }
+.style-skill-instructions {
+  max-height: 150px;
+  overflow: auto;
+  margin-top: 10px;
+  padding: 11px 12px;
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 12px;
+  background: rgba(0,0,0,.2);
+  color: var(--fg-3, #a2a8b2);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.style-skill-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: auto;
+}
+
+.style-skill-actions button,
+.style-skills-header button {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font: 600 12px var(--f-sans, system-ui, sans-serif);
+  cursor: pointer;
+}
+
+.style-skill-actions .style-primary-button,
+.style-skills-header .style-primary-button {
+  border: 1px solid #fff;
+  background: #f5f7fb;
+  color: #090b10;
+  box-shadow: 0 7px 20px rgba(0,0,0,.2), inset 0 1px rgba(255,255,255,.9);
+}
+
+.style-skill-actions .style-secondary-button,
+.style-skills-header .style-secondary-button {
+  border: 1px solid rgba(255,255,255,.15);
+  background: rgba(255,255,255,.055);
+  color: var(--fg, #f0f0f5);
+}
+
+.style-skill-actions .style-icon-button {
+  width: 42px;
+  min-width: 42px;
+  padding: 0;
+  border: 1px solid rgba(255,255,255,.12);
+  background: rgba(255,255,255,.035);
+  color: var(--fg-3, #a0a5af);
+}
+
+.style-skill-actions button:disabled { cursor: progress; opacity: .55; }
+.style-skill-error {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255,110,130,.28);
+  border-radius: 14px;
+  background: rgba(255,80,100,.08);
+  color: #ff9aa9;
+  font-size: 13px;
+}
+
+.style-create-skill {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+  margin-top: 22px;
+  padding: 22px;
+  border: 1px solid rgba(0,229,255,.2);
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(0,229,255,.055), rgba(138,43,226,.07));
+}
+
+.style-create-skill > div:first-child,
+.style-create-skill label:last-of-type,
+.style-create-skill .style-skill-actions { grid-column: 1 / -1; }
+.style-create-skill label { display: grid; gap: 8px; color: var(--fg-2, #c0c5ce); font-size: 12px; font-weight: 600; }
+.style-create-skill label span { color: var(--fg-3, #8b8b98); font-weight: 400; }
+.style-create-skill input,
+.style-create-skill textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid rgba(255,255,255,.13);
+  border-radius: 12px;
+  outline: none;
+  background: rgba(5,7,12,.58);
+  color: var(--fg, #f0f0f5);
+  font: 400 13px/1.55 var(--f-sans, system-ui, sans-serif);
+}
+.style-create-skill input:focus,
+.style-create-skill textarea:focus { border-color: rgba(0,229,255,.55); box-shadow: 0 0 0 3px rgba(0,229,255,.09); }
+.style-create-skill textarea { resize: vertical; }
+
+@media (max-width: 700px) {
+  .style-skills-section { padding: 20px 16px; border-radius: 20px; }
+  .style-skills-header { align-items: flex-start; flex-direction: column; gap: 16px; }
+  .style-skills-header > div:last-child { width: 100%; }
+  .style-skills-header button { flex: 1 1 auto !important; }
+  .style-skill-grid { grid-template-columns: 1fr; }
+  .style-skill-card > p { min-height: 0; }
+  .style-create-skill { grid-template-columns: 1fr; padding: 18px 14px; }
+  .style-create-skill > div:first-child,
+  .style-create-skill label,
+  .style-create-skill .style-skill-actions { grid-column: 1; }
+  .style-skill-actions button { min-width: 0; padding: 0 12px; }
+}
+
 @media (max-width: 700px) {
   .style-hero {
     align-items: flex-start;

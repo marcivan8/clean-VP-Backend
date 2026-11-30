@@ -24,7 +24,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { authFetch } from '../utils/authFetch.js';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Check, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { cacheActiveEditingSkills } from '../agent/EditingSkills.js';
 import './workspace-pages.css';
 
 // Same "back to projects" control as the Planner, on every state of the page.
@@ -222,6 +223,13 @@ export default function UserStylePage() {
     const [resetting, setResetting] = useState(false);
     const [resetDone, setResetDone] = useState(false);
     const [exporting, setExporting] = useState(false);
+    const [skillCatalog, setSkillCatalog] = useState([]);
+    const [installedSkills, setInstalledSkills] = useState([]);
+    const [skillsLoading, setSkillsLoading] = useState(true);
+    const [skillsError, setSkillsError] = useState(null);
+    const [savingSkill, setSavingSkill] = useState(null);
+    const [showCreateSkill, setShowCreateSkill] = useState(false);
+    const [skillForm, setSkillForm] = useState({ name: '', summary: '', instructions: '' });
 
     const loadProfile = useCallback(async () => {
         setLoading(true);
@@ -238,7 +246,119 @@ export default function UserStylePage() {
         }
     }, []);
 
-    useEffect(() => { loadProfile(); }, [loadProfile]);
+    const loadSkills = useCallback(async () => {
+        setSkillsLoading(true);
+        setSkillsError(null);
+        try {
+            const response = await authFetch('/api/brain/skills');
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Could not load editing skills.');
+            setSkillCatalog(Array.isArray(data.catalog) ? data.catalog : []);
+            setInstalledSkills(Array.isArray(data.installed) ? data.installed : []);
+            cacheActiveEditingSkills(data.active || []);
+        } catch (err) {
+            setSkillsError(err.message);
+        } finally {
+            setSkillsLoading(false);
+        }
+    }, []);
+
+    useEffect(() => { loadProfile(); loadSkills(); }, [loadProfile, loadSkills]);
+
+    const refreshSkills = useCallback(async () => {
+        const response = await authFetch('/api/brain/skills');
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not update editing skills.');
+        setSkillCatalog(Array.isArray(data.catalog) ? data.catalog : []);
+        setInstalledSkills(Array.isArray(data.installed) ? data.installed : []);
+        cacheActiveEditingSkills(data.active || []);
+    }, []);
+
+    const installSkill = useCallback(async (skillKey) => {
+        setSavingSkill(skillKey);
+        setSkillsError(null);
+        try {
+            const response = await authFetch('/api/brain/skills/install', {
+                method: 'POST',
+                body: JSON.stringify({ skillKey }),
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Could not install this skill.');
+            await refreshSkills();
+        } catch (err) {
+            setSkillsError(err.message);
+        } finally {
+            setSavingSkill(null);
+        }
+    }, [refreshSkills]);
+
+    const toggleSkill = useCallback(async (skill) => {
+        setSavingSkill(skill.skillKey);
+        setSkillsError(null);
+        try {
+            const response = await authFetch(`/api/brain/skills/${encodeURIComponent(skill.skillKey)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ active: !skill.active }),
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Could not update this skill.');
+            await refreshSkills();
+        } catch (err) {
+            setSkillsError(err.message);
+        } finally {
+            setSavingSkill(null);
+        }
+    }, [refreshSkills]);
+
+    const uninstallSkill = useCallback(async (skill) => {
+        setSavingSkill(skill.skillKey);
+        setSkillsError(null);
+        try {
+            const response = await authFetch(`/api/brain/skills/${encodeURIComponent(skill.skillKey)}`, { method: 'DELETE' });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Could not uninstall this skill.');
+            await refreshSkills();
+        } catch (err) {
+            setSkillsError(err.message);
+        } finally {
+            setSavingSkill(null);
+        }
+    }, [refreshSkills]);
+
+    const createSkill = useCallback(async (event) => {
+        event.preventDefault();
+        setSavingSkill('create');
+        setSkillsError(null);
+        try {
+            const response = await authFetch('/api/brain/skills/custom', {
+                method: 'POST',
+                body: JSON.stringify(skillForm),
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Could not create this skill.');
+            setSkillForm({ name: '', summary: '', instructions: '' });
+            setShowCreateSkill(false);
+            await refreshSkills();
+        } catch (err) {
+            setSkillsError(err.message);
+        } finally {
+            setSavingSkill(null);
+        }
+    }, [refreshSkills, skillForm]);
+
+    const startSkillFromHabits = useCallback(() => {
+        const habits = [];
+        if (profile?.patterns?.removeSilences) habits.push('When cleaning up a video, remove only verified dead air and filler while preserving meaningful pauses and complete words.');
+        if (profile?.patterns?.addsCaptions) habits.push('When captions are relevant, keep them faithful to the transcript, readable, and safely inside the frame.');
+        if (profile?.patterns?.addsMusic) habits.push('When music supports the edit, choose a restrained bed that does not compete with speech.');
+        if (profile?.commonWorkflow?.length) habits.push(`My commonly used edit operations are ${profile.commonWorkflow.map(workflowLabel).join(', ')}. Prefer these only when they fit the current request and footage.`);
+        setSkillForm({
+            name: 'My editing defaults',
+            summary: 'A reusable ROKA skill based on my editing history.',
+            instructions: habits.join('\n\n') || 'Use my established editing preferences when relevant, while following the current request and evidence from the footage.',
+        });
+        setShowCreateSkill(true);
+    }, [profile]);
 
     const handleReset = useCallback(async () => {
         if (!window.confirm('This will permanently delete your learned style data. Your projects will not be affected. Continue?')) return;
@@ -305,19 +425,6 @@ export default function UserStylePage() {
         );
     }
 
-    if (error) {
-        return (
-            <div className="vibed-style-page" style={S.page}>
-                <div style={S.inner}>
-                    <div style={S.accentBar} />
-                    <BackToProjects />
-                    <h1 style={S.heading}>Your Style</h1>
-                    <div style={{ ...S.emptyState, color: '#ff8faa' }}>{error}</div>
-                </div>
-            </div>
-        );
-    }
-
     const hasData = profile?.dataAvailable;
 
     return (
@@ -338,6 +445,8 @@ export default function UserStylePage() {
                     </div>
                     <div className="style-learning-badge"><span /> {hasData ? 'Personalization active' : 'Learning from your edits'}</div>
                 </header>
+
+                {error && <div role="alert" className="style-skill-error">{error} You can still manage your ROKA skills below.</div>}
 
                 {!hasData ? (
                     <div className="style-empty-card" style={{ ...S.card, ...S.emptyState }}>
@@ -449,6 +558,125 @@ export default function UserStylePage() {
                         )}
                     </div>
                 )}
+
+                <section className="style-skills-section" aria-labelledby="editing-skills-title">
+                    <header className="style-skills-header">
+                        <div>
+                            <div style={S.cardTitle}>ROKA skills</div>
+                            <h2 id="editing-skills-title" style={{ margin: '0 0 8px', fontSize: 26, letterSpacing: '-0.025em', color: 'var(--fg, #f0f0f5)' }}>
+                                Editing habits that travel with you
+                            </h2>
+                            <p style={{ margin: 0, color: 'var(--fg-3, #8b8b98)', lineHeight: 1.6, maxWidth: 700 }}>
+                                Install a skill or write your own. Enabled skills guide ROKA’s planning across projects; your request and the footage always come first.
+                            </p>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            {hasData && (
+                                <button type="button" className="style-secondary-button" onClick={startSkillFromHabits}>
+                                    <Sparkles size={15} /> Build from my habits
+                                </button>
+                            )}
+                            <button type="button" className="style-primary-button" onClick={() => { setSkillForm({ name: '', summary: '', instructions: '' }); setShowCreateSkill(value => !value); }}>
+                                <Plus size={16} /> Create a skill
+                            </button>
+                        </div>
+                    </header>
+
+                    {skillsError && <div role="alert" className="style-skill-error">{skillsError}</div>}
+                    {skillsLoading ? (
+                        <div style={{ ...S.emptyState, padding: 20 }}>Loading your skill library…</div>
+                    ) : (
+                        <>
+                            {installedSkills.length > 0 && (
+                                <div className="style-skills-group">
+                                    <div className="style-skills-group-title">Installed · {installedSkills.length}</div>
+                                    <div className="style-skill-grid">
+                                        {installedSkills.map(skill => (
+                                            <article className="style-skill-card" key={skill.skillKey}>
+                                                <div className="style-skill-card-top">
+                                                    <div className="style-skill-icon"><Sparkles size={18} /></div>
+                                                    <span className={`style-skill-state ${skill.active ? 'is-active' : ''}`}>
+                                                        {skill.active ? 'Enabled' : 'Paused'}
+                                                    </span>
+                                                </div>
+                                                <h3>{skill.name}</h3>
+                                                <p>{skill.summary || 'Custom editing instructions for ROKA.'}</p>
+                                                <details>
+                                                    <summary>View instructions</summary>
+                                                    <div className="style-skill-instructions">{skill.instructions}</div>
+                                                </details>
+                                                <div className="style-skill-actions">
+                                                    <button type="button" className={skill.active ? 'style-secondary-button' : 'style-primary-button'} disabled={savingSkill === skill.skillKey} onClick={() => toggleSkill(skill)}>
+                                                        {skill.active ? 'Pause skill' : <><Check size={15} /> Enable skill</>}
+                                                    </button>
+                                                    <button type="button" className="style-icon-button" aria-label={`Uninstall ${skill.name}`} title="Uninstall skill" disabled={savingSkill === skill.skillKey} onClick={() => uninstallSkill(skill)}>
+                                                        <Trash2 size={16} />
+                                                    </button>
+                                                </div>
+                                            </article>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            {skillCatalog.filter(skill => !skill.installed).length > 0 && (
+                                <div className="style-skills-group">
+                                    <div className="style-skills-group-title">Skill library</div>
+                                    <div className="style-skill-grid">
+                                        {skillCatalog.filter(skill => !skill.installed).map(skill => (
+                                            <article className="style-skill-card" key={skill.skillKey}>
+                                                <div className="style-skill-card-top">
+                                                    <div className="style-skill-icon"><Sparkles size={18} /></div>
+                                                    <span className="style-skill-state">VIBED skill</span>
+                                                </div>
+                                                <h3>{skill.name}</h3>
+                                                <p>{skill.summary}</p>
+                                                <details>
+                                                    <summary>What this skill guides</summary>
+                                                    <div className="style-skill-instructions">{skill.instructions}</div>
+                                                </details>
+                                                <div className="style-skill-actions">
+                                                    <button type="button" className="style-primary-button" disabled={savingSkill === skill.skillKey} onClick={() => installSkill(skill.skillKey)}>
+                                                        <Plus size={15} /> {savingSkill === skill.skillKey ? 'Installing…' : 'Install skill'}
+                                                    </button>
+                                                </div>
+                                            </article>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </>
+                    )}
+
+                    {showCreateSkill && (
+                        <form className="style-create-skill" onSubmit={createSkill}>
+                            <div>
+                                <div style={S.cardTitle}>New custom skill</div>
+                                <p style={{ margin: '-8px 0 18px', color: 'var(--fg-3, #8b8b98)', fontSize: 13, lineHeight: 1.5 }}>
+                                    Describe a repeatable editing preference. ROKA will use it as guidance, not as a replacement for your request.
+                                </p>
+                            </div>
+                            <label>
+                                Skill name
+                                <input required maxLength={60} value={skillForm.name} onChange={event => setSkillForm(form => ({ ...form, name: event.target.value }))} placeholder="e.g. Founder interview style" />
+                            </label>
+                            <label>
+                                Short description
+                                <input maxLength={180} value={skillForm.summary} onChange={event => setSkillForm(form => ({ ...form, summary: event.target.value }))} placeholder="When should ROKA use this?" />
+                            </label>
+                            <label>
+                                Editing instructions <span>{skillForm.instructions.length}/1600</span>
+                                <textarea required maxLength={1600} rows={5} value={skillForm.instructions} onChange={event => setSkillForm(form => ({ ...form, instructions: event.target.value }))} placeholder="Tell ROKA what to preserve, what to prioritize, and what to avoid…" />
+                            </label>
+                            <div className="style-skill-actions">
+                                <button type="button" className="style-secondary-button" onClick={() => setShowCreateSkill(false)}>Cancel</button>
+                                <button type="submit" className="style-primary-button" disabled={savingSkill === 'create' || !skillForm.name.trim() || !skillForm.instructions.trim()}>
+                                    <Check size={15} /> {savingSkill === 'create' ? 'Creating…' : 'Create and enable'}
+                                </button>
+                            </div>
+                        </form>
+                    )}
+                </section>
 
                 {/* ── Controls ──────────────────────────────────────────────── */}
                 <div className="style-settings-divider" style={S.divider} />

@@ -6,6 +6,7 @@ const { analyzeStructure } = require('../viralEngine/structure.js');
 // R91 — editing styles accepted in ProjectContext.editingStyle (client: agent/EditingStyles.js).
 const { EDITING_STYLE_IDS } = require('../server/brain/editingStyles');
 const { buildAssetInventoryText } = require('../server/brain/EditorialBrain');
+const { buildDesignCraftSkill, buildDesignCriticSkill } = require('../server/knowledge/engineCraftSkills');
 
 const openai = getAIClient();
 
@@ -2741,7 +2742,7 @@ const DESIGN_RULES = `Design principles:
 - Layer types you may create: "rect", "ellipse", "star", "line", "badge", "text". Reuse components and icons from the catalog instead of drawing them from shapes.
 - Images: only reuse an image from "Media" by its mediaId; never invent images or urls.`;
 
-function designCopilotPrompt({ format, layers, selectedLayerId, brandKit, catalog, media, mode, sourceFrameContext }) {
+function designCopilotPrompt({ format, layers, selectedLayerId, brandKit, catalog, media, mode, sourceFrameContext, brief }) {
     const W = Number(format?.w) || 1280, H = Number(format?.h) || 720;
     return `You are VIBED Design Studio's AI art director. You turn a request into canvas operations.
 Canvas: ${W}x${H} px. Coordinates are pixels from the top-left. ${mode === 'build' ? 'The user wants a COMPLETE design: build the whole composition (background, headline, supporting text, accents, components or icons), typically 5 to 20 layers. Replace placeholder layers rather than piling on top of them.' : 'Make the change the user asks for. When a layer is selected and the request is about it, update that layer instead of adding one.'}
@@ -2754,6 +2755,7 @@ ${JSON.stringify(catalog || [])}
 Media (images the user uploaded): ${JSON.stringify(media || [])}
 ${sourceFrameContext ? `User-owned source frame selected from the active edit: ${String(sourceFrameContext).slice(0, 1200)}. Use this source image as a key visual when relevant; preserve the depicted person's identity and do not invent a replacement image.` : ''}
 ${DESIGN_RULES}
+${buildDesignCraftSkill({ format, brief, brandKit, mode })}
 Reply with JSON only:
 {
   "message": "one sentence saying what you designed or changed",
@@ -2781,6 +2783,7 @@ const designCopilotHandler = async (req, res) => {
             // Ids and names only: uploads are data: URLs, far too large for a prompt.
             media: (Array.isArray(media) ? media : []).slice(0, 20).map(m => ({ id: String(m?.id || '').slice(0, 80), name: String(m?.name || '').slice(0, 60) })).filter(m => m.id),
             sourceFrameContext,
+            brief: prompt,
             mode: mode === 'build' ? 'build' : 'edit',
         });
         const result = await callDesignModel(system, `Request: "${prompt.slice(0, 4000)}"`, { maxTokens: mode === 'build' ? 3500 : 1800, temperature: 0.3 });
@@ -2870,7 +2873,7 @@ const designReviewHandler = async (req, res) => {
         const completion = await vision.client.chat.completions.create({
             model: vision.model,
             messages: [{ role: 'user', content: [
-                { type: 'text', text: `You are a demanding senior art director reviewing an actual rendered marketing design, not its source code. Brief: ${JSON.stringify(String(brief).slice(0, 1200))}. Artboard: ${W}x${H}. Layer inventory (context only): ${JSON.stringify(layerSummary)}. Score only visible qualities: hierarchy, composition/balance, typography and phone-size legibility, contrast, spacing/safe area, brand coherence, image/copy integration, and unnecessary decoration. Compare to professional editorial/brand work, not generic AI template output. Report concrete visible defects only; do not invent invisible problems. Return JSON only: {"score":0-100,"summary":"one sentence","findings":[{"severity":"high|medium|low","area":"hierarchy|composition|type|contrast|spacing|brand|imagery|restraint","issue":"specific visible issue","fix":"specific actionable correction"}]}. Maximum 5 findings. If no material changes are needed, return an empty findings array.` },
+                { type: 'text', text: `You are a demanding senior art director reviewing an actual rendered marketing design, not its source code. Brief: ${JSON.stringify(String(brief).slice(0, 1200))}. Artboard: ${W}x${H}. Layer inventory (context only): ${JSON.stringify(layerSummary)}. ${buildDesignCriticSkill({ brief, format: { w: W, h: H } })} Score only visible qualities: hierarchy, composition/balance, typography and phone-size legibility, contrast, spacing/safe area, brand coherence, image/copy integration, and unnecessary decoration. Compare to professional editorial/brand work, not generic AI template output. Report concrete visible defects only; do not invent invisible problems. Return JSON only: {"score":0-100,"summary":"one sentence","findings":[{"severity":"high|medium|low","area":"hierarchy|composition|type|contrast|spacing|brand|imagery|restraint","issue":"specific visible issue","fix":"specific actionable correction"}]}. Maximum 5 findings. If no material changes are needed, return an empty findings array.` },
                 { type: 'image_url', image_url: { url: preview, detail: 'high' } },
             ] }],
             response_format: { type: 'json_object' },
@@ -2910,6 +2913,7 @@ Brief: ${JSON.stringify(String(brief || '').slice(0, 600))}
 Layers (back to front):
 ${JSON.stringify(summary)}
 ${DESIGN_RULES}
+${buildDesignCraftSkill({ format, brief, brandKit, mode: 'edit' })}
 Each direction changes the layers by id with "patches": colours (fill, stroke), typography (fontFamily, fontSize, fontWeight, textTransform, letterSpacing, lineHeight, textAlign), layout (x, y, w, h, rotation), opacity, cornerRadius, and may tighten the copy ("text"). Do not invent layer ids. Make the four directions genuinely different from each other and from the current design (for example: bold high-contrast, editorial serif, minimal, vibrant).
 Reply with JSON only:
 { "variations": [ { "title": "2-4 words", "style": "one short label", "patches": { "<layer id>": { "fill": "#111111", "fontFamily": "Anton" } } } ] }`;

@@ -48,3 +48,13 @@ render-worker/revideo/dist
 # Agent & IDE local configurations
 .agents/
 .codex/
+
+# Ship the VIBED craft skills that are injected into production engine prompts.
+!.agents/
+.agents/*
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/vibed-motion-craft/
+!.agents/skills/vibed-motion-craft/SKILL.md
+!.agents/skills/vibed-design-craft/
+!.agents/skills/vibed-design-craft/SKILL.md

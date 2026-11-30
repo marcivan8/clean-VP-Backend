@@ -5,12 +5,14 @@ import { buildTimelineSourceMap } from '../timeline/targetRangeResolver.js';
 import { buildAssetManifest, manifestSummary } from './AssetManifest.js';
 import { buildStyleReferencePlan } from '../motion/StyleReferenceAdapter.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
+import { readActiveEditingSkills, activeSkillContext } from './EditingSkills.js';
 
 export class ContextGenerator {
     static getTimelineContext() {
         const state = useTimelineStore.getState();
         const { tracks, duration, currentTime, aspectRatio, beatMarkers, activeClipId, selectedClipIds, selectedTimelineRange, targetFindings, assetTargetFindings, assets } = state;
         const editingStyle = styleContext(state.editingStyle, state.editingMode);
+        const activeEditingSkills = readActiveEditingSkills();
 
         // Build clips array for local parsing
         const clips = [];
@@ -35,6 +37,8 @@ export class ContextGenerator {
         displayStr += `- Current Playhead: ${currentTime.toFixed(2)}s\n`;
         displayStr += `- Tracks: ${tracks.length}\n`;
         if (editingStyle) displayStr += `- Editing style: ${editingStyle.id}; mode: ${editingStyle.mode}. Explicit user instructions override style defaults; use the style only for choices the user left open.\n`;
+        const skillsPrompt = activeSkillContext(activeEditingSkills);
+        if (skillsPrompt) displayStr += `\n${skillsPrompt}\n`;
         const assetManifest = buildAssetManifest(assets);
         const editableAssets = assetManifest.filter(asset => asset.editable);
         const styleReferenceAssets = (assets || []).filter(asset => isReferenceAsset(asset)
@@ -118,6 +122,7 @@ export class ContextGenerator {
             selectedClipIds: Array.isArray(selectedClipIds) ? selectedClipIds : [],
             selectedTimelineRange: selectedTimelineRange || null,
             editingStyle,
+            activeEditingSkills,
             referenceStyle,
             referenceAnalysisStatus,
             instructionPriority: 'Explicit user instructions override style defaults; style guidance fills only unspecified choices.',
@@ -246,6 +251,7 @@ export class ContextGenerator {
                 // R91: the editing style picked under the chat box. Follow its
                 // guidance for anything the request leaves open.
                 editingStyle: styleContext(state.editingStyle, state.editingMode),
+                activeEditingSkills: readActiveEditingSkills(),
             },
             TimelineState: {
                 totalTimelineDuration: duration,

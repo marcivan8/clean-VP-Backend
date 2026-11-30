@@ -27,7 +27,9 @@
 'use strict';
 
 const express = require('express');
+const { randomUUID } = require('crypto');
 const { sanitizeEditingStyle, sanitizeEditingMode, platformForStyle } = require('../brain/editingStyles');
+const { EDITING_SKILLS, MAX_SKILL_INSTRUCTIONS, normalizeSkill } = require('../brain/EditingSkills');
 const router  = express.Router();
 
 const { authenticateUser }      = require('../../middleware/auth');
@@ -51,6 +53,152 @@ const profileEngine  = new UserProfileEngine();
 const mediaIntel     = new MediaIntelligencePipeline();
 const projectIntel   = new ProjectIntelligence();
 const storyIntel     = new StoryIntelligence();
+
+async function loadActiveEditingSkills(userId) {
+    try {
+        const { data, error } = await supabaseAdmin
+            .from('user_editing_skills')
+            .select('skill_key, name, summary, instructions, source, is_active')
+            .eq('user_id', userId)
+            .eq('is_active', true)
+            .order('created_at', { ascending: true })
+            .limit(12);
+        if (error) throw error;
+        return (data || []).map(normalizeSkill).filter(Boolean);
+    } catch (err) {
+        // Keep editing and advisory flows available before/while the additive
+        // migration is deployed; the Style page still reports its own error.
+        if (err?.code !== '42P01' && err?.code !== 'PGRST205') {
+            console.warn('[brainRoutes] active editing skills unavailable:', err.message);
+        }
+        return [];
+    }
+}
+
+router.get('/skills', authenticateUser, async (req, res) => {
+    try {
+        const { data, error } = await supabaseAdmin
+            .from('user_editing_skills')
+            .select('skill_key, name, summary, instructions, source, is_active, created_at')
+            .eq('user_id', req.user.id)
+            .order('created_at', { ascending: true });
+        if (error) throw error;
+        const installed = (data || []).map(normalizeSkill).filter(Boolean);
+        const installedByKey = new Map(installed.map(skill => [skill.skillKey, skill]));
+        const catalog = EDITING_SKILLS.map(skill => ({
+            ...skill,
+            source: 'built_in',
+            installed: installedByKey.has(skill.skillKey),
+            active: installedByKey.get(skill.skillKey)?.active === true,
+        }));
+        return res.json({ catalog, installed, active: installed.filter(skill => skill.active) });
+    } catch (err) {
+        console.error('[brainRoutes] GET /skills error:', err.message);
+        return res.status(500).json({ error: 'Could not load editing skills.' });
+    }
+});
+
+router.post('/skills/install', authenticateUser, async (req, res) => {
+    const skillKey = String(req.body?.skillKey || '').trim();
+    const definition = EDITING_SKILLS.find(skill => skill.skillKey === skillKey);
+    if (!definition) return res.status(400).json({ error: 'Choose a skill from the library.' });
+    try {
+        const { data, error } = await supabaseAdmin
+            .from('user_editing_skills')
+            .upsert({
+                user_id: req.user.id,
+                skill_key: definition.skillKey,
+                name: definition.name,
+                summary: definition.summary,
+                instructions: definition.instructions,
+                source: 'built_in',
+                is_active: true,
+                updated_at: new Date().toISOString(),
+            }, { onConflict: 'user_id,skill_key' })
+            .select('skill_key, name, summary, instructions, source, is_active')
+            .single();
+        if (error) throw error;
+        return res.json({ skill: normalizeSkill(data) });
+    } catch (err) {
+        console.error('[brainRoutes] POST /skills/install error:', err.message);
+        return res.status(500).json({ error: 'Could not install this skill.' });
+    }
+});
+
+router.post('/skills/custom', authenticateUser, async (req, res) => {
+    const name = String(req.body?.name || '').trim();
+    const summary = String(req.body?.summary || '').trim();
+    const instructions = String(req.body?.instructions || '').trim();
+    if (!name || name.length > 60) return res.status(400).json({ error: 'Skill name must be 1–60 characters.' });
+    if (summary.length > 180) return res.status(400).json({ error: 'Skill summary must be 180 characters or fewer.' });
+    if (!instructions || instructions.length > MAX_SKILL_INSTRUCTIONS) {
+        return res.status(400).json({ error: `Instructions must be 1–${MAX_SKILL_INSTRUCTIONS} characters.` });
+    }
+    try {
+        const { count, error: countError } = await supabaseAdmin
+            .from('user_editing_skills')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', req.user.id);
+        if (countError) throw countError;
+        if ((count || 0) >= 20) return res.status(409).json({ error: 'You can keep up to 20 editing skills installed.' });
+
+        const { data, error } = await supabaseAdmin
+            .from('user_editing_skills')
+            .insert({
+                user_id: req.user.id,
+                skill_key: `custom-${randomUUID()}`,
+                name,
+                summary,
+                instructions,
+                source: 'custom',
+                is_active: true,
+            })
+            .select('skill_key, name, summary, instructions, source, is_active')
+            .single();
+        if (error) throw error;
+        return res.status(201).json({ skill: normalizeSkill(data) });
+    } catch (err) {
+        console.error('[brainRoutes] POST /skills/custom error:', err.message);
+        return res.status(500).json({ error: 'Could not create this skill.' });
+    }
+});
+
+router.patch('/skills/:skillKey', authenticateUser, async (req, res) => {
+    if (typeof req.body?.active !== 'boolean') return res.status(400).json({ error: 'active must be true or false.' });
+    try {
+        const { data, error } = await supabaseAdmin
+            .from('user_editing_skills')
+            .update({ is_active: req.body.active, updated_at: new Date().toISOString() })
+            .eq('user_id', req.user.id)
+            .eq('skill_key', req.params.skillKey)
+            .select('skill_key, name, summary, instructions, source, is_active')
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return res.status(404).json({ error: 'Skill not found.' });
+        return res.json({ skill: normalizeSkill(data) });
+    } catch (err) {
+        console.error('[brainRoutes] PATCH /skills/:skillKey error:', err.message);
+        return res.status(500).json({ error: 'Could not update this skill.' });
+    }
+});
+
+router.delete('/skills/:skillKey', authenticateUser, async (req, res) => {
+    try {
+        const { data, error } = await supabaseAdmin
+            .from('user_editing_skills')
+            .delete()
+            .eq('user_id', req.user.id)
+            .eq('skill_key', req.params.skillKey)
+            .select('skill_key')
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return res.status(404).json({ error: 'Skill not found.' });
+        return res.json({ ok: true });
+    } catch (err) {
+        console.error('[brainRoutes] DELETE /skills/:skillKey error:', err.message);
+        return res.status(500).json({ error: 'Could not uninstall this skill.' });
+    }
+});
 
 // ── asset-analysis queue (lazy singleton) ────────────────────────────────────
 // Lazy so requiring this router never opens a Redis connection at import time
@@ -101,6 +249,7 @@ router.post('/command', authenticateUser, async (req, res) => {
                 ...projectState,
                 editingStyle: sanitizeEditingStyle(projectState.editingStyle),
                 editingMode: sanitizeEditingMode(projectState.editingMode),
+                activeEditingSkills: await loadActiveEditingSkills(req.user.id),
                 projectId: projectState.projectId,
             },
         };
@@ -231,6 +380,7 @@ router.post('/analyze', authenticateUser, async (req, res) => {
                 ...projectState,
                 editingStyle,
                 editingMode,
+                activeEditingSkills: await loadActiveEditingSkills(req.user.id),
                 platform,
                 assetIntelligence,
                 projectMap,
@@ -881,8 +1031,9 @@ router.get('/profile', authenticateUser, async (req, res) => {
 });
 
 // ── DELETE /api/brain/profile/reset ──────────────────────────────────────────
-// GDPR right to erasure: deletes the user's learned editing profile.
-// Also clears suggestion_feedback and user_presets rows.
+// GDPR right to erasure: deletes learned editing/profile signals. Explicitly
+// authored or installed editing skills are user instructions, not learned
+// profile data, so this reset intentionally preserves them.
 // The user's projects and assets are NOT deleted.
 router.delete('/profile/reset', authenticateUser, async (req, res) => {
     const userId = req.user.id;
@@ -914,7 +1065,7 @@ router.get('/profile/export', authenticateUser, async (req, res) => {
     const userId = req.user.id;
 
     try {
-        const [profileRes, feedbackRes, presetsRes, usageRes, sessionsRes, assetPrefsRes, agentRunsRes] = await Promise.all([
+        const [profileRes, feedbackRes, presetsRes, usageRes, sessionsRes, assetPrefsRes, agentRunsRes, skillsRes] = await Promise.all([
             supabaseAdmin.from('user_editing_profiles').select('*').eq('user_id', userId).maybeSingle(),
             supabaseAdmin.from('suggestion_feedback').select('*').eq('user_id', userId),
             supabaseAdmin.from('user_presets').select('*').eq('user_id', userId),
@@ -923,6 +1074,7 @@ router.get('/profile/export', authenticateUser, async (req, res) => {
             supabaseAdmin.from('user_asset_preferences').select('*').eq('user_id', userId),
             // R180: agent runs (goal, plan, steps, approvals, decisions, posts, cost).
             supabaseAdmin.from('agent_runs').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
+            supabaseAdmin.from('user_editing_skills').select('*').eq('user_id', userId),
         ]);
 
         const exportData = {
@@ -935,6 +1087,7 @@ router.get('/profile/export', authenticateUser, async (req, res) => {
             editing_sessions:  sessionsRes.data   || [],
             asset_preferences: assetPrefsRes.data || [],
             agent_runs:        agentRunsRes.data  || [],
+            editing_skills:    skillsRes.data     || [],
         };
 
         res.setHeader('Content-Type', 'application/json');

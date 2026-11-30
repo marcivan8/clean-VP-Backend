@@ -22,6 +22,7 @@
 
 const OpenAI = require('openai');
 const { brainStyleSection, styleFocusSection, ledgerSection } = require('./editingStyles');
+const { activeSkillPrompt } = require('./EditingSkills');
 // The capability list is GENERATED from client/src/agent/CommandRegistry.js
 // (scripts/generate_capability_catalog.mjs). It replaced a hand-maintained
 // list that had drifted to 14 entries against 61 registered commands, so 47
@@ -807,6 +808,8 @@ Permanently hidden: ${hiddenNote}
 PLATFORM RULES (${platform})
 ═══════════════════════════════════════════════
 ${!platformKey && ctx.editingStyle ? '(no platform set — follow the EDITING STYLE section; do not ask the user to choose a platform)' : _platformRulesText(platformKey)}
+
+${activeSkillPrompt(ctx.activeEditingSkills)}
 
 ═══════════════════════════════════════════════
 CONTENT FORMAT (derived from transcript + media)

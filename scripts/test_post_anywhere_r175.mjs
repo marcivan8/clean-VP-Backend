@@ -223,7 +223,11 @@ const ep = read('client/src/components/ExportPublish.jsx');
 ok(/plan !== 'pro'/.test(ep) && /ProFeatureLock feature="social"/.test(ep), 'below Pro it shows the Pro lock');
 const planner = read('client/src/pages/PlannerPage.jsx');
 ok(/function NewPostDialog/.test(planner) && /authFetch\('\/api\/social\/exports'\)/.test(planner) && /<SocialPublisher/.test(planner), 'the Planner has New post: pick an export, then the publisher');
-ok(/onClick=\{\(\) => navigate\('\/dashboard'\)\}/.test(read('client/src/pages/UserStylePage.jsx')) && (read('client/src/pages/UserStylePage.jsx').match(/<BackToProjects \/>/g) || []).length === 4, 'Style page: a Projects button on every state');
+// A load error is shown inside the main page (not its own screen), so the count
+// follows the screens the page renders instead of a fixed number.
+const stylePage = read('client/src/pages/UserStylePage.jsx');
+const styleScreens = (stylePage.match(/className="vibed-style-page"/g) || []).length;
+ok(/onClick=\{\(\) => navigate\('\/dashboard'\)\}/.test(stylePage) && styleScreens >= 3 && (stylePage.match(/<BackToProjects \/>/g) || []).length === styleScreens, 'Style page: a Projects button on every state');
 for (const lang of ['en', 'fr']) {
     const ed = JSON.parse(read(`client/src/locales/${lang}/editor.json`)).socialPublisher;
     const da = JSON.parse(read(`client/src/locales/${lang}/dashboard.json`)).planner;

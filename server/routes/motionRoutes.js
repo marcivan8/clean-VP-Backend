@@ -39,6 +39,7 @@ const {
     classifyPromptSkills,
     searchMotionKnowledge,
 } = require('../knowledge/vibedMotionKnowledge.js');
+const { buildMotionCraftSkill, buildMotionCriticSkill } = require('../knowledge/engineCraftSkills.js');
 
 const router = express.Router();
 
@@ -115,6 +116,7 @@ function buildMotionPrompt({ brief, layers, catalog, editingStyle, useVibedStand
     const verbs = catalog.map(v => `- ${v.verb} (${v.group}): ${v.describe}`).join('\n');
     const layerLines = layers.map(l => `- id "${l.id}": ${l.kind}, ${l.duration.toFixed(2)} s${l.content ? `, text "${l.content}"` : ''}`).join('\n');
     const calm = editingStyle && isCalmStyle(editingStyle);
+    const craftSkill = buildMotionCraftSkill({ brief, editingStyle });
 
     let standardsBlock = '';
     if (useVibedStandards) {
@@ -154,7 +156,8 @@ Design rules:
 - Follow-through: a stack that arrives one line at a time must LEAVE one line at a time too, in reverse: whatever arrived last goes first. Lines that vanish together on one frame are the clearest sign of machine-made motion.
 - Secondary action: when two layers move together, do not give them the same verb at the same instant. A backdrop arrives first and quieter; a decoration lands after the words it punctuates.
 - Respect the brief's energy. "subtle" or "elegant" means small values and sine or gentle springs; "punchy" means fast entrances, springSnappy and overshoot.
-- Keep everything inside each layer's duration.${standardsBlock}
+- Keep everything inside each layer's duration.
+${craftSkill}${standardsBlock}
 
 Reply with JSON only: {"layers": {"<layer id>": {"beats": [...], "animations": [...]}}, "notes": "one short sentence on the motion idea"}`;
 }
@@ -283,6 +286,7 @@ function buildScenePlanPrompt({ brief, transcript, beats, tone, platform, techni
             getKnowledgeForBrief(brief, { transcript, platform, tone }).promptBlock,
         ]
         : [];
+    const craftSkill = buildMotionCraftSkill({ brief, transcript, platform, tone });
 
     const hasStructure = Array.isArray(beats) && beats.length > 0;
     const visualLines = Object.entries(visualCatalog).map(([kind, options]) =>
@@ -309,6 +313,7 @@ function buildScenePlanPrompt({ brief, transcript, beats, tone, platform, techni
             'You write on-screen text for motion graphics in a video. Short, concrete, no hype.',
             '',
             `The brief: "${brief}"`,
+            craftSkill,
             tone ? `The tone: ${tone}.` : '',
             platform ? `It will be posted on ${platform}.` : '',
             transcript ? `What is said in the video (use it for the facts, do not quote it at length):\n"""${transcript}"""` : 'There is no transcript, so work from the brief alone.',
@@ -337,6 +342,7 @@ function buildScenePlanPrompt({ brief, transcript, beats, tone, platform, techni
         'You are a motion-graphics director for short social videos. Decide the tone, the ordered sequence of on-screen beats, and write the words for them - all from the brief. Short, concrete, no hype.',
         '',
         `The brief: "${brief}"`,
+        craftSkill,
         platform ? `It will be posted on ${platform}.` : '',
         transcript ? `What is said in the video (use it for the facts, do not quote it at length):\n"""${transcript}"""` : 'There is no transcript, so work from the brief alone.',
         '',
@@ -1075,7 +1081,7 @@ router.post('/scene-review', authenticateUser, async (req, res) => {
             messages: [{
                 role: 'user',
                 content: [
-                    { type: 'text', text: `Act as a senior motion-design art director reviewing a rendered scene. Scene intent and editable layers: ${JSON.stringify(safeScene)}. ${reviewMode === 'motion' ? 'Each image is a beat-specific motion strip, ordered by beat number. Its three labeled columns show enter, hold, and exit. Compare phases within each strip for timing, continuity, readable holds, and purposeful transitions.' : 'The image may contain one frame or a contact sheet; use its labels to understand beat order and time.'} ${safeScene.referenceStyle ? 'Use referenceStyle as a bounded style target: compare visible palette, typography hierarchy, placement, motion cues and transition grammar. Adapt the reference to the source content; do not request copied wording or exact artwork. Distinguish a visible mismatch from an unobservable detail.' : ''} Review progression, consistency, clarity, hierarchy, legibility, balance, and fidelity to the beat directions. Report only concrete issues visible in these frames; do not invent issues. For each issue propose a fix. When a safe, precise one-layer change is apparent, include an edit using only an existing layer id and one or more of: transform.x/transform.y (0-100), style.fontSize (8-400), or duration (0.2-12 seconds) for a non-group layer. Do not change content or invent copy. Return JSON: {"score":0-100,"summary":"one sentence","findings":[{"severity":"high|medium|low","beat":1,"issue":"specific visible issue","fix":"specific change to make","edit":{"nodeId":"existing layer id","transform":{"x":50,"y":50},"style":{"fontSize":48},"duration":3.5}}]}. Limit findings to 5. If it looks good, return an empty findings list.` },
+                    { type: 'text', text: `Act as a senior motion-design art director reviewing a rendered scene. Scene intent and editable layers: ${JSON.stringify(safeScene)}. ${reviewMode === 'motion' ? 'Each image is a beat-specific motion strip, ordered by beat number. Its three labeled columns show enter, hold, and exit. Compare phases within each strip for timing, continuity, readable holds, and purposeful transitions.' : 'The image may contain one frame or a contact sheet; use its labels to understand beat order and time.'} ${safeScene.referenceStyle ? 'Use referenceStyle as a bounded style target: compare visible palette, typography hierarchy, placement, motion cues and transition grammar. Adapt the reference to the source content; do not request copied wording or exact artwork. Distinguish a visible mismatch from an unobservable detail.' : ''} ${buildMotionCriticSkill({ scene: safeScene, reviewMode })} Review progression, consistency, clarity, hierarchy, legibility, balance, and fidelity to the beat directions. Report only concrete issues visible in these frames; do not invent issues. For each issue propose a fix. When a safe, precise one-layer change is apparent, include an edit using only an existing layer id and one or more of: transform.x/transform.y (0-100), style.fontSize (8-400), or duration (0.2-12 seconds) for a non-group layer. Do not change content or invent copy. Return JSON: {"score":0-100,"summary":"one sentence","findings":[{"severity":"high|medium|low","beat":1,"issue":"specific visible issue","fix":"specific change to make","edit":{"nodeId":"existing layer id","transform":{"x":50,"y":50},"style":{"fontSize":48},"duration":3.5}}]}. Limit findings to 5. If it looks good, return an empty findings list.` },
                     ...safeFrames.flatMap(frame => [
                         { type: 'text', text: `Beat ${frame.beat} · ${frame.label || 'Scene beat'} · ${frame.time.toFixed(2)}s` },
                         { type: 'image_url', image_url: { url: frame.image, detail: 'high' } },

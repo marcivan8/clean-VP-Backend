@@ -100,6 +100,8 @@ import FirstRunHint, { triggerHint } from '../components/FirstRunHint';
 import { loadOnboardingProgress, resetOnboardingProgress } from '../services/onboardingProgress.js';
 import { EventBus, EVENT_TYPES } from '../agent/EventBus';
 import { useSupabasePersistence } from '../hooks/useSupabasePersistence';
+import { authFetch } from '../utils/authFetch.js';
+import { cacheActiveEditingSkills } from '../agent/EditingSkills.js';
 import { runExportWithAutoRetry } from '../utils/exportAutoRetry.js';
 import { fitPreviewSize } from '../utils/fitPreviewSize.js';
 import { prepareAutoExport, verifyAutoExportCompilation } from '../agent/AutoExportQuality.js';
@@ -256,6 +258,22 @@ const IDELayout = ({ mode = 'editor' }) => {
     // Keeps Supabase in sync with localStorage autosaves (debounced 3 s after each change).
     // Without this call the hook was defined but never mounted — Supabase never updated.
     useSupabasePersistence();
+
+    // Load installed, enabled editing skills before ROKA builds its next plan.
+    // The planner reads the small local cache synchronously from ContextGenerator.
+    useEffect(() => {
+        let cancelled = false;
+        authFetch('/api/brain/skills')
+            .then(async response => {
+                if (!response.ok) throw new Error(`Skill load failed (${response.status})`);
+                return response.json();
+            })
+            .then(data => {
+                if (!cancelled) cacheActiveEditingSkills(data.active || []);
+            })
+            .catch(error => console.warn('[IDELayout] Editing skills unavailable:', error?.message || error));
+        return () => { cancelled = true; };
+    }, []);
 
     // ── beforeunload guard ────────────────────────────────────────────────────
     // Warn the user before closing/refreshing the tab while AI is processing

@@ -12,6 +12,7 @@
 const { getPlatform, evaluateAgainstPlatform } = require('./PlatformKnowledge');
 const { sanitizeEditingStyle, expectsMusic } = require('./editingStyles');
 const { assessVideoQuality } = require('./VideoQualityRubric');
+const { normalizeSkill } = require('./EditingSkills');
 // Dependency-free constant module — safe to import here despite this file being
 // documented as pure/synchronous (no DB, no AI). See analysisStatus.js.
 const { ASSET_ANALYSIS_DONE } = require('./media/analysisStatus');
@@ -42,6 +43,11 @@ class ContextEngine {
         const platform    = state.platform || null;
         // R91: the editing style picked by the user (brainRoutes sanitises it).
         const editingStyle = sanitizeEditingStyle(state.editingStyle);
+        const activeEditingSkills = (Array.isArray(state.activeEditingSkills) ? state.activeEditingSkills : [])
+            .map(skill => ({ ...skill, is_active: skill?.active === true }))
+            .map(normalizeSkill)
+            .filter(skill => skill?.active)
+            .slice(0, 12);
 
         // ── Timeline analysis ─────────────────────────────────────────────────
         const clips = this._getAllClips(tracks);
@@ -107,6 +113,7 @@ class ContextEngine {
             aspectRatio,
             platform,
             editingStyle,
+            activeEditingSkills,
             editsDone:      editHistory,
             // R92: what / why / impact of recent edits (client agent/EditRecap.js).
             editLedger:     Array.isArray(state.editLedger) ? state.editLedger.slice(-8) : [],
