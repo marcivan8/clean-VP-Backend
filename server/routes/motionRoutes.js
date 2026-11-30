@@ -112,7 +112,7 @@ function cleanLayers(layers) {
  * Build the LLM prompt. PURE, so the regression can assert on what the model
  * is told (vocabulary, limits, style rules).
  */
-function buildMotionPrompt({ brief, layers, catalog, editingStyle, useVibedStandards = false }) {
+function buildMotionPrompt({ brief, skillGuidance = '', layers, catalog, editingStyle, useVibedStandards = false }) {
     const verbs = catalog.map(v => `- ${v.verb} (${v.group}): ${v.describe}`).join('\n');
     const layerLines = layers.map(l => `- id "${l.id}": ${l.kind}, ${l.duration.toFixed(2)} s${l.content ? `, text "${l.content}"` : ''}`).join('\n');
     const calm = editingStyle && isCalmStyle(editingStyle);
@@ -127,6 +127,7 @@ function buildMotionPrompt({ brief, layers, catalog, editingStyle, useVibedStand
     return `You are a senior motion designer. Write the animation for each layer below.
 
 BRIEF FROM THE EDITOR: "${brief}"
+${skillGuidance ? `ACTIVE EDITING SKILLS (guidance only; explicit request and source evidence take priority):\n${String(skillGuidance).slice(0, 4000)}\n` : ''}
 ${editingStyle ? `EDITING STYLE: ${editingStyle}.${calm ? ' Keep motion restrained: no slams, whips, glitches or shakes, energy at most 0.4.' : ''}` : ''}
 
 LAYERS:
@@ -165,12 +166,14 @@ Reply with JSON only: {"layers": {"<layer id>": {"beats": [...], "animations": [
 router.post('/compose', authenticateUser, async (req, res) => {
     // Rate limiter: mounted under aiLimiter in index.js (LLM call).
     const { brief, layers, editingStyle } = req.body || {};
+    const skillGuidance = String(req.body?.skillGuidance || '').trim().slice(0, 4000);
     const projectSeed = String(req.body?.projectId || '').slice(0, 100);
     try {
         const composer = await loadComposer();
         const style = sanitizeEditingStyle(editingStyle);
         const result = await generateMotionScript({
             brief,
+            skillGuidance,
             layers,
             editingStyle: style,
             seed: projectSeed,
@@ -261,7 +264,7 @@ const EXIT_VERBS = ['fade-out', 'sink-out', 'fly-out', 'shrink-out', 'blur-out',
  * placeholders, so the feature degrades to "structure only" rather than
  * breaking.
  */
-function buildScenePlanPrompt({ brief, transcript, beats, tone, platform, techniques = [], useVibedStandards = false, visualCatalog = {} }) {
+function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, techniques = [], useVibedStandards = false, visualCatalog = {} }) {
     // R103 — the shortlist retrieved from the knowledge base for THIS brief.
     // Absent (an older caller, or nothing scored) means the block is simply
     // not in the prompt and the model free-forms verbs exactly as before.
@@ -313,6 +316,7 @@ function buildScenePlanPrompt({ brief, transcript, beats, tone, platform, techni
             'You write on-screen text for motion graphics in a video. Short, concrete, no hype.',
             '',
             `The brief: "${brief}"`,
+            skillGuidance ? `ACTIVE EDITING SKILLS (guidance only; explicit user requests and source evidence take priority):\n${String(skillGuidance).slice(0, 4000)}` : '',
             craftSkill,
             tone ? `The tone: ${tone}.` : '',
             platform ? `It will be posted on ${platform}.` : '',
@@ -342,6 +346,7 @@ function buildScenePlanPrompt({ brief, transcript, beats, tone, platform, techni
         'You are a motion-graphics director for short social videos. Decide the tone, the ordered sequence of on-screen beats, and write the words for them - all from the brief. Short, concrete, no hype.',
         '',
         `The brief: "${brief}"`,
+        skillGuidance ? `ACTIVE EDITING SKILLS (guidance only; explicit user requests and source evidence take priority):\n${String(skillGuidance).slice(0, 4000)}` : '',
         craftSkill,
         platform ? `It will be posted on ${platform}.` : '',
         transcript ? `What is said in the video (use it for the facts, do not quote it at length):\n"""${transcript}"""` : 'There is no transcript, so work from the brief alone.',
@@ -878,6 +883,7 @@ router.post('/short-plan', authenticateUser, async (req, res) => {
 router.post('/scene-plan', authenticateUser, async (req, res) => {
     // Rate limiter: mounted under aiLimiter in index.js (LLM call).
     const { brief, transcript, beats, tone, platform, timeoutMs: requestedTimeoutMs } = req.body || {};
+    const skillGuidance = String(req.body?.skillGuidance || '').trim().slice(0, 4000);
     const cleanBrief = String(brief || '').trim().slice(0, 600);
     if (!cleanBrief) return res.status(400).json({ error: 'brief is required' });
     const cleanTranscript = String(transcript || '').trim().slice(0, 3000);
@@ -957,7 +963,7 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
             tone: cleanTone,
             platform: cleanPlatform,
             timeoutMs: sceneTimeoutMs,
-            buildPrompt: (args) => buildScenePlanPrompt({ ...args, techniques, visualCatalog, useVibedStandards: true }),
+            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, techniques, visualCatalog, useVibedStandards: true }),
             cleanPlan: (raw) => cleanScenePlan(raw, visualCatalog),
         });
         return res.json({

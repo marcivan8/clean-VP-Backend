@@ -18,6 +18,7 @@ import { normalizeTransitionType, transitionFromText } from '../motion/Transitio
 import { templateFromText } from '../motion/TemplateGraphics.js';
 import { recipeFromText } from '../motion/StyleRecipes.js';
 import { getEditingStyle, stylePacing, zoomStyleFromText } from './EditingStyles.js';
+import { activeSkillContext } from './EditingSkills.js';
 
 export const ACTIONS = {
     COMPUTE_SPLIT_TIMESTAMP: 'compute_split_timestamp',
@@ -155,6 +156,18 @@ export class EditPlanner {
             for (const key of ['asset_id', 'assetId', 'clip_id', 'clipId']) if (step?.[key]) targets.add(String(step[key]));
         }
         const constraints = intent?.constraints || intent?.parameters || {};
+        const activeEditingSkills = Array.isArray(previous.activeEditingSkills)
+            ? previous.activeEditingSkills
+            : (Array.isArray(intent?.activeEditingSkills) ? intent.activeEditingSkills : []);
+        const skillGuidance = activeSkillContext(activeEditingSkills);
+        // Carry user skills to the execution stage for both deterministic and
+        // model-authored plans. Atomic edit operations keep their exact intent.
+        if (skillGuidance) {
+            for (const step of steps) {
+                if (!step || !['design_scene', 'compose_motion', 'animate_automatically', 'storyboard_video'].includes(step.action)) continue;
+                step.args = { ...(step.args || {}), skillGuidance };
+            }
+        }
         plan.editorialBrief = {
             intendedResult: previous.intendedResult || String(intent?.originalPrompt || intent?.intent || intent?.operation || 'Edit the current project').slice(0, 500),
             targetAssets: Array.isArray(previous.targetAssets) ? previous.targetAssets : [...targets],
@@ -162,6 +175,7 @@ export class EditPlanner {
             techniques: Array.isArray(previous.techniques) ? previous.techniques : [...new Set(steps.map(step => step.action).filter(Boolean))],
             constraints: Array.isArray(previous.constraints) ? previous.constraints : Object.entries(constraints).map(([key, value]) => `${key}: ${JSON.stringify(value)}`),
             unresolvedQuestions: Array.isArray(previous.unresolvedQuestions) ? previous.unresolvedQuestions : [],
+            activeEditingSkills,
             style: state?.editingStyle || null,
             instructionPriority: 'Explicit user instructions override style defaults; style guidance fills only unspecified choices.',
         };

@@ -25,6 +25,7 @@ const { TRANSITION_TYPES } = await import('../client/src/motion/TransitionFX.js'
 const { IntentParser } = await import('../client/src/agent/IntentParser.js');
 const { EditPlanner } = await import('../client/src/agent/EditPlanner.js');
 const { ContextGenerator } = await import('../client/src/agent/ContextGenerator.js');
+const { cacheActiveEditingSkills } = await import('../client/src/agent/EditingSkills.js');
 const { runAutopilot, stopAutopilot } = await import('../client/src/agent/StyleAutopilot.js');
 
 const tm = window.timelineManager;
@@ -497,6 +498,38 @@ await check('picker is in the desktop chat box, style syncs to the cloud', () =>
         for (const id of ES.EDITING_STYLE_IDS) assert.ok(j.names[id] && j.hints[id], `${lang} ${id}`);
         assert.ok(j.hints.none && j.autoPlaceholder && !/—/.test(JSON.stringify(j)), `${lang} copy`);
     }
+});
+
+log('active editing skills reach ROKA interpretation and local creative plans');
+await check('skills survive normalization and are attached to rule-built scene plans', () => {
+    const skill = { skillKey: 'test-premium', name: 'Premium motion', summary: 'Keep graphics coherent', instructions: 'Use a restrained visual system and readable text.', active: true };
+    cacheActiveEditingSkills([skill]);
+    const intent = IntentParser.validateAndNormalize({ operation: 'design_scene', confidence: 'HIGH' }, 'design a scene');
+    assert.equal(intent.activeEditingSkills[0]?.name, 'Premium motion');
+    const plan = EditPlanner.createPlan(intent, S.getState(), 'skill-test');
+    EditPlanner.attachEditorialBrief(plan, intent, S.getState());
+    assert.match(plan.steps[0].args.skillGuidance, /Premium motion/);
+    assert.match(plan.editorialBrief.activeEditingSkills[0].instructions, /restrained visual system/);
+    cacheActiveEditingSkills([]);
+});
+await check('chat interpretation and motion providers carry account-backed skill guidance', () => {
+    const controller = read('../controllers/aiAgentController.js');
+    const engine = read('../client/src/agent/MediaExecutionEngine.js');
+    const motionRoutes = read('../server/routes/motionRoutes.js');
+    const audioRoutes = read('../server/routes/audioEngineRoutes.js');
+    assert.ok(/activeEditingSkills/.test(controller), 'parse-intent model context includes active skills');
+    assert.ok(/skillGuidance: String\(args\.skillGuidance/.test(engine), 'execution sends skills to creative AI actions');
+    assert.ok(/ACTIVE EDITING SKILLS/.test(motionRoutes), 'motion model prompt consumes skill instructions');
+    assert.ok(/skillRequestsRestraint/.test(audioRoutes), 'rule-based automatic motion applies relevant restraint preferences');
+});
+
+await check('skill text never reaches the keyword-based planners', () => {
+    const engine = read('../client/src/agent/MediaExecutionEngine.js');
+    const provider = read('../services/motionProvider.js');
+    const controller = read('../controllers/aiAgentController.js');
+    assert.ok(!/\[[^\]]*skillGuidance[^\]]*\]\s*\.filter\(Boolean\)\.join/.test(engine + provider), 'a skill is never joined onto a brief');
+    assert.ok(/planMotionFromBrief\(requestBrief/.test(engine) && !/planMotionFromBrief\(brief/.test(engine), 'offline motion reads only the request');
+    assert.ok(!/args\.brief = /.test(controller), 'rule-built server plans keep the user brief');
 });
 
 log(failures ? `\n${failures} FAILURES` : '\nALL EDITING STYLE TESTS PASSED');

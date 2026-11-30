@@ -1457,9 +1457,10 @@ export class MediaExecutionEngine {
                 try {
                     const transcript = words.slice(0, 600).map(w => String(w.word ?? w.text ?? '')).join(' ').slice(0, 600);
                     const style = String(st.editingStyle || 'talking_head');
+                    const skillTerms = String(args.skillGuidance || '').replace(/\s+/g, ' ').slice(0, 500);
                     const response = await authFetch('/api/motion/techniques', {
                         method: 'POST',
-                        body: JSON.stringify({ query: `${style} ${transcript}`, platform: style, tone: style, limit: 24 }),
+                        body: JSON.stringify({ query: `${style} ${transcript} ${skillTerms}`, platform: style, tone: style, limit: 24 }),
                         ...(job?.signal ? { signal: job.signal } : {}),
                     });
                     const data = await response.json().catch(() => ({}));
@@ -1570,6 +1571,8 @@ export class MediaExecutionEngine {
             case 'design_scene': {
                 const st = useTimelineStore.getState();
                 const clipsBefore = new Set((st.tracks || []).flatMap(track => (track.clips || []).map(clip => clip.id)));
+                // Skill text never joins the brief: the rule-based director reads
+                // it by keyword. It goes to the AI planner as its own field.
                 const brief = String(args.brief || '').trim();
                 if (!brief) return { action, success: false, message: 'Tell me what the graphics should say or feel like, and I will design the sequence.' };
 
@@ -1585,7 +1588,7 @@ export class MediaExecutionEngine {
                 try {
                     const res = await authFetch('/api/motion/scene-plan', {
                         method: 'POST',
-                        body: JSON.stringify({ brief, transcript }),
+                        body: JSON.stringify({ brief: String(args.brief || '').trim(), skillGuidance: String(args.skillGuidance || '').slice(0, 4000), transcript }),
                     });
                     const data = await res.json().catch(() => ({}));
                     if (res.ok) plan = data.plan || null;
@@ -2958,8 +2961,9 @@ export class MediaExecutionEngine {
             // ── R92: custom motion written from a description ────────────────
             case 'compose_motion': {
                 const st = useTimelineStore.getState();
-                const brief = String(args.brief || '').trim() || 'animate it';
-                const { layers, label } = pickMotionTargets(st.tracks || [], brief, st.selectedClipIds || []);
+                const requestBrief = String(args.brief || '').trim() || 'animate it';
+                const skillGuidance = String(args.skillGuidance || '').trim();
+                const { layers, label } = pickMotionTargets(st.tracks || [], requestBrief, st.selectedClipIds || []);
                 if (layers.length === 0) {
                     return { action, success: false, message: 'There is no title, caption or graphic to animate yet. Add text or a graphic first.' };
                 }
@@ -2969,7 +2973,7 @@ export class MediaExecutionEngine {
                 try {
                     const res = await authFetch('/api/motion/compose', {
                         method: 'POST',
-                        body: JSON.stringify({ brief, layers: layersForPrompt(layers), editingStyle: st.editingStyle ?? null, projectId: st.projectId || null }),
+                        body: JSON.stringify({ brief: requestBrief, skillGuidance: skillGuidance.slice(0, 4000), layers: layersForPrompt(layers), editingStyle: st.editingStyle ?? null, projectId: st.projectId || null }),
                         signal: job?.signal,
                     });
                     const data = await res.json().catch(() => ({}));
@@ -2991,7 +2995,7 @@ export class MediaExecutionEngine {
                     const duration = Math.max(0.2, Number(l.clip.duration) || 3);
                     const kind = l.kind === 'shape' ? 'shape' : l.kind;
                     const aiScript = scriptFor(l, scripts);
-                    let script = aiScript || planMotionFromBrief(brief, {
+                    let script = aiScript || planMotionFromBrief(requestBrief, {
                         duration, kind, role: l.clip.motionRole || l.clip.role || '',
                         name: l.clip.name || l.clip.template?.kind || l.clip.id,
                         content: l.clip.content || l.clip.template?.params?.text || '',
@@ -2999,7 +3003,7 @@ export class MediaExecutionEngine {
                     });
                     let { animations } = composeMotion(script, { duration, kind, source: COMPOSED });
                     if (animations.length === 0 && aiScript) {
-                        const retryPlan = planMotionFromBrief(brief, {
+                        const retryPlan = planMotionFromBrief(requestBrief, {
                             duration, kind, role: l.clip.motionRole || l.clip.role || '',
                             name: l.clip.name || l.clip.template?.kind || l.clip.id,
                             content: l.clip.content || l.clip.template?.params?.text || '',
@@ -3049,7 +3053,7 @@ export class MediaExecutionEngine {
                     const aaRes = await authFetch('/api/audio/animate-automatically', {
                         method: 'POST',
                         // R91: podcast / interview get softer motion and no impact SFX (server side).
-                        body: JSON.stringify({ projectState: { tracks: aaTracks, words: aaWords }, projectId: aaStore.projectId || null, editingStyle: aaStore.editingStyle || null }),
+                        body: JSON.stringify({ projectState: { tracks: aaTracks, words: aaWords }, projectId: aaStore.projectId || null, editingStyle: aaStore.editingStyle || null, skillGuidance: String(args.skillGuidance || '').slice(0, 4000) }),
                         ...(job?.signal ? { signal: job.signal } : {}),
                     });
                     if (job?.signal?.aborted) throw new DOMException('Animation cancelled', 'AbortError');

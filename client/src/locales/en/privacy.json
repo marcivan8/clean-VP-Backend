@@ -52,6 +52,7 @@
         "**Social publications and results.** Titles, descriptions, captions, media links, scheduled times, publication status, platform post identifiers and performance metrics for Shorts/Reels published through Vibed. We also store editing context and generated recommendations, including whether you accepted or dismissed them.",
         "**Analysis of your content.** To power the editing features, we create transcripts, speaker labels (\"Speaker 1\", \"Speaker 2\"), scene descriptions, the position of faces in the frame and similar technical data. These results are stored with your project.",
         "**Instructions to the assistant.** The requests you type to the AI assistant, its answers, and a record of which suggestions you accepted or rejected.",
+        "**Editing skills.** The editing instructions you create and the skills you install are stored with your account, including their names, summaries, instructions and enabled state.",
         "**Style profile.** Editing preferences we infer from how you work, such as preferred pace, fonts, target platforms and the type of content you make. See section 7.",
         "**Plan and billing.** Your plan, subscription status, usage counters (for example AI operations used this month) and the customer and subscription identifiers sent by our payment provider. We do not receive or store your card details.",
         "**Technical data.** Server logs (time, request, account identifier), error reports from the app (error message, browser type, page), and, only if you accept them, a masked replay of the screen when an error occurs and usage analytics (pages visited and features used, with a random identifier) (see the [Cookie Policy](/cookie-policy)). Our hosting providers may record IP addresses in their access logs.",
@@ -132,6 +133,7 @@
           "list": [
             "**Transcription and speaker separation:** the audio track is sent to AssemblyAI, Groq or OpenAI, or processed on servers we operate.",
             "**Understanding your requests:** the text of your request, along with the transcript and the project details the assistant needs, is sent to Groq or OpenAI.",
+            "**Your active editing skills:** when ROKA interprets a request or plans an edit, the instructions for skills you have enabled are included with the request context sent to the AI provider used for that feature. Disabled skills are not included.",
             "**Visual analysis:** still frames taken from your video are sent to Google (Gemini) or OpenAI, for example to describe scenes or pick b-roll.",
             "**Subject cut-outs:** a temporary private link to the video is sent to Replicate to separate a person from the background.",
             "**Searching our media library:** your search text is sent to OpenAI to find matching assets.",
@@ -307,6 +309,10 @@
               [
                 "Account, style profile and preferences",
                 "Until you delete your account or reset the profile"
+              ],
+              [
+                "Installed editing skills and custom instructions",
+                "While installed; removed when you uninstall them or delete your account"
               ],
               [
                 "Billing and accounting records",

@@ -190,9 +190,9 @@ await check('LLM context: no detected FULL_BUILD next to a chosen podcast', asyn
 log('animate, rhythm zoom and organize routes (static: need the server)');
 await check('animate: calm styles get half intensity, no secondary preset, no SFX', () => {
     const r = read('../server/routes/audioEngineRoutes.js');
-    assert.ok(/const calm = isCalmStyle\(sanitizeEditingStyle\(req\.body\?\.editingStyle \?\? projectState\?\.editingStyle\)\);/.test(r));
+    assert.ok(/const calm = isCalmStyle\(sanitizeEditingStyle\(req\.body\?\.editingStyle \?\? projectState\?\.editingStyle\)\) \|\| skillRequestsRestraint;/.test(r));
     assert.ok(/calm \? Math\.round\(rawIntensity \* 0\.5/.test(r));
-    assert.ok(/calm \? null : pickSecondaryPreset/.test(r) && /calm \? \[\] : sfxIntentsForEventType/.test(r));
+    assert.ok(/calm \? null : pickSecondaryPreset/.test(r) && /\(calm \|\| skillRequestsNoSfx\) \? \[\] : sfxIntentsForEventType/.test(r));
 });
 await check('rhythm zoom: style line in the prompt, no punch-ins for calm styles', () => {
     const r = read('../routes/interviewRoutes.js');

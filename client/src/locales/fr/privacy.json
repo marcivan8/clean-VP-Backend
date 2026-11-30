@@ -52,6 +52,7 @@
         "**Publications et résultats sociaux.** Les titres, descriptions, légendes, liens de médias, heures de programmation, état de publication, identifiants des publications et résultats statistiques des Shorts/Reels publiés par Vibed. Nous enregistrons également le contexte de montage et les recommandations générées, acceptées ou ignorées.",
         "**Analyse de vos contenus.** Pour faire fonctionner les outils de montage, nous produisons des transcriptions, des étiquettes de locuteurs (« Intervenant 1 », « Intervenant 2 »), des descriptions de scènes, la position des visages dans l'image et d'autres données techniques du même type. Ces résultats sont enregistrés avec votre projet.",
         "**Instructions données à l'assistant.** Les demandes que vous écrivez à l'assistant IA, ses réponses, et la trace des suggestions acceptées ou refusées.",
+        "**Compétences de montage.** Les instructions de montage que vous créez et les compétences que vous installez sont conservées avec votre compte, notamment leur nom, résumé, instructions et état d'activation.",
         "**Profil de style.** Des préférences de montage déduites de votre façon de travailler : rythme, polices, plateformes visées, type de contenu. Voir la section 7.",
         "**Offre et facturation.** Votre offre, l'état de votre abonnement, vos compteurs d'utilisation (par exemple les opérations IA du mois) et les identifiants client et abonnement transmis par notre prestataire de paiement. Nous ne recevons ni ne conservons vos données de carte bancaire.",
         "**Données techniques.** Journaux serveur (date, requête, identifiant du compte), rapports d'erreur de l'application (message d'erreur, type de navigateur, page) et, uniquement si vous les acceptez, une relecture masquée de l'écran au moment d'une erreur et une mesure d'utilisation (pages visitées et fonctionnalités utilisées, avec un identifiant aléatoire) (voir la [Politique des cookies](/cookie-policy)). Nos hébergeurs peuvent enregistrer les adresses IP dans leurs journaux d'accès.",
@@ -132,6 +133,7 @@
           "list": [
             "**Transcription et séparation des voix :** la piste audio est envoyée à AssemblyAI, Groq ou OpenAI, ou traitée sur des serveurs que nous exploitons.",
             "**Compréhension de vos demandes :** le texte de votre demande, avec la transcription et les éléments du projet dont l'assistant a besoin, est envoyé à Groq ou OpenAI.",
+            "**Compétences de montage actives :** lorsque ROKA interprète une demande ou prépare un montage, les instructions des compétences activées sont jointes au contexte transmis au prestataire d'IA utilisé pour cette fonction. Les compétences désactivées ne sont pas transmises.",
             "**Analyse visuelle :** des images fixes extraites de votre vidéo sont envoyées à Google (Gemini) ou OpenAI, par exemple pour décrire les scènes ou choisir des plans d'illustration.",
             "**Détourage :** un lien privé et temporaire vers la vidéo est envoyé à Replicate pour séparer une personne de l'arrière-plan.",
             "**Recherche dans notre bibliothèque de médias :** le texte de votre recherche est envoyé à OpenAI pour trouver les éléments correspondants.",
@@ -307,6 +309,10 @@
               [
                 "Compte, profil de style et préférences",
                 "Jusqu'à la suppression du compte ou la réinitialisation du profil"
+              ],
+              [
+                "Compétences de montage installées et instructions personnalisées",
+                "Pendant leur installation ; supprimées lors de leur désinstallation ou de la suppression du compte"
               ],
               [
                 "Pièces comptables et de facturation",

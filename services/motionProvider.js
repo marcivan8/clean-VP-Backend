@@ -636,6 +636,7 @@ async function generateScenePlan({
  */
 async function generateMotionScript({
     brief,
+    skillGuidance = '',
     layers,
     editingStyle,
     timeoutMs,
@@ -647,12 +648,15 @@ async function generateMotionScript({
 }) {
     const startTime = Date.now();
     const cleanBrief = String(brief || '').trim().slice(0, 600);
+    const cleanSkillGuidance = String(skillGuidance || '').trim().slice(0, 4000);
     const list = cleanLayers(layers);
 
     if (list.length === 0) {
         throw new Error('layers is required (at least one {id, kind, duration})');
     }
 
+    // The rules planner reads its brief by keyword ("never use shakes" would add
+    // a shake), so skill text only ever goes to the model prompt.
     const fallbackFor = l => composer.planMotionFromBrief(cleanBrief || 'animate it', {
         duration: l.duration, kind: l.kind, role: l.role, name: l.name || l.id,
         content: l.content, editingStyle, seed,
@@ -757,6 +761,7 @@ async function generateMotionScript({
 
         const promptContent = buildPrompt({
             brief: cleanBrief,
+            skillGuidance: cleanSkillGuidance,
             layers: list,
             catalog: composer.verbCatalog(),
             editingStyle,

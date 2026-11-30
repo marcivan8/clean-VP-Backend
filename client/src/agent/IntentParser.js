@@ -2189,7 +2189,11 @@ export class IntentParser {
                 : (result.needs_clarification ? 'LOW' : 'HIGH'),
             missingParameters: result.missingParameters || [],
             originalPrompt: result.originalPrompt || prompt || null,
-            intentDraft: result.intentDraft || null
+            intentDraft: result.intentDraft || null,
+            // Keep skills on all parser paths (registry, local, and API) so a
+            // deterministic EditPlanner plan has the same guidance available
+            // as an AI-generated plan.
+            activeEditingSkills: ContextGenerator.getStructuredContext()?.ProjectContext?.activeEditingSkills || [],
         };
     }
 }

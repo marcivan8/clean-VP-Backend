@@ -166,11 +166,14 @@ router.post('/caption-cues', authenticateUser, async (req, res) => {
 // this app is required to go through the store's own history/undo path.
 router.post('/animate-automatically', authenticateUser, async (req, res) => {
     const { projectState, projectId } = req.body || {};
+    const skillGuidance = String(req.body?.skillGuidance || '').trim().slice(0, 4000);
+    const skillRequestsRestraint = /\b(subtle|restrained|gentle|minimal motion|avoid aggressive|no slams|no whips|no shakes)\b/i.test(skillGuidance);
+    const skillRequestsNoSfx = /\b(no sound effects|without sound effects|no sfx|never add sfx)\b/i.test(skillGuidance);
     // R91: calm editing styles (podcast, interview) get softer motion and no
     // impact / comedy sound effects.
-    const calm = isCalmStyle(sanitizeEditingStyle(req.body?.editingStyle ?? projectState?.editingStyle));
+    const calm = isCalmStyle(sanitizeEditingStyle(req.body?.editingStyle ?? projectState?.editingStyle)) || skillRequestsRestraint;
     // R92: Talking head keeps sound effects soft: no impact or zoom-punch hits.
-    const soft = sfxLevel(sanitizeEditingStyle(req.body?.editingStyle ?? projectState?.editingStyle)) === 'subtle';
+    const soft = sfxLevel(sanitizeEditingStyle(req.body?.editingStyle ?? projectState?.editingStyle)) === 'subtle' || skillRequestsRestraint;
     const HARD_INTENTS = new Set(['IMPACT', 'ZOOM_PUNCH', 'impact', 'zoom_punch']);
 
     if (!projectState || !Array.isArray(projectState.tracks)) {
@@ -241,7 +244,7 @@ router.post('/animate-automatically', authenticateUser, async (req, res) => {
             // the project's cached tone (both free — see AnimationCombiner.js).
             const secondaryPresetId = calm ? null : pickSecondaryPreset(presetId, computeStyleSeed(event, projectTone));
 
-            const intents = calm ? [] : sfxIntentsForEventType(event.eventType).filter(i => !(soft && HARD_INTENTS.has(String(i))));
+            const intents = (calm || skillRequestsNoSfx) ? [] : sfxIntentsForEventType(event.eventType).filter(i => !(soft && HARD_INTENTS.has(String(i))));
             let sfx = [];
             if (intents.length) {
                 if (!sfxCache.has(event.eventType)) {

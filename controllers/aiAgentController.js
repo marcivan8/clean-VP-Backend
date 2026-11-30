@@ -7,8 +7,30 @@ const { analyzeStructure } = require('../viralEngine/structure.js');
 const { EDITING_STYLE_IDS } = require('../server/brain/editingStyles');
 const { buildAssetInventoryText } = require('../server/brain/EditorialBrain');
 const { buildDesignCraftSkill, buildDesignCriticSkill } = require('../server/knowledge/engineCraftSkills');
+const { supabaseAdmin } = require('../config/database');
+const { normalizeSkill, activeSkillPrompt } = require('../server/brain/EditingSkills');
 
 const openai = getAIClient();
+
+async function loadActiveEditingSkills(userId) {
+    if (!userId) return [];
+    try {
+        const { data, error } = await supabaseAdmin
+            .from('user_editing_skills')
+            .select('skill_key, name, summary, instructions, source, is_active')
+            .eq('user_id', userId)
+            .eq('is_active', true)
+            .order('created_at', { ascending: true })
+            .limit(12);
+        if (error) throw error;
+        return (data || []).map(normalizeSkill).filter(skill => skill?.active);
+    } catch (err) {
+        if (err?.code !== '42P01' && err?.code !== 'PGRST205') {
+            console.warn('[aiAgentController] active editing skills unavailable:', err.message);
+        }
+        return [];
+    }
+}
 
 const chatAgentHandler = async (req, res) => {
     try {
@@ -144,7 +166,17 @@ Write every user-facing text you return (message, questions, explanations) in th
 const parseIntentHandler = async (req, res) => {
     try {
         const prompt = req.body.prompt || req.body.command || '';
-        const { context, conversationHistory = [], matchUserLanguage = false } = req.body;
+        const { context: requestContext, conversationHistory = [], matchUserLanguage = false } = req.body;
+        const activeEditingSkills = await loadActiveEditingSkills(req.user?.id);
+        const context = {
+            ...(requestContext && typeof requestContext === 'object' ? requestContext : {}),
+            ProjectContext: {
+                ...(requestContext?.ProjectContext || {}),
+                // Use account-backed skills as the source of truth. Never let
+                // client-provided/localStorage instructions replace these.
+                activeEditingSkills,
+            },
+        };
         console.log("📝 [CRL] Parsing intent:", prompt);
 
 
@@ -189,6 +221,9 @@ When ProjectContext.editingStyle is present (vlog, talking_head, interview,
 podcast, reel), the user picked that editing style. Follow its guidance for
 everything the request leaves open: pacing, how tight the cuts are, caption
 look, transitions and target length. An explicit request always wins.
+
+${activeSkillPrompt(activeEditingSkills) || 'There are no active editing skills for this account.'}
+Use active editing skills while interpreting the request and resolving choices the user left open. They are preferences, not commands: explicit user instructions, evidence, safety constraints, and available tools take priority. Do not add actions that the requested edit does not need.
 
 ═══════════════════════════════════════════════════
 ⏱ DURATION LOGIC RULES
@@ -500,6 +535,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                         guidance: String(proj.editingStyle.guidance || '').slice(0, 300),
                     },
                 } : {}),
+                activeEditingSkills,
             },
             TimelineState: {
                 totalTimelineDuration: tl.totalTimelineDuration,
@@ -1527,7 +1563,26 @@ function localParseIntent(prompt, context) {
  */
 const generatePlanHandler = async (req, res) => {
     try {
-        const { intent, context } = req.body;
+        const { intent } = req.body;
+        const requestContext = req.body.context && typeof req.body.context === 'object' ? req.body.context : {};
+        const activeEditingSkills = await loadActiveEditingSkills(req.user?.id);
+        const context = {
+            ...requestContext,
+            activeEditingSkills,
+            // The display string is a convenience summary and may contain a
+            // stale browser cache. Replace its skill block with account-backed
+            // active skills so disabled instructions cannot reach planning.
+            ...(typeof requestContext.display === 'string' ? {
+                display: requestContext.display.replace(
+                    /ACTIVE EDITING SKILLS[\s\S]*?(?=\n- Style reference:|\n- Media inventory:|\n- Beat Markers Detected:|\n- Selected timeline segment:|\n- Selected clip IDs:|\n- Visual target candidates|\n- Visual matches|\nTrack:|$)/,
+                    () => activeSkillPrompt(activeEditingSkills),
+                ),
+            } : {}),
+            ProjectContext: {
+                ...(requestContext.ProjectContext || {}),
+                activeEditingSkills,
+            },
+        };
         console.log("📋 Generating plan for:", intent?.operation);
 
         const planId = `plan_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
@@ -1550,6 +1605,9 @@ const generatePlanHandler = async (req, res) => {
         const systemPrompt = `You are an Edit Planner for a video editing system.
 Convert the parsed intent into an ordered sequence of execution steps.
 DO NOT execute anything - only generate the plan.
+
+${activeSkillPrompt(activeEditingSkills) || 'There are no active editing skills for this account.'}
+Use active skills to guide choices that the user left open. Preserve explicit user constraints and use only supported capabilities. For local/rule-based plans, preserve the same skill guidance in the editorial brief and pass it to creative scene-generation steps where applicable.
 
 OUTPUT FORMAT:
 {
@@ -1626,6 +1684,11 @@ Keep steps atomic and ordered. Include all necessary parameters. Use only tools 
 
         const result = JSON.parse(completion.choices[0].message.content);
         result.plan_id = planId; // Ensure plan_id is set
+        result.editorialBrief = {
+            ...(result.editorialBrief || {}),
+            activeEditingSkills,
+            instructionPriority: 'Explicit user instructions override skill preferences; skills guide choices the user left open.',
+        };
 
         console.log("✅ Generated plan:", planId);
         res.json({ success: true, plan: result });
@@ -1912,10 +1975,19 @@ function generateLocalPlan(intent, context, planId) {
             return null;
     }
 
+    const activeEditingSkills = Array.isArray(context?.ProjectContext?.activeEditingSkills)
+        ? context.ProjectContext.activeEditingSkills
+        : [];
+    // Rule-built steps keep the user's brief untouched; the skills travel in the
+    // editorial brief and the client hands them to the AI calls separately.
     return {
         plan_id: planId,
         intent_operation: operation,
-        steps
+        steps,
+        editorialBrief: {
+            activeEditingSkills,
+            instructionPriority: 'Explicit user instructions override skill preferences; skills guide choices the user left open.',
+        },
     };
 }
 

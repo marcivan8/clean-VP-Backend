@@ -80,6 +80,12 @@ for (const l of ['en', 'fr']) {
     }
     ok(true, `${l}: every integration in the code is listed (incl. TikTok, stock search, in-browser model files)`);
 }
+for (const l of ['en', 'fr']) {
+    const text = JSON.stringify(load(l, 'privacy'));
+    ok(/editing skills|compétences de montage/i.test(text), `${l}: privacy notice identifies stored editing skills`);
+    ok(/instructions.*AI provider|instructions.*prestataire d'IA/i.test(text), `${l}: privacy notice explains when skill instructions are sent to AI providers`);
+    ok(/uninstall|désinstallation/i.test(text), `${l}: retention explains skill removal`);
+}
 ok(/open\.tiktokapis\.com/.test(read('services/social/providers.js')), 'TikTok is a real integration in the code (so it must stay listed)');
 ok(!fs.readdirSync(path.join(root, 'routes')).some((f) => /revideoRender/i.test(f)) && !/LambdaClient|InvokeCommand/.test(read('index.js')), 'and nothing calls AWS Lambda any more');
 for (const l of ['en', 'fr']) {
