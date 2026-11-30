@@ -59,6 +59,12 @@ function loadSceneComposer() {
     if (!sceneComposerPromise) sceneComposerPromise = import(pathToFileURL(SCENE_COMPOSER_PATH).href);
     return sceneComposerPromise;
 }
+const TEMPLATE_GRAPHICS_PATH = path.join(__dirname, '..', '..', 'client', 'src', 'motion', 'TemplateGraphics.js');
+let templateGraphicsPromise = null;
+function loadTemplateGraphics() {
+    if (!templateGraphicsPromise) templateGraphicsPromise = import(pathToFileURL(TEMPLATE_GRAPHICS_PATH).href);
+    return templateGraphicsPromise;
+}
 
 const SCENE_COMPONENTS_BY_KIND = Object.freeze({
     intro: ['TitleSequence', 'KineticTitle'],
@@ -67,6 +73,40 @@ const SCENE_COMPONENTS_BY_KIND = Object.freeze({
     quote: ['QuoteCard', 'TitleSequence'],
     cta: ['CTAWidget', 'KineticTitle'],
     outro: ['TitleSequence', 'KineticTitle'],
+});
+// Curated, semantic picks from TemplateGraphics.js. Each id names a real
+// renderer template and is exposed only for beats it can express honestly.
+const SCENE_GRAPHICS_BY_KIND = Object.freeze({
+    intro: ['editorial-title', 'framed-headline', 'kinetic-word-cards'],
+    point: ['step-card', 'checklist', 'question-card', 'comparison-card', 'process-flow', 'concept-map', 'icon-label', 'phrase-chips'],
+    stat: ['stat-grid', 'bar-chart', 'line-graph', 'h-bar-chart', 'donut-chart', 'funnel', 'data-counter', 'circular-meter'],
+    quote: ['quote-card', 'comment-bubble', 'dm-bubble', 'reply-thread'],
+    cta: ['cta-banner', 'end-card', 'logo-reveal'],
+    outro: ['end-card', 'episode-badge', 'logo-reveal'],
+});
+const SCENE_GRAPHIC_REQUIRED_FIELDS = Object.freeze({
+    'editorial-title': ['headline'], 'framed-headline': ['headline'], 'kinetic-word-cards': ['words'],
+    'step-card': ['steps'], checklist: ['items'], 'question-card': ['question'],
+    'comparison-card': ['beforeLabel', 'beforeVal', 'afterLabel', 'afterVal'], 'process-flow': ['steps'],
+    'concept-map': ['center', 'nodes'], 'icon-label': ['text'], 'phrase-chips': ['phrases'],
+    'stat-grid': ['values', 'labels'], 'bar-chart': ['values', 'labels'], 'line-graph': ['values'],
+    'h-bar-chart': ['values', 'labels'], 'donut-chart': ['values', 'labels'], 'funnel': ['stages', 'values'],
+    'data-counter': ['value', 'label'], 'circular-meter': ['value', 'label'],
+    'quote-card': ['quote'], 'comment-bubble': ['text'], 'dm-bubble': ['text'], 'reply-thread': ['messages'],
+    'cta-banner': ['text'], 'end-card': ['title', 'cta'], 'logo-reveal': ['name'], 'episode-badge': ['series', 'number'],
+});
+const SCENE_GRAPHIC_CONTENT_FIELDS = new Set([
+    'headline', 'highlight', 'support', 'words', 'steps', 'title', 'items', 'question', 'beforeLabel', 'beforeVal',
+    'afterLabel', 'afterVal', 'nodes', 'center', 'text', 'phrases', 'values', 'labels', 'stages', 'value', 'label',
+    'quote', 'author', 'user', 'messages', 'users', 'cta', 'name', 'tagline', 'series', 'number',
+]);
+const SCENE_GRAPHIC_NON_FACT_FIELDS = new Set([
+    'style', 'theme', 'tone', 'icon', 'shape', 'divider', 'direction', 'mark',
+]);
+const SCENE_GRAPHIC_ENUMS = Object.freeze({
+    style: ['dark', 'light', 'card', 'minimal'], theme: ['dark', 'light'], tone: ['tip', 'warning', 'success', 'info'],
+    shape: ['circle', 'square', 'rounded'], divider: ['vertical', 'horizontal'], direction: ['horizontal', 'vertical', 'left', 'right'],
+    mark: ['underline', 'box', 'circle', 'none'],
 });
 const SCENE_BACKGROUND_KINDS = new Set(['gradient-wash', 'particles', 'light-sweep']);
 
@@ -89,6 +129,13 @@ function sceneVisualCatalog(looks = {}) {
     return Object.fromEntries(Object.entries(SCENE_COMPONENTS_BY_KIND).map(([kind, components]) => [
         kind,
         components.flatMap(component => Object.keys(looks[component] || {}).map(preset => ({ component, preset }))),
+    ]));
+}
+
+function sceneGraphicCatalog(templateDefaults = {}) {
+    return Object.fromEntries(Object.entries(SCENE_GRAPHICS_BY_KIND).map(([kind, templates]) => [
+        kind,
+        templates.filter(template => Object.hasOwn(templateDefaults, template)),
     ]));
 }
 
@@ -264,7 +311,7 @@ const EXIT_VERBS = ['fade-out', 'sink-out', 'fly-out', 'shrink-out', 'blur-out',
  * placeholders, so the feature degrades to "structure only" rather than
  * breaking.
  */
-function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, techniques = [], useVibedStandards = false, visualCatalog = {} }) {
+function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {} }) {
     // R103 — the shortlist retrieved from the knowledge base for THIS brief.
     // Absent (an older caller, or nothing scored) means the block is simply
     // not in the prompt and the model free-forms verbs exactly as before.
@@ -295,13 +342,25 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
     const visualLines = Object.entries(visualCatalog).map(([kind, options]) =>
         `- ${kind}: ${(options || []).map(option => `${option.component}/${option.preset}`).join(', ')}`
     );
+    const graphicLines = Object.entries(graphicCatalog).map(([kind, options]) =>
+        `- ${kind}: ${(options || []).map(template => {
+            const fields = graphicParamCatalog[template] || [];
+            return `${template}(${fields.map(field => `${field.name}${field.required ? '*' : ''}`).join(', ')})`;
+        }).join('; ')}`
+    );
     const visualDirection = [
         '',
         'DIRECT EACH BEAT AS A BUILDABLE SCENE, not just a line of copy.',
-        'Choose one visual treatment from this exact component/preset catalog for each beat:',
+        'For a beat without a typed graphic, choose one text/component treatment from this exact component/preset catalog:',
         ...(visualLines.length ? visualLines : ['- No visual catalog is available; omit visual selections.']),
-        'For each beat, add "visual":{"component":"...","preset":"..."} and a short "direction" describing the intended on-screen composition/action and how it advances the sequence.',
-        'Make adjacent beats visibly distinct while keeping one visual identity. The selected component and preset are executed by the scene composer; never name options outside the catalog.',
+        'When no graphic is selected, add "visual":{"component":"...","preset":"..."} and a short "direction" describing the composition/action and how it advances the sequence.',
+        'For an explanatory composition, choose at most ONE typed graphic instead; it replaces the default text component and carries its own hierarchy:',
+        ...(graphicLines.length ? graphicLines : ['- No graphic templates are available; omit graphic selections.']),
+        'Graphic data and labels must come from the transcript or brief. For charts, use only numbers actually spoken. Use compact labels and no imageUrl or raw scene/layer data.',
+        'Use the exact parameter names shown in the catalog; * marks a required field. List-like values are comma-separated strings unless the field clearly represents a single title or label. Omit a graphic if you cannot supply its required fields from evidence.',
+        ...(transcript ? ['For each intro, point, quote, or stat beat, include "evidence": a short exact, contiguous excerpt copied from the transcript that supports the beat. Never use a paraphrase as evidence. Omit a beat when no transcript phrase supports it. A CTA is allowed only when the brief requests it or the transcript contains an invitation.'] : []),
+        'Use the available composition controls when they serve the spoken idea: optional per-beat palette, vector (arrow, chart, meter, process-flow, route-line, callout, or simple geometric shape), particles, placement, spatial, camera, cadence, motionPath, effects, runs, or atmosphere. Keep parameters restrained and frame-safe; prefer one purposeful graphic system per beat over stacking decoration. Do not emit raw nodes/layers or unsupported component names.',
+        'Make adjacent beats visibly distinct while keeping one visual identity. The selected component/preset or typed graphic is executed by the scene composer; never name options outside the catalog.',
         'Composition craft: give each beat one clear focal element; use supporting text or accents only when they add hierarchy or explain the spoken point. Preserve negative space around the speaker and keep text inside platform-safe regions. Use stagger only when multiple layers should arrive in sequence; avoid making every layer move at once.',
         'Motion craft: choose a deliberate entrance, readable hold and purposeful exit from the selected technique. Prefer eased spatial movement for entrances and exits; reserve linear motion for intentional continuous drift or travel. Keep emphasis brief and subordinate to the message. Do not add motion or decoration that competes with the dialogue.',
         'Typography craft: keep each on-screen phrase short enough to read at phone size, use one display treatment per beat, and make supporting copy visibly subordinate. Do not cover faces, hands, or important source details.',
@@ -397,7 +456,7 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         ...standardsLines,
         '',
         'Reply as JSON only:',
-        '{"tone":"...","background":{"kind":"gradient-wash","color":"#00E5FF","color2":"#8A2BE2","opacity":0.16},"beats":[{"kind":"intro","text":"...","visual":{"component":"TitleSequence","preset":"cinematic"},"direction":"The title resolves from a dim outline into a clean hero lockup"},{"kind":"point","text":"...","kicker":"01","visual":{"component":"KineticTitle","preset":"creator"},"direction":"The key phrase lands as a single bold focal point","technique":"hook-slam-headline"},{"kind":"cta","text":"...","motion":{"enter":"slam-in","emphasis":"punch","energy":0.8}}]}',
+        '{"tone":"...","background":{"kind":"gradient-wash","color":"#00E5FF","color2":"#8A2BE2","opacity":0.16},"beats":[{"kind":"intro","text":"...","evidence":"exact words from the transcript","visual":{"component":"TitleSequence","preset":"cinematic"},"direction":"The title resolves from a dim outline into a clean hero lockup"},{"kind":"point","text":"...","evidence":"exact words from the transcript","kicker":"01","visual":{"component":"KineticTitle","preset":"creator"},"direction":"The key phrase lands as a single bold focal point","technique":"hook-slam-headline"},{"kind":"cta","text":"...","motion":{"enter":"slam-in","emphasis":"punch","energy":0.8}}]}',
     ].filter(Boolean).join('\n');
 }
 
@@ -716,7 +775,90 @@ function cleanCharAnim(raw) {
     return { kind, stagger, energy };
 }
 
-function cleanBeat(raw, visualCatalog = {}) {
+function normalizedEvidenceTokens(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+}
+
+function cleanTranscriptEvidence(value, transcript) {
+    const evidence = cleanLine(value, { maxWords: 20, maxChars: 160 });
+    const evidenceTokens = normalizedEvidenceTokens(evidence);
+    const transcriptTokens = normalizedEvidenceTokens(transcript);
+    if (evidenceTokens.length < 2 || evidenceTokens.length > 20 || transcriptTokens.length < evidenceTokens.length) return '';
+    const found = transcriptTokens.some((_, index) => evidenceTokens.every((token, offset) => transcriptTokens[index + offset] === token));
+    return found ? evidence : '';
+}
+
+// Some templates add meaning to a number: a "%" sign, "EPISODE n", or a share
+// of a whole. A number being spoken is not enough for those.
+function sceneGraphicMeaningIsSpoken(kind, params, source) {
+    const said = String(source || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (kind === 'circular-meter') {
+        return new RegExp(`(?<![\\d.,])${Number(params.value)}\\s*(?:%|percent|per cent|pour ?cent)`).test(said);
+    }
+    if (kind === 'episode-badge') {
+        return new RegExp(`episode\\s*(?:number |numero |n[o°] ?|#)?${Number(params.number)}(?!\\d)`).test(said);
+    }
+    if (kind === 'donut-chart') return String(params.values).split(',').filter(v => v.trim()).length >= 2;
+    return true;
+}
+
+function cleanSceneGraphic(raw, beatKind, graphicCatalog = {}, templateDefaults = {}, evidenceSource = '') {
+    if (!raw || typeof raw !== 'object' || typeof raw.kind !== 'string') return null;
+    const kind = raw.kind.trim();
+    const allowed = graphicCatalog[beatKind] || [];
+    const defaults = templateDefaults[kind];
+    if (!allowed.includes(kind) || !defaults || typeof defaults !== 'object') return null;
+    const sourceTokens = new Set(normalizedEvidenceTokens(evidenceSource));
+    const params = {};
+    const required = SCENE_GRAPHIC_REQUIRED_FIELDS[kind] || [];
+    const contentKeys = Object.keys(defaults).filter(key => SCENE_GRAPHIC_CONTENT_FIELDS.has(key));
+    for (const key of contentKeys) {
+        if (typeof defaults[key] === 'string') params[key] = '';
+    }
+    // Numeric content defaults are illustrative too (for example 84% in a
+    // meter). Require the model to provide evidence-backed values instead of
+    // accidentally letting a template demo number pass as spoken data.
+    for (const key of required) params[key] = '';
+    for (const [key, value] of Object.entries(raw.params && typeof raw.params === 'object' ? raw.params : {})) {
+        if (!Object.hasOwn(defaults, key) || ['imageUrl', 'scene', 'samples', 'voiceSamples', 'sfxMarks'].includes(key) || value == null) continue;
+        const fallback = defaults[key];
+        if (SCENE_GRAPHIC_CONTENT_FIELDS.has(key)) {
+            if (typeof fallback === 'number') {
+                const numeric = Number(value);
+                if (!Number.isFinite(numeric)) continue;
+                const tokens = normalizedEvidenceTokens(String(value));
+                if (tokens.some(token => /\d/.test(token) && !sourceTokens.has(token))) continue;
+                params[key] = Math.max(0, Math.min(1_000_000, numeric));
+                continue;
+            }
+            if (typeof fallback !== 'string' || typeof value !== 'string') continue;
+            const text = value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+            if (!text) continue;
+            const tokens = normalizedEvidenceTokens(text);
+            if (tokens.some(token => /\d/.test(token) && !sourceTokens.has(token))) continue;
+            if (!SCENE_GRAPHIC_NON_FACT_FIELDS.has(key) && tokens.some(token => token.length > 2 && !sourceTokens.has(token))) continue;
+            params[key] = text;
+        } else if (/(?:^|[A-Z])(?:color|accent|background|borderColor)$/i.test(key) && typeof value === 'string') {
+            if (/^#[\da-f]{6}$/i.test(value.trim())) params[key] = value.trim();
+        } else if (SCENE_GRAPHIC_ENUMS[key] && typeof value === 'string') {
+            if (SCENE_GRAPHIC_ENUMS[key].includes(value.trim().toLowerCase())) params[key] = value.trim().toLowerCase();
+        } else if (typeof fallback === 'number' && Number.isFinite(Number(value))) {
+            const numeric = Number(value);
+            const isFraction = ['opacity', 'progress', 'cycle', 'glow'].includes(key);
+            params[key] = Math.max(isFraction ? 0 : -1000, Math.min(isFraction ? 1 : 1000, numeric));
+        } else if (typeof fallback === 'boolean' && typeof value === 'boolean') {
+            params[key] = value;
+        } else if (typeof fallback === 'string' && typeof value === 'string' && SCENE_GRAPHIC_NON_FACT_FIELDS.has(key)) {
+            const text = value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 48);
+            if (text) params[key] = text;
+        }
+    }
+    if (required.some(key => params[key] === undefined || params[key] === '')) return null;
+    if (!sceneGraphicMeaningIsSpoken(kind, params, evidenceSource)) return null;
+    return { kind, params };
+}
+
+function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}, templateDefaults = {}, evidenceSource = transcript) {
     if (!raw || typeof raw !== 'object') return null;
     const kind = BEAT_KINDS.includes(raw.kind) ? raw.kind : null;
     if (!kind) return null;
@@ -736,6 +878,8 @@ function cleanBeat(raw, visualCatalog = {}) {
         ? { component: requestedVisual.component, preset: requestedVisual.preset }
         : null;
     const direction = cleanLine(raw.direction, { maxWords: 24, maxChars: 180 });
+    const evidence = cleanTranscriptEvidence(raw.evidence, transcript);
+    const graphic = cleanSceneGraphic(raw.graphic, kind, graphicCatalog, templateDefaults, evidenceSource);
     const expressions = cleanExpressions(raw.expressions);
     const trackMatte = cleanTrackMatte(raw.trackMatte);
     const parentId = typeof raw.parentId === 'string' && raw.parentId.trim() ? raw.parentId.trim().slice(0, 80) : null;
@@ -769,6 +913,8 @@ function cleanBeat(raw, visualCatalog = {}) {
         ...(motion ? { motion } : {}),
         ...(visual ? { visual } : {}),
         ...(direction ? { direction } : {}),
+        ...(evidence ? { evidence } : {}),
+        ...(graphic ? { graphic } : {}),
         ...(expressions ? { expressions } : {}),
         ...(trackMatte ? { trackMatte } : {}),
         ...(parentId ? { parentId } : {}),
@@ -794,7 +940,7 @@ function cleanBeat(raw, visualCatalog = {}) {
     };
 }
 
-function cleanScenePlan(raw, visualCatalog = {}) {
+function cleanScenePlan(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}, templateDefaults = {}, evidenceSource = transcript) {
     if (!raw || typeof raw !== 'object') return null;
     const title = cleanLine(raw.title, { maxWords: 7, maxChars: 70 });
     const cta = cleanLine(raw.cta, { maxWords: 5, maxChars: 40 });
@@ -810,7 +956,7 @@ function cleanScenePlan(raw, visualCatalog = {}) {
     // R101 PHASE 1 — when the model also decided the structure: an ordered
     // beat list and a tone word, both validated against the same vocabulary
     // SceneDirector.js itself uses.
-    const beats = Array.isArray(raw.beats) ? raw.beats.slice(0, 8).map(beat => cleanBeat(beat, visualCatalog)).filter(Boolean) : [];
+    const beats = Array.isArray(raw.beats) ? raw.beats.slice(0, 8).map(beat => cleanBeat(beat, visualCatalog, transcript, graphicCatalog, templateDefaults, evidenceSource)).filter(Boolean) : [];
     const toneRaw = typeof raw.tone === 'string' ? raw.tone.trim().toLowerCase() : '';
     const tone = TONE_KEYS.includes(toneRaw) ? toneRaw : '';
     const background = cleanSceneBackground(raw.background);
@@ -946,9 +1092,18 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
     }));
 
     let visualCatalog = {};
+    let graphicCatalog = {};
+    let graphicParamCatalog = {};
+    let templateDefaults = {};
     try {
         const { LOOKS } = await loadSceneComposer();
+        ({ TEMPLATE_DEFAULTS: templateDefaults } = await loadTemplateGraphics());
         visualCatalog = sceneVisualCatalog(LOOKS);
+        graphicCatalog = sceneGraphicCatalog(templateDefaults);
+        graphicParamCatalog = Object.fromEntries(Object.values(graphicCatalog).flat().map(template => [
+            template,
+            Object.keys(templateDefaults[template] || {}).map(name => ({ name, required: (SCENE_GRAPHIC_REQUIRED_FIELDS[template] || []).includes(name) })),
+        ]));
     } catch (err) {
         // The scene plan remains usable with tone defaults if the optional
         // visual catalogue cannot be loaded in this deployment.
@@ -963,8 +1118,8 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
             tone: cleanTone,
             platform: cleanPlatform,
             timeoutMs: sceneTimeoutMs,
-            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, techniques, visualCatalog, useVibedStandards: true }),
-            cleanPlan: (raw) => cleanScenePlan(raw, visualCatalog),
+            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, useVibedStandards: true }),
+            cleanPlan: (raw) => cleanScenePlan(raw, visualCatalog, cleanTranscript, graphicCatalog, templateDefaults, `${cleanTranscript}\n${cleanBrief}`),
         });
         return res.json({
             source: result.source,

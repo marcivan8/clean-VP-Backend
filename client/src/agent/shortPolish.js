@@ -444,6 +444,99 @@ export function fallbackShortScenePlan(words, {
     };
 }
 
+/** Merge AI art direction with deterministic, word-timed transcript evidence. */
+export function buildHybridScenePlan(localPlan, aiPlan, words, duration = 0) {
+    if (!localPlan || !aiPlan || !Array.isArray(aiPlan.beats) || !Array.isArray(words)) return localPlan || null;
+    const normalizeTokens = value => String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .match(/[\p{L}\p{N}]+/gu) || [];
+    const timedTokens = words.flatMap(word => {
+        const tokens = normalizeTokens(wordOf(word));
+        const start = Number(word?.start);
+        const end = Number(word?.end);
+        if (!tokens.length || !Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
+        return tokens.map(token => ({ token, start, end }));
+    });
+    const locateEvidence = evidence => {
+        const needle = normalizeTokens(evidence);
+        if (needle.length < 2 || needle.length > 20) return null;
+        for (let start = 0; start <= timedTokens.length - needle.length; start += 1) {
+            if (needle.every((token, index) => token === timedTokens[start + index].token)) {
+                return { start: timedTokens[start].start, end: timedTokens[start + needle.length - 1].end };
+            }
+        }
+        return null;
+    };
+
+    const grounded = aiPlan.beats.map(beat => {
+        const timing = locateEvidence(beat?.evidence);
+        if (!timing) return null;
+        const durationLimit = Number(duration);
+        const boundedStart = Math.max(0, timing.start);
+        const boundedEnd = durationLimit > 0
+            ? Math.min(durationLimit, Math.max(boundedStart + 0.1, timing.end))
+            : Math.max(boundedStart + 0.1, timing.end);
+        if (durationLimit > 0 && boundedStart >= durationLimit || boundedEnd <= boundedStart) return null;
+        if (beat.kind === 'stat') {
+            const evidenceNumbers = new Set(normalizeTokens(beat.evidence).filter(token => /\d/.test(token)));
+            const statNumbers = normalizeTokens(`${beat.value || ''} ${beat.label || ''}`).filter(token => /\d/.test(token));
+            if (statNumbers.some(number => !evidenceNumbers.has(number))) return null;
+        }
+        // Keep authored display copy tied to the exact words used to place the
+        // beat. The AI can choose the visual treatment; it cannot paraphrase a
+        // claim into the timeline without a transcript-grounded excerpt.
+        const copy = beat.evidence;
+        const evidenceNumbers = new Set(normalizeTokens(beat.evidence).filter(token => /\d/.test(token)));
+        const copyNumbers = normalizeTokens(copy).filter(token => /\d/.test(token));
+        if (copyNumbers.some(number => !evidenceNumbers.has(number))) return null;
+        return { ...beat, ...(copy ? { text: copy } : {}), start: boundedStart, end: boundedEnd, source: 'ai-directed' };
+    }).filter(Boolean);
+    if (!grounded.length) return localPlan;
+
+    const localBeats = Array.isArray(localPlan.beats) ? localPlan.beats : [];
+    const aiIntro = grounded.find(beat => beat.kind === 'intro');
+    const localIntro = localBeats.find(beat => beat.kind === 'intro');
+    const beats = [aiIntro || localIntro].filter(Boolean);
+    const localOpeningPoint = localBeats.find(beat => beat.kind === 'point');
+    const aiOpeningPoint = openingPointForHook(grounded, Number(duration), 2.9);
+    if (aiOpeningPoint) beats.push(aiOpeningPoint);
+    else if (!aiIntro && localOpeningPoint && Number(duration) >= 8) beats.push(localOpeningPoint);
+
+    const localMoments = Array.isArray(localPlan.timedMoments) ? localPlan.timedMoments : [];
+    const bodyBeats = grounded.filter(beat => ['point', 'quote', 'stat'].includes(beat.kind));
+    const mergedMoments = localMoments.map(moment => {
+        const directed = bodyBeats.find(beat => Math.abs(Number(beat.start) - Number(moment.start)) <= 2.2);
+        return directed ? {
+            ...moment,
+            ...directed,
+            // The local planner's words and exact speech timing remain the
+            // canonical body copy when it found the same transcript moment.
+            text: moment.text,
+            start: Number(moment.start),
+            end: Number(moment.end),
+        } : moment;
+    });
+    for (const beat of bodyBeats) {
+        if (localMoments.some(moment => Math.abs(Number(moment.start) - Number(beat.start)) <= 2.2)) continue;
+        mergedMoments.push(beat);
+    }
+    mergedMoments.sort((a, b) => Number(a.start) - Number(b.start));
+    return {
+        ...localPlan,
+        ...aiPlan,
+        beats,
+        timedMoments: mergedMoments,
+        source: 'hybrid-ai',
+    };
+}
+
+function openingPointForHook(grounded, duration, hookWindow) {
+    if (duration < 8) return null;
+    return grounded.find(beat => beat.kind === 'point' && Number(beat.start) <= hookWindow) || null;
+}
+
 /** Spoken prices, percentages and figures in timeline words: [{t, text}]. */
 export function spokenNumbers(words, { max = 4, gap = 4 } = {}) {
     const out = [];
@@ -1107,6 +1200,7 @@ export function polishShort(built, profile, opts = {}) {
         const usable = (b) => !!(b && (
             (typeof b.text === 'string' && b.text.trim())
             || (b.kind === 'stat' && typeof b.value === 'string' && b.value.trim())
+            || (b.graphic && typeof b.graphic.kind === 'string')
         ));
         const openingBeats = planBeats.filter(b => b.kind !== 'cta' && b.kind !== 'outro').filter(usable);
         // Fall back to the flat title/points shape for a plan that has no
@@ -1154,7 +1248,7 @@ export function polishShort(built, profile, opts = {}) {
                     safeZone: profile?.safeZone,
                     subject: SYNTHETIC_SPEAKER_SUBJECT,
                     palette: { accent: look.accent, text: look.titleColor },
-                    background: { kind: 'gradient-wash', color: look.accent, color2: sourceAccent || '#0B0F15', opacity: 0.14 },
+                    background: scenePlan?.background || { kind: 'gradient-wash', color: look.accent, color2: sourceAccent || '#0B0F15', opacity: 0.14 },
                     fontFamily: referenceStyle?.titleStyle?.fontFamily,
                     titleComponent: referenceStyle?.titleComponent,
                     titlePreset: referenceStyle?.titlePreset,
@@ -1522,7 +1616,7 @@ export function polishShort(built, profile, opts = {}) {
             ? Math.min(naturalSceneCap, referenceStyle.graphicsMax)
             : naturalSceneCap;
         const timed = opts.scenePlan.timedMoments
-            .filter(m => m && typeof m.text === 'string' && m.text.trim())
+            .filter(m => m && ((typeof m.text === 'string' && m.text.trim()) || (m.kind === 'stat' && m.value) || (m.graphic && typeof m.graphic.kind === 'string')))
             .filter(m => Number(m.start) >= (want.title ? hookSpan : 0) + 0.4 && Number(m.start) < duration - 1)
             .filter(m => !spokenNumbers(words).some(n => Math.abs(n.t - Number(m.start)) < 2.2))
             .filter(m => !moments.some(event => Math.abs(Number(event.timelineTime) - Number(m.start)) < 1.8))
@@ -1533,14 +1627,38 @@ export function polishShort(built, profile, opts = {}) {
             const sceneDuration = Math.max(0.8, Math.min(1.8, duration - at));
             const sceneDirection = referenceStyle?.sceneDirections?.filter(item => item.role === 'graphic' || item.role === 'title')?.[count + 1];
             const motionCue = referenceMotionCue(referenceStyle, 'graphic', duration > 0 ? at / duration : 0);
+            const momentKind = ['quote', 'stat'].includes(moment.kind) ? moment.kind : 'point';
+            const designedBeat = {
+                kind: momentKind,
+                ...(moment.text ? { text: moment.text } : {}),
+                ...(moment.value ? { value: moment.value } : {}),
+                ...(moment.label ? { label: moment.label } : {}),
+                ...(moment.kicker ? { kicker: moment.kicker } : {}),
+                ...(moment.technique ? { technique: moment.technique } : {}),
+                ...(moment.motion ? { motion: moment.motion } : {}),
+                ...(moment.graphic ? { graphic: moment.graphic } : {}),
+                ...(moment.visual ? { visual: moment.visual } : {}),
+                ...(moment.direction ? { direction: moment.direction } : {}),
+                ...(moment.placement ? { placement: moment.placement } : {}),
+                ...(moment.spatial ? { spatial: moment.spatial } : {}),
+                ...(moment.vector ? { vector: moment.vector } : {}),
+                ...(moment.motionPath ? { motionPath: moment.motionPath } : {}),
+                ...(moment.runs ? { runs: moment.runs } : {}),
+                ...(moment.palette ? { palette: moment.palette } : {}),
+                ...(moment.particles ? { particles: moment.particles } : {}),
+                ...(moment.leaderLine ? { leaderLine: moment.leaderLine } : {}),
+                ...(moment.mockup ? { mockup: moment.mockup } : {}),
+                ...(moment.kineticBadge ? { kineticBadge: moment.kineticBadge } : {}),
+                ...(moment.atmosphere ? { atmosphere: moment.atmosphere } : {}),
+                ...(moment.textPath ? { textPath: moment.textPath } : {}),
+                ...(moment.charAnim ? { charAnim: moment.charAnim } : {}),
+                ...(moment.effects ? { effects: moment.effects } : {}),
+                ...(moment.cadence ? { cadence: moment.cadence } : {}),
+                ...(moment.camera ? { camera: moment.camera } : {}),
+                ...(moment.expressions ? { expressions: moment.expressions } : {}),
+            };
             const designed = composeSceneFromBrief('A concise transcript-grounded supporting graphic for a short-form video.', {
-                plan: { beats: [{
-                    kind: moment.kind === 'quote' ? 'quote' : 'point',
-                    text: moment.text,
-                    ...(moment.kicker ? { kicker: moment.kicker } : {}),
-                    ...(moment.technique ? { technique: moment.technique } : {}),
-                    ...(moment.motion ? { motion: moment.motion } : {}),
-                }] },
+                plan: { beats: [designedBeat] },
                 tone: opts.scenePlan?.tone || 'viral',
                 duration: sceneDuration,
                 aspectRatio: built?.aspectRatio || '9:16',
@@ -1769,4 +1887,4 @@ export function shiftToShort(list, start, end, key = 'start') {
         }));
 }
 
-export default { POLISH_LOOK, headlineFromText, fallbackShortScenePlan, spokenNumbers, emphasisIndices, phraseFromWords, repairGeneratedTitleLayout, polishShort, shiftToShort };
+export default { POLISH_LOOK, headlineFromText, fallbackShortScenePlan, buildHybridScenePlan, spokenNumbers, emphasisIndices, phraseFromWords, repairGeneratedTitleLayout, polishShort, shiftToShort };

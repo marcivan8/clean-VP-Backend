@@ -1581,16 +1581,19 @@ function drawQuoteCard(ctx, p, t, duration, F) {
         ctx.fillText(quoteStr.slice(56, 116), 36, 168);
     }
 
-    // Author line
-    const authorY = h - 45;
-    ctx.fillStyle = p.color || '#FFE500';
-    ctx.beginPath();
-    ctx.arc(48, authorY - 6, 10, 0, Math.PI * 2);
-    ctx.fill();
+    // Author line, only for a named author: a quote is never attributed by default.
+    const author = String(p.author || '').trim();
+    if (author) {
+        const authorY = h - 45;
+        ctx.fillStyle = p.color || '#FFE500';
+        ctx.beginPath();
+        ctx.arc(48, authorY - 6, 10, 0, Math.PI * 2);
+        ctx.fill();
 
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = `bold 20px "${F.label}"`;
-    ctx.fillText(String(p.author || 'AUTHOR').toUpperCase(), 70, authorY);
+        ctx.fillStyle = '#94A3B8';
+        ctx.font = `bold 20px "${F.label}"`;
+        ctx.fillText(author.toUpperCase(), 70, authorY);
+    }
 
     ctx.restore();
 }
@@ -2262,36 +2265,39 @@ function drawCommentBubble(ctx, p, t, duration, F) {
     ctx.fill();
     ctx.stroke();
 
-    // Avatar Circle
-    const avX = 52, avY = 56;
-    const grad = ctx.createLinearGradient(avX - 22, avY - 22, avX + 22, avY + 22);
-    grad.addColorStop(0, p.color || '#38BDF8');
-    grad.addColorStop(1, '#818CF8');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(avX, avY, 22, 0, Math.PI * 2);
-    ctx.fill();
+    // No username means no avatar or name: an account is never invented.
+    const userStr = String(p.user || '').trim();
+    if (userStr) {
+        // Avatar Circle
+        const avX = 52, avY = 56;
+        const grad = ctx.createLinearGradient(avX - 22, avY - 22, avX + 22, avY + 22);
+        grad.addColorStop(0, p.color || '#38BDF8');
+        grad.addColorStop(1, '#818CF8');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(avX, avY, 22, 0, Math.PI * 2);
+        ctx.fill();
 
-    // Avatar Initial
-    const userStr = String(p.user || '@marcus_dev');
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = `bold 18px "${F.label}"`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(userStr.replace('@', '')[0]?.toUpperCase() || 'U', avX, avY);
+        // Avatar Initial
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `bold 18px "${F.label}"`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(userStr.replace('@', '')[0]?.toUpperCase() || 'U', avX, avY);
 
-    // Username
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = `bold 22px "${F.label}"`;
-    ctx.fillText(userStr, 90, 52);
+        // Username
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `bold 22px "${F.label}"`;
+        ctx.fillText(userStr, 90, 52);
 
-    // Verified badge icon
-    ctx.fillStyle = '#38BDF8';
-    ctx.beginPath();
-    ctx.arc(90 + ctx.measureText(userStr).width + 16, 45, 8, 0, Math.PI * 2);
-    ctx.fill();
+        // Verified badge icon
+        ctx.fillStyle = '#38BDF8';
+        ctx.beginPath();
+        ctx.arc(90 + ctx.measureText(userStr).width + 16, 45, 8, 0, Math.PI * 2);
+        ctx.fill();
+    }
 
     // Comment Text
     ctx.fillStyle = '#E2E8F0';

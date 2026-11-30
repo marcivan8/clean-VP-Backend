@@ -35,10 +35,108 @@ import { harmonisePalette } from './ColorTheory.js';
 import { contentRectFor, resolveFrame } from './SceneLayout.js';
 import { createScene, createGroup, createNode, normalizeScene, sceneContentDuration, NODE_TYPES } from './SceneSchema.js';
 import { auditMotionCraft } from './MotionCraftQA.js';
+import { TEMPLATE_DEFAULTS, TEMPLATE_KINDS, templateSize } from './TemplateGraphics.js';
+import { composeMotion, VERBS } from './MotionComposer.js';
+import { LAYER_KINDS } from './MotionSchema.js';
 
 /** The kinds of beat a graphic sequence is built from. */
 export const BEAT_KINDS = ['intro', 'point', 'stat', 'quote', 'cta', 'outro'];
 export const BACKGROUND_MOTIONS = ['gradient-wash', 'particles', 'light-sweep'];
+
+// Scene-plan graphics are typed references into the shared template renderer,
+// never model-authored layer trees. Keep the beat map in sync with the
+// server-side scene-plan allowlist; TEMPLATE_KINDS/TEMPLATE_DEFAULTS provide
+// the second gate against templates that do not exist in this build.
+const BEAT_GRAPHICS = Object.freeze({
+    intro: ['editorial-title', 'framed-headline', 'kinetic-word-cards'],
+    point: ['step-card', 'checklist', 'question-card', 'comparison-card', 'process-flow', 'concept-map', 'icon-label', 'phrase-chips'],
+    stat: ['stat-grid', 'bar-chart', 'line-graph', 'h-bar-chart', 'donut-chart', 'funnel', 'data-counter', 'circular-meter'],
+    quote: ['quote-card', 'comment-bubble', 'dm-bubble', 'reply-thread'],
+    cta: ['cta-banner', 'end-card', 'logo-reveal'],
+    outro: ['end-card', 'episode-badge', 'logo-reveal'],
+});
+
+const GRAPHIC_REQUIRED_FIELDS = Object.freeze({
+    'editorial-title': ['headline'], 'framed-headline': ['headline'], 'kinetic-word-cards': ['words'],
+    'step-card': ['steps'], checklist: ['items'], 'question-card': ['question'],
+    'comparison-card': ['beforeLabel', 'beforeVal', 'afterLabel', 'afterVal'], 'process-flow': ['steps'],
+    'concept-map': ['center', 'nodes'], 'icon-label': ['text'], 'phrase-chips': ['phrases'],
+    'stat-grid': ['values', 'labels'], 'bar-chart': ['values', 'labels'], 'line-graph': ['values'],
+    'h-bar-chart': ['values', 'labels'], 'donut-chart': ['values', 'labels'], funnel: ['stages', 'values'],
+    'data-counter': ['value', 'label'], 'circular-meter': ['value', 'label'],
+    'quote-card': ['quote'], 'comment-bubble': ['text'], 'dm-bubble': ['text'], 'reply-thread': ['messages'],
+    'cta-banner': ['text'], 'end-card': ['title', 'cta'], 'logo-reveal': ['name'], 'episode-badge': ['series', 'number'],
+});
+const GRAPHIC_ENUMS = Object.freeze({
+    style: ['dark', 'light', 'card', 'minimal'], theme: ['dark', 'light'],
+    tone: ['tip', 'warning', 'success', 'info'], shape: ['circle', 'square', 'rounded'],
+    divider: ['vertical', 'horizontal'], direction: ['horizontal', 'vertical', 'left', 'right'],
+    mark: ['underline', 'box', 'circle', 'none'],
+});
+
+// Template settings that change the look and never put words on screen.
+const GRAPHIC_VISUAL_KEY = /color|accent|background|^(?:style|theme|tone|shape|divider|direction|mark|icon|side)$/i;
+
+function cleanPlannedGraphic(raw, beatKind) {
+    if (!raw || typeof raw !== 'object' || typeof raw.kind !== 'string') return null;
+    const kind = raw.kind.trim();
+    const defaults = TEMPLATE_DEFAULTS[kind];
+    if (!BEAT_GRAPHICS[beatKind]?.includes(kind) || !TEMPLATE_KINDS.includes(kind) || !defaults) return null;
+    const source = raw.params && typeof raw.params === 'object' ? raw.params : {};
+    const params = {};
+    for (const [key, fallback] of Object.entries(defaults)) {
+        // Template defaults are demo content (sample authors, handles, copy).
+        // Text starts empty so only what the plan supplies can reach the screen.
+        if (typeof fallback === 'string' && !GRAPHIC_VISUAL_KEY.test(key)) params[key] = '';
+        const value = source[key];
+        if (value == null || ['imageUrl', 'scene', 'samples', 'voiceSamples', 'sfxMarks'].includes(key)) continue;
+        if (typeof fallback === 'string' && typeof value === 'string') {
+            const text = Array.from(value, char => {
+                const code = char.charCodeAt(0);
+                return code <= 0x1f || code === 0x7f ? ' ' : char;
+            }).join('').replace(/\s+/g, ' ').trim().slice(0, 180);
+            if (!text) continue;
+            if (GRAPHIC_ENUMS[key]) {
+                if (GRAPHIC_ENUMS[key].includes(text.toLowerCase())) params[key] = text.toLowerCase();
+            } else if (/(?:^|[A-Z])(?:color|accent|background|borderColor)$/i.test(key)) {
+                if (/^#[\da-f]{6}$/i.test(text)) params[key] = text;
+            } else {
+                params[key] = text;
+            }
+        } else if (typeof fallback === 'number' && Number.isFinite(Number(value))) {
+            params[key] = Math.max(0, Math.min(1_000_000, Number(value)));
+        } else if (typeof fallback === 'boolean' && typeof value === 'boolean') {
+            params[key] = value;
+        }
+    }
+    if ((GRAPHIC_REQUIRED_FIELDS[kind] || []).some(key => params[key] === undefined || params[key] === '')) return null;
+    return { kind, params };
+}
+
+function graphicMotion(beat, duration) {
+    const motion = beat.motion && typeof beat.motion === 'object' ? beat.motion : {};
+    const energy = Math.max(0.25, Math.min(0.68, num(motion.energy, 0.46)));
+    const introDuration = Math.min(0.58, Math.max(0.18, duration * 0.24));
+    const enter = VERBS[motion.enter] ? motion.enter : 'fade-in';
+    const emphasis = VERBS[motion.emphasis] ? motion.emphasis : null;
+    const hold = VERBS[motion.hold] ? motion.hold : null;
+    const exit = VERBS[motion.exit] ? motion.exit : null;
+    const beats = [{ verb: enter, at: 0, duration: introDuration, energy }];
+    if (hold) {
+        const holdEnd = exit ? duration - Math.min(0.36, Math.max(0.15, duration * 0.16)) : duration;
+        beats.push({ verb: hold, at: Math.min(introDuration, duration * 0.2), duration: Math.max(0.25, holdEnd - introDuration), energy: Math.min(0.36, energy * 0.62) });
+    }
+    if (emphasis) {
+        beats.push({ verb: emphasis, at: Math.min(duration * 0.42, Math.max(introDuration, 0.45)), duration: Math.min(0.48, duration * 0.22), energy: energy * 0.72 });
+    } else if (!hold && duration >= 1.8) {
+        beats.push({ verb: 'breathe', at: Math.min(duration * 0.28, 0.8), duration: Math.max(0.35, duration * 0.48), energy: 0.22 });
+    }
+    if (exit) {
+        const exitDuration = Math.min(0.36, Math.max(0.15, duration * 0.16));
+        beats.push({ verb: exit, at: Math.max(0, duration - exitDuration), duration: exitDuration, energy: energy * 0.58 });
+    }
+    return composeMotion({ beats }, { duration, kind: LAYER_KINDS.SHAPE }).animations;
+}
 
 function cleanBackground(raw, palette) {
     if (!raw || typeof raw !== 'object' || !BACKGROUND_MOTIONS.includes(raw.kind)) return null;
@@ -254,6 +352,7 @@ export function planFromBrief(brief, opts = {}) {
                 // against the look's own motion in SceneComposer.resolveLook,
                 // never used raw.
                 motion: (b?.motion && typeof b.motion === 'object') ? b.motion : null,
+                graphic: cleanPlannedGraphic(b?.graphic, kind),
                 spatial: (b?.spatial && typeof b.spatial === 'object') ? b.spatial : ((b?.scene3d && typeof b.scene3d === 'object') ? b.scene3d : null),
                 placement: typeof b?.placement === 'string' ? b.placement : null,
                 expressions: (b?.expressions && typeof b.expressions === 'object') ? b.expressions : null,
@@ -526,7 +625,7 @@ export function composeSceneFromBrief(brief, opts = {}) {
             ? presetSpec[occurrence % presetSpec.length]
             : (presetSpec || Object.keys(LOOKS[spec.component] || {})[0]);
         const text = beat.text || placeholderFor(beat, i + 1);
-        if (!beat.text && beat.kind !== 'stat') placeholders.push(text);
+        if (!beat.text && !beat.graphic && beat.kind !== 'stat') placeholders.push(text);
 
         const params = {
             duration,
@@ -545,7 +644,7 @@ export function composeSceneFromBrief(brief, opts = {}) {
         if (beat.kind === 'stat') {
             params.value = beat.value || '+00%';
             params.label = beat.label || text;
-            if (!beat.value) placeholders.push(params.value);
+            if (!beat.value && !beat.graphic) placeholders.push(params.value);
         } else {
             params.title = text;
             if (beat.kicker) params.kicker = beat.kicker;
@@ -553,7 +652,29 @@ export function composeSceneFromBrief(brief, opts = {}) {
         }
 
         let innerChildren = [];
-        if (Array.isArray(beat.nodes) && beat.nodes.length > 0) {
+        if (beat.graphic) {
+            // A typed template is a complete, editable composition beat. Its
+            // own text hierarchy replaces the generic title treatment so we
+            // do not stack a second oversized headline over the graphic.
+            const naturalSize = templateSize(beat.graphic.kind, beat.graphic.params);
+            const horizontalRoom = Math.max(0, Math.min(placement.x - 8, 92 - placement.x)) * 2;
+            const maxWidth = frame.w * Math.min(0.84, horizontalRoom / 100);
+            const maxHeight = frame.h * 0.42;
+            const scale = Math.max(0.18, Math.min(2.4, maxWidth / naturalSize.w, maxHeight / naturalSize.h));
+            const size = { w: naturalSize.w, h: naturalSize.h };
+            const y = placement.anchor === 'top' ? 34 : placement.anchor === 'bottom' ? 66 : 50;
+            const graphicNode = createNode(NODE_TYPES.SHAPE, {
+                name: `${beat.kind} · ${beat.graphic.kind}`,
+                start: 0,
+                duration,
+                transform: { x: placement.x, y, scale },
+                size,
+                template: { kind: beat.graphic.kind, params: { ...beat.graphic.params } },
+                animations: graphicMotion(beat, duration),
+                origin: { role: 'planned-graphic', beat: beat.kind, template: beat.graphic.kind },
+            });
+            innerChildren = [graphicNode];
+        } else if (Array.isArray(beat.nodes) && beat.nodes.length > 0) {
             innerChildren = beat.nodes.map(n => ({ ...n }));
         } else {
             const beatScene = composeComponentScene(spec.component, preset, params, { frame, safeZone: opts.safeZone, rect: placement.rect });
@@ -604,7 +725,7 @@ export function composeSceneFromBrief(brief, opts = {}) {
         }
 
         // 5. Procedural atmospheric particle layer
-        if (beat.particles && typeof beat.particles === 'object') {
+        if (!beat.graphic && beat.particles && typeof beat.particles === 'object') {
             const particleNode = createNode(NODE_TYPES.SHAPE, {
                 name: `${beat.kind} Atmospheric Particles`,
                 start: 0,
@@ -624,7 +745,7 @@ export function composeSceneFromBrief(brief, opts = {}) {
         }
 
         // 6. Procedural vector accent layer
-        if (beat.vector && typeof beat.vector === 'object') {
+        if (!beat.graphic && beat.vector && typeof beat.vector === 'object') {
             const vectorNode = createNode(NODE_TYPES.SHAPE, {
                 name: `${beat.kind} Vector Accent`,
                 start: 0.1,
@@ -800,7 +921,12 @@ export function composeSceneFromBrief(brief, opts = {}) {
             children: innerChildren,
             // A beat arrives as one move: its layers stagger inside it.
             motion: { stagger: plan.pacing === 'rapid' ? 0.08 : 0.12, order: 'forward' },
-            origin: { beat: beat.kind, index: i, component: spec.component, preset },
+            origin: {
+                beat: beat.kind,
+                index: i,
+                component: beat.graphic ? 'TemplateGraphics' : spec.component,
+                preset: beat.graphic ? beat.graphic.kind : preset,
+            },
         }));
         cursor = round(cursor + duration);
     });
@@ -852,7 +978,8 @@ export function composeSceneFromBrief(brief, opts = {}) {
             visualDirections: plan.beats.map((beat, index) => ({
                 beat: index + 1,
                 kind: beat.kind,
-                ...(visualForBeat(beat) || {}),
+                ...(beat.graphic ? { graphic: beat.graphic.kind } : {}),
+                ...(!beat.graphic ? (visualForBeat(beat) || {}) : {}),
                 ...(beat.direction ? { direction: beat.direction } : {}),
             })),
             placeholders: placeholders.length,

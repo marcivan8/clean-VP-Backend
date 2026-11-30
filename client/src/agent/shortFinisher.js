@@ -18,7 +18,7 @@
 
 import { authFetch } from '../utils/authFetch.js';
 import { buildShortTimeline, DUO_CAPTION_Y } from './shortTimeline.js';
-import { fallbackShortScenePlan, polishShort, shiftToShort } from './shortPolish.js';
+import { buildHybridScenePlan, fallbackShortScenePlan, polishShort, shiftToShort } from './shortPolish.js';
 import { collectSfxCues, mergeSfxCues, sfxVolume, SFX_QUERIES } from './sfxCues.js';
 import { sfxPlayableUrl } from './animateMoments.js';
 import { PLATFORM_PROFILES } from './PlatformProfiles.js';
@@ -327,7 +327,7 @@ export async function finishShort(state, short, opts = {}) {
     }));
 
     const scenePlan = (isDesktop && isReel && generativePlan?.beats?.length > 0)
-        ? { ...localPlan, ...generativePlan, beats: generativePlan.beats, source: 'ai-scene-plan' }
+        ? buildHybridScenePlan(localPlan, generativePlan, words, built.duration)
         : localPlan;
 
     // Reel finish uses the designed scene suite by default. Explicit layers

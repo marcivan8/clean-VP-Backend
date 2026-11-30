@@ -68,7 +68,7 @@ import { PLATFORM_PROFILES, MAX_SHORT_COUNT, assignPlatforms, platformsFromText 
 // source length, editing style) above a one-minute floor, not from a
 // per-platform constant. See agent/shortLength.js.
 import { planShortLength, fitShortCount, MIN_SHORT_SECONDS } from './shortLength.js';
-import { applyReferenceMotionToTimeline, fallbackShortScenePlan, polishShort } from './shortPolish.js'; // R92 round C
+import { applyReferenceMotionToTimeline, buildHybridScenePlan, fallbackShortScenePlan, polishShort } from './shortPolish.js'; // R92 round C
 import { reviewAutoFinishVisuals } from './autoFinishVisualReview.js';
 import { buildStyleReferencePlan } from '../motion/StyleReferenceAdapter.js';
 import { getReferenceStyleProfile } from './referenceStyleService.js';
@@ -2529,7 +2529,7 @@ export class MediaExecutionEngine {
                         platform,
                     });
                     scenePlan = (isDesktop && isReel && generativePlan?.beats?.length > 0)
-                        ? { ...localPlan, ...generativePlan, beats: generativePlan.beats, source: 'ai-scene-plan' }
+                        ? buildHybridScenePlan(localPlan, generativePlan, words, total)
                         : localPlan;
                 } else if (hasStyleReference) {
                     referenceAnalysisStatus = 'not_applied_no_transcript';
@@ -2601,8 +2601,9 @@ export class MediaExecutionEngine {
                 let brollNote = '';
                 let brollPlaced = 0;
                 let brollFailure = null;
-                const brollRequested = (scenePlan?.source === 'local-fallback' || scenePlan?.source === 'ai-scene-plan') ? (scenePlan.brollMoments?.length || 0) : 0;
-                if ((scenePlan?.source === 'local-fallback' || scenePlan?.source === 'ai-scene-plan') && scenePlan.brollMoments?.length
+                const supportsTranscriptBroll = ['local-fallback', 'ai-scene-plan', 'hybrid-ai'].includes(scenePlan?.source);
+                const brollRequested = supportsTranscriptBroll ? (scenePlan.brollMoments?.length || 0) : 0;
+                if (supportsTranscriptBroll && scenePlan.brollMoments?.length
                     && !['interview', 'podcast'].includes(useTimelineStore.getState().editingStyle)) {
                     const live = useTimelineStore.getState();
                     live.beginHistoryGroup?.();
