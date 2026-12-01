@@ -269,6 +269,68 @@ const StyleEditor = ({ clip, onUpdate, onLiveUpdate, livePos, showContent = true
                 </ControlRow>
             </PanelSection>
 
+            <PanelSection title={t('textPanel.background', 'Text background')}>
+                <ControlRow label={t('textPanel.background', 'Background')}>
+                    <button
+                        type="button"
+                        aria-pressed={!!clip.backgroundColor}
+                        onClick={() => onUpdate(clip.backgroundColor
+                            ? { backgroundColor: null }
+                            : {
+                                backgroundColor: '#111827',
+                                backgroundOpacity: 88,
+                                backgroundPaddingX: 0.42,
+                                backgroundPaddingY: 0.2,
+                                backgroundRadius: 0.28,
+                            })}
+                        className={clip.backgroundColor ? 'vl-action-primary' : 'vl-action-secondary'}
+                        style={{ minHeight: 32, padding: '0 12px', fontSize: 11 }}
+                    >
+                        {clip.backgroundColor ? t('textPanel.backgroundOn', 'On') : t('textPanel.backgroundAdd', 'Add background')}
+                    </button>
+                </ControlRow>
+                {clip.backgroundColor && <>
+                    <ControlRow label={t('textPanel.backgroundColor', 'Color')}>
+                        <SwatchRow
+                            ariaLabel={t('textPanel.backgroundColor', 'Background color')}
+                            color={clip.backgroundColor}
+                            onColor={(hex) => onUpdate({ backgroundColor: hex })}
+                        />
+                    </ControlRow>
+                    <ControlRow label={t('textPanel.backgroundOpacity', 'Opacity')}>
+                        <TrackSlider
+                            ariaLabel={t('textPanel.backgroundOpacity', 'Background opacity')}
+                            value={clip.backgroundOpacity ?? 100}
+                            min={0} max={100} step={1} unit="%"
+                            onChange={(v) => live({ backgroundOpacity: v })}
+                            onCommit={(v) => onUpdate({ backgroundOpacity: v })}
+                        />
+                    </ControlRow>
+                    <ControlRow label={t('textPanel.backgroundPadding', 'Padding')}>
+                        <NumberField
+                            value={clip.backgroundPaddingX ?? clip.backgroundPadding ?? 0.16}
+                            onChange={(v) => onUpdate({ backgroundPaddingX: v })}
+                            min={0} max={1.5} step={0.05} unit="em"
+                            subLabel={t('textPanel.backgroundHorizontal', 'Sides')}
+                        />
+                        <NumberField
+                            value={clip.backgroundPaddingY ?? (clip.backgroundPadding != null ? Number(clip.backgroundPadding) * 0.55 : 0.08)}
+                            onChange={(v) => onUpdate({ backgroundPaddingY: v })}
+                            min={0} max={1.5} step={0.05} unit="em"
+                            subLabel={t('textPanel.backgroundVertical', 'Top / bottom')}
+                        />
+                    </ControlRow>
+                    <ControlRow label={t('textPanel.backgroundCorners', 'Corners')}>
+                        <NumberField
+                            value={clip.backgroundRadius ?? 0.04}
+                            onChange={(v) => onUpdate({ backgroundRadius: v })}
+                            min={0} max={1.5} step={0.05} unit="em"
+                            subLabel={t('textPanel.backgroundRadius', 'Roundness')}
+                        />
+                    </ControlRow>
+                </>}
+            </PanelSection>
+
             <PanelSection
                 title={t('textPanel.position')}
                 onReset={rotation || displayX !== 50 || displayY !== 50
@@ -876,6 +938,11 @@ const TextPanel = () => {
         textDecoration: displayClip.textDecoration || 'none',
         color:          displayClip.color          || '#ffffff',
         textAlign:      displayClip.textAlign      || 'center',
+        backgroundColor: displayClip.backgroundColor ?? null,
+        backgroundOpacity: displayClip.backgroundOpacity ?? 100,
+        backgroundPaddingX: displayClip.backgroundPaddingX ?? displayClip.backgroundPadding ?? 0.16,
+        backgroundPaddingY: displayClip.backgroundPaddingY ?? (displayClip.backgroundPadding != null ? Number(displayClip.backgroundPadding) * 0.55 : 0.08),
+        backgroundRadius: displayClip.backgroundRadius ?? 0.04,
         stroke:         displayClip.stroke         || null,
         textShadow:     displayClip.textShadow     || null,
         animation:      displayClip.animation      || null,

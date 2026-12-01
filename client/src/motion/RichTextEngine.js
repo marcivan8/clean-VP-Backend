@@ -761,20 +761,25 @@ function drawRichCaptionFrame(ctx, graphic, localTime, opts) {
     ctx.save();
     const panelColor = style.backgroundColor || captionStyle.backgroundColor;
     if (panelColor) {
-        const paddingEm = Math.max(0.06, Number(style.backgroundPadding ?? captionStyle.backgroundPadding) || 0.16);
+        const opacity = Math.max(0, Math.min(100, Number(style.backgroundOpacity ?? captionStyle.backgroundOpacity ?? 100))) / 100;
+        const legacyPadding = style.backgroundPadding ?? captionStyle.backgroundPadding;
+        const padXEm = Math.max(0, Number(style.backgroundPaddingX ?? captionStyle.backgroundPaddingX ?? legacyPadding ?? 0.16));
+        const padYEm = Math.max(0, Number(style.backgroundPaddingY ?? captionStyle.backgroundPaddingY ?? (legacyPadding != null ? Number(legacyPadding) * 0.55 : 0.08)));
+        const radiusEm = Math.max(0, Number(style.backgroundRadius ?? captionStyle.backgroundRadius ?? 0.04));
         layout.lines.forEach((line, lineIndex) => {
             const visibleWords = layout.words.filter((word, index) => word.lineIndex === lineIndex && index < visibleCount);
             if (!visibleWords.length) return;
             const left = Math.min(...visibleWords.map(word => word.x));
             const right = Math.max(...visibleWords.map(word => word.x + word.width));
             const fontSize = Number(line.maxFontSize) || 56;
-            const padX = fontSize * paddingEm;
-            const padY = fontSize * 0.08;
+            const padX = fontSize * padXEm;
+            const padY = fontSize * padYEm;
             const box = { x: left - padX, y: visibleWords[0].y - fontSize - padY, w: right - left + padX * 2, h: fontSize + padY * 2 };
             ctx.save();
+            ctx.globalAlpha *= opacity;
             ctx.fillStyle = panelColor;
             ctx.beginPath();
-            if (ctx.roundRect) ctx.roundRect(box.x, box.y, box.w, box.h, Math.min(box.h * 0.04, box.w / 2));
+            if (ctx.roundRect) ctx.roundRect(box.x, box.y, box.w, box.h, Math.min(fontSize * radiusEm, box.h / 2, box.w / 2));
             else ctx.rect(box.x, box.y, box.w, box.h);
             ctx.fill();
             ctx.restore();

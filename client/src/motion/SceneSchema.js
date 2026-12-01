@@ -1125,7 +1125,7 @@ export function flattenScene(scene, opts = {}) {
 
 // ─── Lifting clips into a scene ──────────────────────────────────────────────
 
-const TEXT_STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'textAlign', 'stroke', 'textShadow', 'tracking', 'lineHeight', 'captionStyle', 'emphasis'];
+const TEXT_STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'textAlign', 'stroke', 'textShadow', 'tracking', 'lineHeight', 'captionStyle', 'emphasis', 'backgroundColor', 'backgroundOpacity', 'backgroundPadding', 'backgroundPaddingX', 'backgroundPaddingY', 'backgroundRadius'];
 
 /** One clip as a scene node. Pure; the clip is not modified. */
 export function nodeFromClip(clip, trackType = 'overlay') {

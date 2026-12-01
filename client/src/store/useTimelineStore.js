@@ -1262,6 +1262,16 @@ const useTimelineStore = create(
                 if (updates.stroke !== undefined) clipUpdates.stroke = updates.stroke;
                 if (updates.color !== undefined) clipUpdates.color = updates.color;
                 if (updates.textAlign !== undefined) clipUpdates.textAlign = updates.textAlign;
+                if (updates.backgroundColor !== undefined) clipUpdates.backgroundColor = updates.backgroundColor;
+                if (updates.backgroundOpacity !== undefined) clipUpdates.backgroundOpacity = updates.backgroundOpacity;
+                if (updates.backgroundPadding !== undefined) clipUpdates.backgroundPadding = updates.backgroundPadding;
+                if (updates.backgroundPaddingX !== undefined) clipUpdates.backgroundPaddingX = updates.backgroundPaddingX;
+                if (updates.backgroundPaddingY !== undefined) clipUpdates.backgroundPaddingY = updates.backgroundPaddingY;
+                if (updates.backgroundRadius !== undefined) clipUpdates.backgroundRadius = updates.backgroundRadius;
+                // Preview side handles resize caption wrapping by updating the
+                // clip's percentage width. Keep this in the clip entity so the
+                // live preview and project serialization see the new width.
+                if (updates.textWidth !== undefined) clipUpdates.textWidth = updates.textWidth;
                 if (updates.position !== undefined) clipUpdates.position = updates.position;
                 if (updates.style !== undefined) clipUpdates.style = updates.style;
                 if (updates.x !== undefined) clipUpdates.x = updates.x;
@@ -2425,7 +2435,7 @@ const useTimelineStore = create(
                 if (updates.scale !== undefined && Number.isFinite(Number(clip.scale)) && clip.type !== 'text') { transform.scale = Number(clip.scale); movedOrStyled = true; }
 
                 const style = { ...node.style };
-                for (const key of ['fontSize', 'fontFamily', 'fontWeight', 'color', 'textAlign', 'stroke', 'textShadow', 'captionStyle', 'emphasis']) {
+                for (const key of ['fontSize', 'fontFamily', 'fontWeight', 'color', 'textAlign', 'stroke', 'textShadow', 'captionStyle', 'emphasis', 'backgroundColor', 'backgroundOpacity', 'backgroundPadding', 'backgroundPaddingX', 'backgroundPaddingY', 'backgroundRadius']) {
                     if (updates[key] !== undefined) { style[key] = clip[key]; movedOrStyled = true; }
                 }
                 const patch = { transform, style };
@@ -2490,7 +2500,7 @@ const useTimelineStore = create(
                 if (!opts.skipHistory) get()._saveHistory();
 
                 const FIELDS = ['content', 'fontSize', 'fontFamily', 'fontWeight', 'color', 'textAlign', 'stroke',
-                    'textShadow', 'captionStyle', 'emphasis', 'x', 'y', 'scale', 'rotation', 'opacity',
+                    'textShadow', 'captionStyle', 'emphasis', 'backgroundColor', 'backgroundOpacity', 'backgroundPadding', 'backgroundPaddingX', 'backgroundPaddingY', 'backgroundRadius', 'x', 'y', 'scale', 'rotation', 'opacity',
                     'template', 'metadata', 'animations', 'animation', 'duration', 'name'];
                 let changed = 0;
                 let added = 0;

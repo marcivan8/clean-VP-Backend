@@ -472,6 +472,17 @@ function layoutLines(ctx, tokens, looks, fontPx, maxWidth, gapMode, fontFor = nu
     });
 }
 
+/** Background padding around a caption line, in em. Older clips carry one `backgroundPadding`. */
+function backgroundPaddingEm(style) {
+    const legacy = Number(style?.backgroundPadding);
+    const hasLegacy = Number.isFinite(legacy) && legacy > 0;
+    const pick = (value, fallback) => Math.max(0, Number.isFinite(Number(value)) ? Number(value) : fallback);
+    return {
+        x: pick(style?.backgroundPaddingX, hasLegacy ? legacy : 0.16),
+        y: pick(style?.backgroundPaddingY, hasLegacy ? legacy * 0.55 : 0.08),
+    };
+}
+
 /**
  * Draw one state of a caption.
  *
@@ -537,8 +548,11 @@ function drawState(Canvas, entry, state, opts) {
     const captionBackground = entry.style.backgroundColor
         ? cssColor(entry.style.backgroundColor, null)
         : null;
-    const backgroundPadX = Math.max(0, Number(entry.style.backgroundPadding) || 0) * fontPx;
-    const backgroundPadY = Math.max(0.04, (Number(entry.style.backgroundPadding) || 0) * 0.55) * fontPx;
+    const bgPadEm = backgroundPaddingEm(entry.style);
+    const backgroundPadX = bgPadEm.x * fontPx;
+    const backgroundPadY = bgPadEm.y * fontPx;
+    const backgroundOpacity = Math.max(0, Math.min(100, Number(entry.style.backgroundOpacity ?? 100))) / 100;
+    const backgroundRadius = Math.max(0, Number(entry.style.backgroundRadius ?? 0.04)) * fontPx;
     let lineTop = pad;
     lines.forEach((line) => {
         let lineX;
@@ -555,7 +569,9 @@ function drawState(Canvas, entry, state, opts) {
             const by = top + halfLeading * k - backgroundPadY;
             const bw = line.width + backgroundPadX * 2;
             const bh = contentPx * k + backgroundPadY * 2;
-            const radius = Math.min(fontPx * 0.06, bh / 2, bw / 2);
+            const radius = Math.min(backgroundRadius, bh / 2, bw / 2);
+            ctx.save();
+            ctx.globalAlpha *= backgroundOpacity;
             ctx.fillStyle = captionBackground;
             if (typeof ctx.roundRect === 'function') {
                 ctx.beginPath();
@@ -564,6 +580,7 @@ function drawState(Canvas, entry, state, opts) {
             } else {
                 ctx.fillRect(bx, by, bw, bh);
             }
+            ctx.restore();
         }
         for (const it of line.items) {
             placedWords.push({
@@ -742,7 +759,9 @@ function prepareRasterCaptions(entries, opts) {
                 .reduce((m, s) => Math.max(m, Math.abs(s.x) + Math.abs(s.y) + s.blur * 2), 0) * pxScale;
             const glowPeak = Math.max(0, ...geometry.map(g => Number(g.glow) || 0)) * 4 * pxScale;
             const emScale = Math.max(entry.raster.emphasis?.style?.scale || 1, entry.raster.highlight?.scale || 1);
-            const padding = Math.ceil(fontSize * (0.35 + (emScale - 1)) + shadowReach + glowPeak
+            // The image must also hold the background, or its edges come out cut off.
+            const bgEm = entry.style?.backgroundColor ? backgroundPaddingEm(entry.style) : { x: 0, y: 0 };
+            const padding = Math.ceil(fontSize * (Math.max(0.35, bgEm.x + 0.1, bgEm.y + 0.1) + (emScale - 1)) + shadowReach + glowPeak
                 + (Number(entry.style?.stroke?.width) || 0) * 2);
 
             const boxWidth = frameW * (Number(entry.raster.layout?.widthFrac) || 0.8);

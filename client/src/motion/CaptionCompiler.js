@@ -441,7 +441,11 @@ export function buildCaptionProgram(tracks, baseClips, opts = {}) {
                     stroke: clip.stroke || null,
                     shadow: parseTextShadow(clip.textShadow),
                     backgroundColor: clip.backgroundColor || null,
+                    backgroundOpacity: Number.isFinite(Number(clip.backgroundOpacity)) ? Number(clip.backgroundOpacity) : 100,
                     backgroundPadding: Number(clip.backgroundPadding) || 0,
+                    backgroundPaddingX: clip.backgroundPaddingX != null && Number.isFinite(Number(clip.backgroundPaddingX)) ? Number(clip.backgroundPaddingX) : undefined,
+                    backgroundPaddingY: clip.backgroundPaddingY != null && Number.isFinite(Number(clip.backgroundPaddingY)) ? Number(clip.backgroundPaddingY) : undefined,
+                    backgroundRadius: clip.backgroundRadius != null && Number.isFinite(Number(clip.backgroundRadius)) ? Number(clip.backgroundRadius) : undefined,
                 },
                 geometry,       // [{t, x, y, scale, opacity, glow, rotation}] in OUTPUT time
                 compositionStack,

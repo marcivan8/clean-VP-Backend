@@ -757,9 +757,9 @@ const TextOverlay = ({ placementFilter = 'all' }) => {
                         }}
                     >
                         <span style={clip.backgroundColor ? {
-                            backgroundColor: clip.backgroundColor,
-                            padding: `0.08em ${Math.max(0.06, Number(clip.backgroundPadding) || 0.16)}em`,
-                            borderRadius: '0.04em',
+                            backgroundColor: `color-mix(in srgb, ${clip.backgroundColor} ${Math.max(0, Math.min(100, Number(clip.backgroundOpacity ?? 100)))}%, transparent)`,
+                            padding: `${Math.max(0, Number(clip.backgroundPaddingY ?? (clip.backgroundPadding != null ? Number(clip.backgroundPadding) * 0.55 : 0.08)))}em ${Math.max(0, Number(clip.backgroundPaddingX ?? clip.backgroundPadding ?? 0.16))}em`,
+                            borderRadius: `${Math.max(0, Number(clip.backgroundRadius ?? 0.04))}em`,
                             boxDecorationBreak: 'clone',
                             WebkitBoxDecorationBreak: 'clone',
                         } : undefined}>

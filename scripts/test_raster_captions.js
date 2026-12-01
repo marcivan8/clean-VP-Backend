@@ -581,5 +581,23 @@ section('8 · Text-layer effect stack reaches the raster overlay');
     } else skip('animated effect FFmpeg render', 'ffmpeg-static unavailable');
 }
 
+section('9 · A caption background fits inside its image');
+{
+    const font = path.join(ROOT, 'client/public/fonts/Montserrat-Bold.ttf');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rcap-bg-'));
+    const bg = program([{ id: 'bg', content: 'Boxed', start: 0, duration: 1, fontSize: 60,
+        backgroundColor: '#ff0000', backgroundPaddingX: 1.5, backgroundPaddingY: 1.5 }], 1);
+    const prep = R.prepareRasterCaptions(bg.entries, {
+        tmpDir: tmp, frameWidth: 1080, frameHeight: 1920, pxScale: 1,
+        resolveFont: () => font, fallbackFontPath: font,
+    });
+    const png = prep.tempFiles.find(f => f.endsWith('.png'));
+    // PNG header: width at byte 16. The image must hold the 80% text box plus
+    // 1.5em (90px) of background on each side, or the export cuts it off.
+    const width = png ? fs.readFileSync(png).readUInt32BE(16) : 0;
+    check('the image is wide enough for a full-width line and its padding', width >= 1080 * 0.8 + 2 * 90, `width=${width}`);
+    fs.rmSync(tmp, { recursive: true, force: true });
+}
+
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
 process.exit(failed > 0 ? 1 : 0);
