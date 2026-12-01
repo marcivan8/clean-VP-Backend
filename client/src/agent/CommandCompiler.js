@@ -564,6 +564,7 @@ function compileAutoCaptions(step, ctx) {
             method: 'POST',
             payload: {
                 filename: '$uploaded_file', language: step.language || 'auto', style: step.style || 'default',
+                ...(step.target_language ? { targetLanguage: step.target_language } : {}),
                 ...(step.scope === 'range' ? { scope: 'range', rangeStart: step.range_start, rangeEnd: step.range_end } : {}),
                 ...(step.scope === 'clip' && step.clip_id ? { scope: 'clip', clipId: step.clip_id } : {}),
             },

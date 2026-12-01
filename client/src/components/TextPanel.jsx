@@ -47,9 +47,9 @@ const S = {
     row:     { display: 'flex', gap: 8 },
     pill:    (active) => ({
         padding: '3px 10px', borderRadius: 999, fontSize: 10, fontFamily: 'var(--f-mono)',
-        border: active ? '1px solid var(--accent)' : '0.5px solid var(--line)',
-        background: active ? 'color-mix(in oklch, var(--accent) 15%, transparent)' : 'rgba(255,255,255,0.04)',
-        color: active ? 'var(--accent)' : 'var(--fg-3)',
+        border: active ? '1px solid rgba(255,255,255,0.38)' : '0.5px solid var(--line)',
+        background: active ? 'rgba(255,255,255,0.11)' : 'rgba(255,255,255,0.04)',
+        color: active ? 'var(--fg)' : 'var(--fg-3)',
         cursor: 'pointer', transition: 'all 0.15s',
     }),
     iconBtn: (active) => ({
@@ -410,9 +410,9 @@ const ModeToggle = ({ mode, onChange }) => {
                 <button key={m} onClick={() => onChange(m)}
                     style={{
                         padding: '4px 10px', border: 'none', cursor: 'pointer',
-                        fontFamily: 'var(--f-mono)', fontSize: 9, textTransform: 'uppercase', letterSpacing: '0.06em',
-                        background: mode === m ? 'color-mix(in oklch, var(--accent) 14%, transparent)' : 'transparent',
-                        color: mode === m ? 'var(--accent)' : 'var(--fg-4)',
+                        fontFamily: 'var(--f-mono)', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em',
+                        background: mode === m ? 'rgba(255,255,255,0.11)' : 'transparent',
+                        color: mode === m ? 'var(--fg)' : 'var(--fg-4)',
                         borderLeft: m === 'individual' ? '0.5px solid var(--line)' : 'none',
                         transition: 'all 0.15s',
                     }}>
@@ -647,13 +647,13 @@ const TextPanel = () => {
     const hasTranslation = captionClips.some(clip => !!clip.captionTranslation?.language);
     const TranslationControls = () => (
         <section aria-label={t('textPanel.translationTitle')} style={{
-            marginBottom: 14, padding: 10, borderRadius: 9,
-            background: 'color-mix(in oklch, var(--accent) 6%, var(--glass))',
-            border: '1px solid color-mix(in oklch, var(--accent) 24%, var(--line))',
+            marginBottom: 14, padding: 12, borderRadius: 10,
+            background: 'linear-gradient(145deg, rgba(255,255,255,0.055), rgba(255,255,255,0.018) 68%)',
+            border: '1px solid rgba(255,255,255,0.13)',
         }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 }}>
-                <Languages size={13} style={{ color: 'var(--accent)' }} />
-                <span style={{ fontFamily: 'var(--f-sans)', fontSize: 11, fontWeight: 650, color: 'var(--fg)' }}>{t('textPanel.translationTitle')}</span>
+                <Languages size={14} style={{ color: 'var(--fg-2)' }} />
+                <span style={{ fontFamily: 'var(--f-sans)', fontSize: 12, fontWeight: 650, color: 'var(--fg)' }}>{t('textPanel.translationTitle')}</span>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
                 <select
@@ -661,13 +661,13 @@ const TextPanel = () => {
                     value={translationLanguage}
                     onChange={event => setTranslationLanguage(event.target.value)}
                     disabled={translationBusy}
-                    style={{ ...S.select, flex: 1, minWidth: 0, padding: '7px 8px', borderRadius: 7 }}
+                    style={{ ...S.select, flex: 1, minWidth: 0, minHeight: 36, padding: '7px 9px', borderRadius: 7 }}
                 >
                     <option value="">{t('textPanel.translationChooseLanguage')}</option>
                     {CAPTION_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
                 </select>
                 <button type="button" onClick={translateCaptions} disabled={!translationLanguage || translationBusy}
-                    style={{ border: 'none', borderRadius: 7, padding: '0 11px', background: 'var(--fg)', color: 'var(--bg)', fontFamily: 'var(--f-sans)', fontSize: 10, fontWeight: 700, cursor: translationLanguage && !translationBusy ? 'pointer' : 'not-allowed', opacity: translationLanguage && !translationBusy ? 1 : 0.55, whiteSpace: 'nowrap' }}>
+                    style={{ border: 'none', borderRadius: 7, minHeight: 36, padding: '0 13px', background: 'var(--fg)', color: 'var(--bg)', fontFamily: 'var(--f-sans)', fontSize: 11, fontWeight: 700, cursor: translationLanguage && !translationBusy ? 'pointer' : 'not-allowed', opacity: translationLanguage && !translationBusy ? 1 : 0.55, whiteSpace: 'nowrap' }}>
                     {translationBusy ? t('textPanel.translationWorking') : t('textPanel.translationAction')}
                 </button>
                 {hasTranslation && <button type="button" onClick={restoreOriginalCaptions} disabled={translationBusy} title={t('textPanel.translationRestore')}
@@ -675,8 +675,8 @@ const TextPanel = () => {
                     <RotateCcw size={13} />
                 </button>}
             </div>
-            <div style={{ marginTop: 7, fontFamily: 'var(--f-mono)', fontSize: 9, lineHeight: 1.5, color: 'var(--fg-4)' }}>{t('textPanel.translationHint')}</div>
-            {translationMessage && <div role="status" style={{ marginTop: 7, fontFamily: 'var(--f-sans)', fontSize: 10, color: 'var(--fg-2)' }}>{translationMessage}</div>}
+            <div style={{ marginTop: 8, fontFamily: 'var(--f-sans)', fontSize: 10.5, lineHeight: 1.45, color: 'var(--fg-3)' }}>{t('textPanel.translationHint')}</div>
+            {translationMessage && <div role="status" style={{ marginTop: 8, fontFamily: 'var(--f-sans)', fontSize: 11, color: 'var(--fg-2)' }}>{translationMessage}</div>}
         </section>
     );
 
@@ -748,13 +748,11 @@ const TextPanel = () => {
                 </span>
                 {editMode === 'global' && captionClips.length > 0 && (
                     <span style={{
-                        fontFamily: 'var(--f-mono)', fontSize: 8, padding: '1px 6px', borderRadius: 99,
+                        fontFamily: 'var(--f-mono)', fontSize: 9, padding: '2px 7px', borderRadius: 99,
                         flexShrink: 0,
-                        background: globalFlash
-                            ? 'color-mix(in oklch, var(--accent) 30%, transparent)'
-                            : 'color-mix(in oklch, var(--accent) 12%, transparent)',
-                        color: 'var(--accent)',
-                        border: `0.5px solid color-mix(in oklch, var(--accent) ${globalFlash ? 70 : 30}%, transparent)`,
+                        background: globalFlash ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.07)',
+                        color: 'var(--fg-2)',
+                        border: `0.5px solid rgba(255,255,255,${globalFlash ? 0.34 : 0.14})`,
                         transition: 'all 0.3s ease',
                     }}>
                         {t('textPanel.captionsCount', { count: captionClips.length })}
@@ -787,10 +785,10 @@ const TextPanel = () => {
                     </span>
                     {customCount > 0 && (
                         <span style={{
-                            marginLeft: 'auto', fontFamily: 'var(--f-mono)', fontSize: 8,
-                            color: 'var(--accent)', padding: '1px 5px',
-                            background: 'color-mix(in oklch, var(--accent) 10%, transparent)',
-                            borderRadius: 99, border: '0.5px solid color-mix(in oklch, var(--accent) 25%, transparent)',
+                            marginLeft: 'auto', fontFamily: 'var(--f-mono)', fontSize: 9,
+                            color: 'var(--fg-2)', padding: '2px 6px',
+                            background: 'rgba(255,255,255,0.07)',
+                            borderRadius: 99, border: '0.5px solid rgba(255,255,255,0.15)',
                         }}>
                             {t('textPanel.customCount', { count: customCount })}
                         </span>

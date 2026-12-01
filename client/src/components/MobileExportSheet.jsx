@@ -15,7 +15,7 @@ import { SHARE_ROW, SHARE_ROW_LABEL, SHARE_LABEL } from './shareRow.js';
  *              exportProgress); the render runs on the server and IDELayout
  *              resumes it if the page is closed and the project reopened
  *   done     → preview, Save to phone (share sheet with the file where the
- *              phone supports it, else a download), Share, Export again
+ *              phone supports it, else a download), Share, Publish
  *   error    → message + Try again
  * Audio export and project files for other editors stay in the full
  * ExportModal ("More options"). Mobile only; desktop keeps ExportModal.
@@ -151,6 +151,14 @@ export default function MobileExportSheet({ open, onClose, onExport, isExporting
     const start = () => { setShowOptions(false); setShareError(null); onExport(settings); };
     const canShareFiles = typeof navigator !== 'undefined' && typeof navigator.canShare === 'function';
 
+    // IDELayout keeps the last result, so without this the sheet would reopen
+    // on the finished video for good and no second export could be started.
+    // Closing the finished view resets it, like the desktop ExportModal.
+    const handleClose = () => {
+        if (view === 'done') setShowOptions(true);
+        onClose();
+    };
+
     const shareFailed = (err, mode) => {
         // Dismissing the share sheet is not a failure.
         if (err?.name === 'AbortError') return;
@@ -208,7 +216,7 @@ export default function MobileExportSheet({ open, onClose, onExport, isExporting
     const qualityLabel = t(QUALITY_PROFILES.find(q => q.id === settings.quality)?.labelKey || 'exportModal.qualityPro');
 
     return (
-        <MobileSheet open title={t('mobileExport.title')} onClose={onClose}>
+        <MobileSheet open title={t('mobileExport.title')} onClose={handleClose}>
             {view === 'options' && (
                 <>
                     <SheetLabel>{t('mobileExport.madeFor')}</SheetLabel>
@@ -349,8 +357,6 @@ export default function MobileExportSheet({ open, onClose, onExport, isExporting
                             )}
                             <ShareDestinations />
                         </div>
-                        {/* R175: publish or schedule this export */}
-                        {result?.url && <div style={{ marginTop: 10 }}><ExportPublish result={result} /></div>}
                         {shareError && (
                             <p role="alert" style={{ margin: '10px 0 0', fontSize: 12.5, color: 'var(--coral)' }}>{shareError}</p>
                         )}
@@ -372,12 +378,7 @@ export default function MobileExportSheet({ open, onClose, onExport, isExporting
                         </p>
                     </div>
 
-                    <button
-                        type="button" onClick={() => setShowOptions(true)}
-                        style={{ minHeight: 44, border: 0, background: 'transparent', color: 'var(--fg-2)', fontFamily: 'var(--f-sans)', fontSize: 14, fontWeight: 500, cursor: 'pointer' }}
-                    >
-                        {t('mobileExport.exportAgain')}
-                    </button>
+                    {result?.url && <ExportPublish result={result} />}
                 </div>
             )}
 

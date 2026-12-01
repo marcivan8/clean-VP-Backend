@@ -1836,9 +1836,14 @@ section { padding: 96px 0; position: relative; }
 .roka-action-card__undo { flex: 1; background: rgba(255, 255, 255, 0.035); }
 .roka-action-card__ok { min-height: 34px; }
 .roka-caption-styles { padding: 13px; }
-.roka-caption-styles__description { margin: -5px 0 12px 24px; color: var(--fg-3); font: 400 11px/1.5 var(--f-sans); }
-.roka-caption-styles__option { min-width: 96px !important; border-radius: 12px !important; }
+.roka-caption-styles__description { margin: -5px 0 8px 24px; color: var(--fg-2); font: 400 12px/1.5 var(--f-sans); }
+.roka-caption-styles__count { margin-left: auto; color: var(--fg-4); font: 500 9px/1 var(--f-mono); }
+.roka-caption-styles__selection { min-height: 18px; margin: 0 0 8px 24px; color: var(--fg-3); font: 500 10px/1.4 var(--f-sans); }
+.roka-caption-styles__rail { display: flex; gap: 9px; overflow-x: auto; padding: 2px 3px 8px; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: rgba(0,229,255,.32) transparent; }
+.roka-caption-styles__option { min-width: 128px !important; flex: 0 0 128px; border-radius: 12px !important; scroll-snap-align: start; text-align: left; }
 .roka-caption-styles__option > div { min-height: 100%; }
+.roka-caption-styles__option:focus-visible { outline: 2px solid #00E5FF; outline-offset: 2px; }
+.roka-caption-styles__selected-mark { position: absolute; top: 5px; right: 5px; z-index: 2; display: grid; width: 20px; height: 20px; place-items: center; border: 1px solid rgba(0,229,255,.55); border-radius: 50%; background: rgba(7,12,18,.9); color: #00E5FF; }
 .roka-caption-style-callout {
   display: flex;
   width: 100%;

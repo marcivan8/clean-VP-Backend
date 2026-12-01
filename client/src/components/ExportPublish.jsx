@@ -34,32 +34,36 @@ export default function ExportPublish({ result }) {
     const video = useMemo(() => ({ ...parseResolution(result?.metadata?.resolution), duration: duration || undefined }), [result, duration]);
 
     if (!result || loading) return null;
-    if (plan !== 'pro') return <ProFeatureLock feature="social" required="pro" variant="compact" />;
 
     return (
-        <div style={{ width: '100%', borderRadius: 'var(--r-md, 12px)', border: '0.5px solid var(--line)', background: 'var(--glass)', padding: '10px 12px', boxSizing: 'border-box', textAlign: 'left' }}>
+        <div style={{ width: '100%', minWidth: 0, textAlign: 'left' }}>
             <button
                 type="button"
                 onClick={() => setOpen(o => !o)}
                 aria-expanded={open}
-                style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, background: 'none', border: 'none', color: 'var(--fg)', fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                style={{ width: '100%', minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, border: '1px solid var(--line-strong)', borderRadius: 999, background: 'var(--fg)', color: 'var(--bg)', fontFamily: 'var(--f-sans)', fontSize: 13, fontWeight: 700, cursor: 'pointer', padding: '0 14px', boxSizing: 'border-box' }}
             >
-                <CalendarClock size={15} color="var(--accent)" />
-                <span style={{ flex: 1, textAlign: 'left' }}>{t('socialPublisher.exportTitle', 'Post to YouTube or Instagram')}</span>
+                <CalendarClock size={16} />
+                <span>{t('mobileExport.publish', 'Publish')}</span>
                 <ChevronDown size={15} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
             </button>
-            {open && (postable ? (
-                <SocialPublisher
-                    mediaUrl={url}
-                    sourceId={`export:${result.filename || url.split('/').pop()}`}
-                    defaultTitle={projectName && projectName !== 'Untitled Project' ? projectName : ''}
-                    video={video}
-                />
-            ) : (
-                <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--fg-3)', lineHeight: 1.5 }}>
-                    {t('socialPublisher.notPostable', 'This export is not stored in the cloud, so it cannot be posted from here. Download it and post it yourself.')}
-                </p>
-            ))}
+            {open && (
+                <div style={{ marginTop: 10, borderRadius: 'var(--r-md, 12px)', border: '1px solid var(--line)', background: 'var(--glass)', padding: 10, boxSizing: 'border-box' }}>
+                    {plan !== 'pro' ? <ProFeatureLock feature="social" required="pro" variant="compact" />
+                        : postable ? (
+                            <SocialPublisher
+                                mediaUrl={url}
+                                sourceId={`export:${result.filename || url.split('/').pop()}`}
+                                defaultTitle={projectName && projectName !== 'Untitled Project' ? projectName : ''}
+                                video={video}
+                            />
+                        ) : (
+                            <p style={{ margin: 0, fontSize: 12, color: 'var(--fg-3)', lineHeight: 1.5 }}>
+                                {t('socialPublisher.notPostable', 'This export is not stored in the cloud, so it cannot be posted from here. Download it and post it yourself.')}
+                            </p>
+                        )}
+                </div>
+            )}
         </div>
     );
 }

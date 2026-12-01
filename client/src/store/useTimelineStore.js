@@ -3870,6 +3870,7 @@ const useTimelineStore = create(
                             // Times are ABSOLUTE, same clock as start/duration.
                             words:         Array.isArray(cap.words) ? cap.words : undefined,
                             captionStyle:  art?.captionStyle || existingTextClip?.captionStyle,
+                            captionTranslation: cap.captionTranslation || undefined,
                             ...(art?.emphasis ? { emphasis: art.emphasis } : {}),
                             // Style inheritance only: never copy the "animate"
                             // command's per-moment animations onto every caption.

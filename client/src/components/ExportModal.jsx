@@ -651,11 +651,8 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                                     </div>
                                 )}
 
-                                {/* R175: post this export to YouTube / Instagram, now or later */}
-                                <ExportPublish result={exportResult} />
-
                                 {/* Actions */}
-                                <div style={{ display: 'flex', gap: 8, width: '100%' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
                                     <button
                                         onClick={async () => {
                                             try {
@@ -672,17 +669,11 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                                             }
                                         }}
                                         className="vl-action-primary"
-                                        style={{ flex: 1, minHeight: 44, padding: '0 12px', fontSize: 13, gap: 7 }}
+                                        style={{ width: '100%', minHeight: 44, padding: '0 12px', fontSize: 13, gap: 7 }}
                                     >
                                         <Download size={14} /> {t('exportModal.downloadBtn')}
                                     </button>
-                                    <button
-                                        onClick={() => setStep('configure')}
-                                        className="vl-action-secondary"
-                                        style={{ minHeight: 44, padding: '0 16px', fontSize: 12 }}
-                                    >
-                                        {t('exportModal.exportAgain')}
-                                    </button>
+                                    <ExportPublish result={exportResult} />
                                 </div>
                             </div>
                         )}

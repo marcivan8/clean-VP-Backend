@@ -973,7 +973,8 @@ export class EditPlanner {
         const clipId = constraints?.clip_id || null;
         return this.buildPlan(planId, 'auto_captions', [{
             step_id: 'step_1', action: 'auto_captions',
-            language: constraints?.language || 'en', style: constraints?.style || 'default',
+            language: constraints?.language || 'auto', style: constraints?.style || 'default',
+            ...(constraints?.targetLanguage ? { target_language: constraints.targetLanguage } : {}),
             ...(Number.isFinite(rangeStart) && Number.isFinite(rangeEnd) && rangeEnd > rangeStart
                 ? { scope: 'range', range_start: rangeStart, range_end: rangeEnd }
                 : clipId ? { scope: 'clip', clip_id: clipId } : {}),

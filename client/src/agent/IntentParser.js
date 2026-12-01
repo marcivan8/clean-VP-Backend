@@ -22,6 +22,7 @@ import { INTENT_TYPES, OPERATIONS } from './CommandConstants.js';
 import { CaptionBriefParser } from './CaptionBriefParser.js';
 import { VisualBriefParser } from './VisualBriefParser.js';
 import useAIStore from '../store/useAIStore.js';
+import { extractCaptionTargetLanguage } from './captionTargetLanguage.js';
 
 /**
  * R91: zoom preset named in the request, or nothing, so the planner falls back
@@ -897,6 +898,13 @@ export class IntentParser {
             const wantsFull = /\b(all|entire|whole|full video|whole timeline)\b/.test(lower);
             const wantsClip = /\b(this|that|selected|current|specific)\s+(?:video\s+)?clip\b/.test(lower);
             const params = {};
+            const targetLanguage = extractCaptionTargetLanguage(prompt);
+            if (targetLanguage) {
+                params.targetLanguage = targetLanguage;
+                // "in English" describes the desired subtitle output, not the
+                // language to force on speech recognition.
+                params.language = 'auto';
+            }
             if (!wantsFull && selectedRange?.end > selectedRange?.start) {
                 params.scope = 'range';
                 params.range_start = selectedRange.start;
@@ -1264,7 +1272,10 @@ export class IntentParser {
         // through resumeJob (where the prompt is a combined string like
         // "generate the transcript. Clarification answers: {...}").
         if (matches('autoCaptions')) {
-            return this.createIntent(INTENT_TYPES.EDIT, 'auto_captions', { constraints: {} });
+            const targetLanguage = extractCaptionTargetLanguage(prompt);
+            return this.createIntent(INTENT_TYPES.EDIT, 'auto_captions', {
+                constraints: targetLanguage ? { language: 'auto', targetLanguage } : {},
+            });
         }
 
         // Pure conversational questions → route directly to CHAT, never spin up the pipeline.
@@ -2127,6 +2138,13 @@ export class IntentParser {
     static validateAndNormalize(result, prompt) {
         const operation = result.operation || null;
         const constraints = { ...(result.parameters || {}), ...(result.constraints || {}) };
+        if (operation === 'auto_captions') {
+            const targetLanguage = extractCaptionTargetLanguage(prompt || result.originalPrompt);
+            if (targetLanguage) {
+                constraints.targetLanguage = targetLanguage;
+                constraints.language = 'auto';
+            }
+        }
         // Caption intents can be recognized by the registry before the
         // local-first parser gets a chance to attach the user's timeline
         // selection. Resolve the scope here so every parse path behaves the

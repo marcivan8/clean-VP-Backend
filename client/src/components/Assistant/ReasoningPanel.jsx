@@ -520,11 +520,17 @@ const CaptionStylesCard = ({ log }) => {
                 <span style={{ fontFamily: 'var(--f-mono)', fontSize: 9, color: 'var(--fg-3)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>
                     {t('assistant.captionStyle')}
                 </span>
+                <span className="roka-caption-styles__count">{t('assistant.captionStyleCount', { count: CAPTION_STYLES.length })}</span>
             </div>
             <p className="roka-caption-styles__description">{t('assistant.captionStyleDescription')}</p>
+            <div className="roka-caption-styles__selection" aria-live="polite">
+                {applied
+                    ? t('assistant.captionStyleApplied', { name: CAPTION_STYLES.find(style => style.id === applied)?.name || '' })
+                    : t('assistant.captionStylePrompt')}
+            </div>
 
             {/* Style cards */}
-            <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+            <div className="roka-caption-styles__rail" role="group" aria-label={t('assistant.captionStyleOptions')}>
                 {CAPTION_STYLES.map(style => {
                     const isActive = applied === style.id;
                     return (
@@ -532,9 +538,11 @@ const CaptionStylesCard = ({ log }) => {
                             key={style.id}
                             onClick={() => applyStyle(style)}
                             className="roka-caption-styles__option flex-shrink-0 transition-all"
+                            aria-label={t('assistant.applyCaptionStyle', { name: style.name, font: style.fontLabel })}
                             aria-pressed={isActive}
                             style={{
-                                minWidth: 82,
+                                width: 128,
+                                minWidth: 128,
                                 borderRadius: 10,
                                 padding: 0,
                                 border: 'none',
@@ -558,7 +566,7 @@ const CaptionStylesCard = ({ log }) => {
                             }}>
                                 {/* Video-like preview area */}
                                 <div style={{
-                                    height: 52,
+                                    height: 58,
                                     background: 'linear-gradient(160deg, #1a1a2e 0%, #0d0d1a 100%)',
                                     display: 'flex',
                                     alignItems: 'center',
@@ -576,19 +584,20 @@ const CaptionStylesCard = ({ log }) => {
                                     {/* R116 - one preview, shared with the mobile sheet
                                         and the chat box's Styles menu, so the same pack
                                         cannot look like three different packs. */}
-                                    <span style={{ ...previewStyle(style, 20), position: 'relative', zIndex: 1 }}>
+                                    <span style={{ ...previewStyle(style, 22), position: 'relative', zIndex: 1 }}>
                                         {sampleParts(style).map((part, i) => <span key={i} style={part.size !== 1 ? { fontSize: `${part.size}em` } : undefined}>{part.text}</span>)}
                                     </span>
+                                    {isActive && <span className="roka-caption-styles__selected-mark" aria-hidden="true"><Check size={11} /></span>}
                                 </div>
                                 {/* Style name + font label + tag */}
-                                <div style={{ padding: '4px 4px 5px', textAlign: 'center' }}>
+                                <div style={{ padding: '7px 7px 8px', textAlign: 'left' }}>
                                     <div style={{
                                         fontFamily: 'var(--f-mono)',
-                                        fontSize:   7.5,
+                                        fontSize:   9,
                                         color:      isActive ? '#00E5FF' : 'var(--fg-3)',
                                         letterSpacing: '0.07em',
                                         textTransform: 'uppercase',
-                                        lineHeight: 1.3,
+                                        lineHeight: 1.35,
                                         transition: 'color 0.2s',
                                     }}>
                                         {style.name}
@@ -597,8 +606,8 @@ const CaptionStylesCard = ({ log }) => {
                                         fontFamily: FONT_STACK(style.font),
                                         fontWeight: style.weight,
                                         fontStyle:  style.style || 'normal',
-                                        fontSize:   7,
-                                        color:      isActive ? 'rgba(0,229,255,0.7)' : 'rgba(255,255,255,0.35)',
+                                        fontSize:   9,
+                                        color:      isActive ? 'rgba(0,229,255,0.88)' : 'var(--fg-2)',
                                         lineHeight: 1.4,
                                         transition: 'color 0.2s',
                                         whiteSpace: 'nowrap',
@@ -609,8 +618,8 @@ const CaptionStylesCard = ({ log }) => {
                                     </div>
                                     <div style={{
                                         fontFamily: 'var(--f-mono)',
-                                        fontSize:   6,
-                                        color:      isActive ? 'rgba(0,229,255,0.5)' : 'rgba(255,255,255,0.2)',
+                                        fontSize:   8,
+                                        color:      isActive ? 'rgba(0,229,255,0.72)' : 'var(--fg-3)',
                                         letterSpacing: '0.05em',
                                         lineHeight: 1.4,
                                         transition: 'color 0.2s',
@@ -979,14 +988,14 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
             {/* Header */}
             <div className="p-3 border-b flex items-center justify-between" style={{ borderColor: "var(--line-soft)", background: "var(--glass)" }}>
                 <div className="flex items-center gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--accent)", boxShadow: "0 0 8px var(--accent)", animation: "pulse-soft 2s infinite" }} />
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: "rgba(255,255,255,0.72)", animation: "pulse-soft 2s infinite" }} />
                     <span style={{ fontFamily: "var(--f-mono)", fontSize: 11, color: "var(--fg)", letterSpacing: "0.08em", fontWeight: 600 }}>ROKA</span>
                 </div>
                 <div className="flex items-center gap-2">
-                    {isAnalyzing && <Activity className="w-3 h-3 text-purple-400 animate-pulse" />}
+                    {isAnalyzing && <Activity className="w-3 h-3 text-white/70 animate-pulse" />}
                     <div className={classNames(
                         "text-[10px] px-2 py-0.5 rounded-full border transition-colors",
-                        isAnalyzing ? "bg-purple-500/20 text-purple-300 border-purple-500/30" : "border-white/10"
+                        isAnalyzing ? "bg-white/10 text-white/80 border-white/15" : "border-white/10"
                     )}
                     style={isAnalyzing ? {} : { background: 'rgba(255,255,255,0.06)', color: 'var(--fg-2)' }}>
                         {isAnalyzing ? t('assistant.rokaWorking') : t('assistant.ready')}

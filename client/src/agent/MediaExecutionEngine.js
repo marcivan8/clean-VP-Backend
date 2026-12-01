@@ -1173,6 +1173,71 @@ export class MediaExecutionEngine {
             return false;
         }
     }
+
+    /** Translate generated caption rows before inserting them on the timeline. */
+    async _translateCaptionData(captions, targetLanguage) {
+        const language = String(targetLanguage || '').trim().toLowerCase();
+        if (!language) return captions;
+        const rows = (Array.isArray(captions) ? captions : []).map((caption, index) => {
+            const text = String(caption?.content ?? caption?.text ?? caption?.name ?? '').trim();
+            return text ? { index, text, id: `generated-caption-${index}` } : null;
+        }).filter(Boolean);
+        if (!rows.length) throw new Error('There are no caption lines to translate.');
+
+        const translatedById = new Map();
+        // The endpoint accepts at most 200 lines per request. It batches provider
+        // calls internally, so keep each client request inside that bound.
+        for (let offset = 0; offset < rows.length; offset += 200) {
+            const batch = rows.slice(offset, offset + 200);
+            const response = await authFetch('/api/captions/translate', {
+                method: 'POST',
+                body: JSON.stringify({
+                    targetLanguage: language,
+                    captions: batch.map(({ id, text }) => ({ id, text })),
+                }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.message || data.error || `Caption translation failed (${response.status}).`);
+            for (const item of data.translations || []) {
+                if (typeof item?.id === 'string' && typeof item?.text === 'string' && item.text.trim()) {
+                    translatedById.set(item.id, item.text.trim());
+                }
+            }
+            if (batch.some(item => !translatedById.has(item.id))) {
+                throw new Error('The translation service returned an incomplete caption set.');
+            }
+        }
+
+        const rowByIndex = new Map(rows.map(row => [row.index, row]));
+        return captions.map((caption, index) => {
+            const row = rowByIndex.get(index);
+            if (!row) return caption;
+            const sourceText = row.text;
+            const translatedText = translatedById.get(row.id);
+            return {
+                ...caption,
+                text: translatedText,
+                content: translatedText,
+                name: translatedText,
+                // Word-level timestamps belong to the source language. Keep
+                // them in the source record for restore, but don't apply them
+                // to translated words.
+                words: [],
+                emphasis: null,
+                captionTranslation: {
+                    source: {
+                        content: sourceText,
+                        name: String(caption?.name ?? sourceText),
+                        words: Array.isArray(caption?.words) ? caption.words : [],
+                        emphasis: caption?.emphasis ?? null,
+                    },
+                    byLanguage: { ...(caption?.captionTranslation?.byLanguage || {}), [language]: translatedText },
+                    language,
+                },
+            };
+        });
+    }
+
     _findClipAndTrack(store, clipId) {
         if (!clipId) return { trackId: null, clipId: null };
         for (const track of (store.tracks || [])) {
@@ -4861,10 +4926,11 @@ export class MediaExecutionEngine {
         const scopedWords = range
             ? words.filter(w => Number(w.start) >= range[0] - 0.01 && Number(w.end) <= range[1] + 0.01)
             : words;
-        const captions = groupWordsIntoCaptions(scopedWords);
+        let captions = groupWordsIntoCaptions(scopedWords);
         if (range && captions.length === 0) {
             return { engine: 'api', success: false, endpoint, error: 'No transcribed words fall inside the selected segment, so no captions were changed.' };
         }
+        if (opts.targetLanguage) captions = await this._translateCaptionData(captions, opts.targetLanguage);
         console.log(`[MediaExecutionEngine] 💬 captions: adding ${captions.length} caption clips`);
         store.addCaptionClips(captions, { skipHistory: !!opts.skipHistory, replaceRange: range });
         this._applyStyleCaptionLook();
@@ -5005,7 +5071,10 @@ export class MediaExecutionEngine {
                 sources = sources.filter(s => sourceKeys.has(s.key));
             }
             if (sources.length > 0) {
-                return await this._captionMainTrackSources(sources, resolvedPayload, job, endpoint, { replaceRange });
+                return await this._captionMainTrackSources(sources, resolvedPayload, job, endpoint, {
+                    replaceRange,
+                    targetLanguage: resolvedPayload.targetLanguage,
+                });
             }
 
             const bname = (p) => (p || '').split(/[\\/]/).pop();
@@ -5041,7 +5110,10 @@ export class MediaExecutionEngine {
                         groupWordsIntoCaptions(words), words, this._tracksWithDerivedAudioPeaks(useTimelineStore.getState()),
                     );
                     console.log(`[MediaExecutionEngine] 💬 autoCaptions (short-circuit): adding ${captions.length} caption clips`);
-                    store.addCaptionClips(captions);
+                    const outputCaptions = resolvedPayload.targetLanguage
+                        ? await this._translateCaptionData(captions, resolvedPayload.targetLanguage)
+                        : captions;
+                    store.addCaptionClips(outputCaptions);
                     this._applyStyleCaptionLook();
                 }
 
@@ -5322,7 +5394,10 @@ export class MediaExecutionEngine {
                         groupWordsIntoCaptions(words), words, this._tracksWithDerivedAudioPeaks(useTimelineStore.getState()),
                     );
                     console.log(`[MediaExecutionEngine] 💬 autoCaptions: adding ${captions.length} caption clips`);
-                    store.addCaptionClips(captions);
+                    const outputCaptions = resolvedPayload?.targetLanguage
+                        ? await this._translateCaptionData(captions, resolvedPayload.targetLanguage)
+                        : captions;
+                    store.addCaptionClips(outputCaptions);
                     this._applyStyleCaptionLook();
                 } else {
                     console.warn('[MediaExecutionEngine] ⚠️ autoCaptions: no word timestamps returned — captions cannot be placed');

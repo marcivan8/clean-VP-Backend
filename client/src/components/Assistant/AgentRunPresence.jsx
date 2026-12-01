@@ -83,10 +83,10 @@ export default function AgentRunPresence() {
 
     return (
         <>
-        {projectTask && <section className="mx-1 mb-2 overflow-hidden rounded-xl" role="status" aria-live="polite" data-testid="project-outcome-run-presence" style={{ background: 'color-mix(in oklch, var(--accent) 7%, rgba(255,255,255,0.035))', border: '1px solid color-mix(in oklch, var(--accent) 24%, var(--line-soft))' }}>
-            <div className="h-px" style={{ background: 'linear-gradient(90deg, var(--accent), transparent)' }} />
+        {projectTask && <section className="mx-1 mb-2 overflow-hidden rounded-xl" role="status" aria-live="polite" data-testid="project-outcome-run-presence" style={{ padding: 0, position: 'relative', background: 'linear-gradient(145deg, rgba(255,255,255,0.055), rgba(255,255,255,0.018) 58%, rgba(255,255,255,0.035))', border: '1px solid rgba(255,255,255,0.13)' }}>
+            <div className="h-px" style={{ background: 'linear-gradient(90deg, rgba(255,255,255,0.32), rgba(255,255,255,0.04) 72%, transparent)' }} />
             <div className="p-3">
-                <div className="flex items-center gap-2"><Bot className="h-4 w-4" style={{ color: 'var(--accent)' }} /><span className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--accent)', fontFamily: 'var(--f-mono)' }}>ROKA · PROJECT TASK</span>{!outcomeSaved && <span className="text-[10px] text-amber-300">Not saved</span>}</div>
+                <div className="flex items-center gap-2"><Bot className="h-4 w-4" style={{ color: 'var(--fg-2)' }} /><span className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--fg-2)', fontFamily: 'var(--f-mono)' }}>ROKA · PROJECT TASK</span>{!outcomeSaved && <span className="text-[10px] text-amber-300">Not saved</span>}</div>
                 <p className="mt-1 line-clamp-2 text-xs" style={{ color: 'var(--fg)' }}>{projectTask.goal?.request}</p>
                 <p className="mt-1 text-xs" style={{ color: 'var(--fg-2)' }}>{stageLabels[projectTask.stage] || 'Working toward your goal'}{projectTask.status === 'finding' && projectTask.progress > 0 ? ` · ${projectTask.progress}%` : ''}</p>
                 {(projectTask.currentDomain || projectTask.currentActivity) && <p className="mt-1 text-[11px]" style={{ color: 'var(--fg-3, var(--fg-2))' }}>{domainLabels[projectTask.currentDomain] || 'Project'}{projectTask.currentActivity ? ` · ${projectTask.currentActivity}` : ''}</p>}
@@ -104,14 +104,14 @@ export default function AgentRunPresence() {
                 </p>}
                 {(projectTask.activities || []).slice(-3).map(activity => <div key={activity.key} className="mt-1 flex min-w-0 items-baseline gap-2 text-[11px]" style={{ color: activity.state === 'failed' ? 'var(--amber, #fbbf24)' : 'var(--fg-2)' }}><span className="shrink-0" aria-hidden="true">{activity.state === 'done' ? '✓' : activity.state === 'failed' ? '!' : '·'}</span><span className="truncate">{activity.label || activity.action}</span>{activity.message && <span className="truncate opacity-75">{activity.message}</span>}</div>)}
                 {projectTask.stopReason && <p className="mt-1 text-xs text-amber-300">{projectTask.stopReason}</p>}
-                {projectTaskActive && <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full transition-all" style={{ width: `${Math.max(4, Math.min(100, projectTask.progress || 4))}%`, background: 'var(--accent)' }} /></div>}
+                {projectTaskActive && <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full transition-all" style={{ width: `${Math.max(4, Math.min(100, projectTask.progress || 4))}%`, background: 'rgba(255,255,255,0.78)' }} /></div>}
                 {hasResumableEdit && <button type="button" onClick={() => { import('../../agent/WorkflowController.js').then(({ workflowController }) => workflowController.resumeBlockedProjectOutcome()).catch(error => console.error('[AgentRunPresence] resume failed:', error)); }} className="vl-action-secondary mt-2 rounded-full px-3 py-1 text-[11px]">{t('agentRun.continueRemainingSteps', 'Continue remaining steps')}</button>}
                 {['blocked', 'interrupted'].includes(projectTask.status) && projectTask.retrySafe && <button type="button" onClick={() => { import('../../agent/WorkflowController.js').then(({ workflowController }) => workflowController.processUserPrompt(projectTask.goal.request, { resumeProjectOutcomeId: projectTask.id })).catch(error => console.error('[AgentRunPresence] retry failed:', error)); }} className="vl-action-secondary mt-2 rounded-full px-3 py-1 text-[11px]">Resume saved request</button>}
                 {projectTask.status === 'interrupted' && !hasResumableEdit && <p className="mt-1 text-[11px] text-muted-foreground">Review the timeline first. Then tell ROKA what should happen next.</p>}
                 {projectTask.status === 'blocked' && !projectTask.retrySafe && !hasResumableEdit && <p className="mt-1 text-[11px] text-muted-foreground">Check the timeline before continuing so changes are not duplicated.</p>}
             </div>
         </section>}
-        {otherPlatformRuns.length > 0 && <section className="mx-1 mb-2 overflow-hidden rounded-xl" aria-label="ROKA tasks across the platform" data-testid="platform-agent-runs" style={{ background: 'rgba(255,255,255,0.025)', border: '1px solid var(--line-soft)' }}>
+        {otherPlatformRuns.length > 0 && <section className="mx-1 mb-2 overflow-hidden rounded-xl" aria-label="ROKA tasks across the platform" data-testid="platform-agent-runs" style={{ padding: 0, position: 'relative', background: 'rgba(255,255,255,0.025)', border: '1px solid var(--line-soft)' }}>
             <div className="flex items-center justify-between border-b px-3 py-2" style={{ borderColor: 'var(--line-soft)' }}>
                 <span className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--fg-2)', fontFamily: 'var(--f-mono)' }}>ROKA · PLATFORM TASKS</span>
                 <span className="text-[10px]" style={{ color: 'var(--fg-3, var(--fg-2))' }}>{otherPlatformRuns.length} active</span>
@@ -140,18 +140,20 @@ export default function AgentRunPresence() {
             aria-live="polite"
             data-testid="agent-run-presence"
             style={{
-                background: 'color-mix(in oklch, var(--accent) 7%, rgba(255,255,255,0.035))',
-                border: '1px solid color-mix(in oklch, var(--accent) 24%, var(--line-soft))',
+                padding: 0,
+                position: 'relative',
+                background: 'linear-gradient(145deg, rgba(255,255,255,0.055), rgba(255,255,255,0.018) 58%, rgba(255,255,255,0.035))',
+                border: '1px solid rgba(255,255,255,0.13)',
             }}
         >
-            <div className="h-px" style={{ background: 'linear-gradient(90deg, var(--accent), color-mix(in oklch, var(--accent) 10%, transparent))' }} />
+            <div className="h-px" style={{ background: 'linear-gradient(90deg, rgba(255,255,255,0.32), rgba(255,255,255,0.04) 72%, transparent)' }} />
             <div className="flex items-start gap-2.5 p-3">
-                <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg" style={{ background: 'color-mix(in oklch, var(--accent) 14%, transparent)', color: 'var(--accent)' }}>
+                <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg" style={{ background: 'rgba(255,255,255,0.07)', color: 'var(--fg-2)', border: '1px solid rgba(255,255,255,0.1)' }}>
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Bot className="h-4 w-4" />}
                 </span>
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--accent)', fontFamily: 'var(--f-mono)' }}>
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--fg-2)', fontFamily: 'var(--f-mono)' }}>
                             {t('agentRun.presenceTitle', 'ROKA goal')}
                         </span>
                         {!saved && <span className="text-[10px] text-amber-300">{t('agentRun.notSaved', 'Not saved')}</span>}
