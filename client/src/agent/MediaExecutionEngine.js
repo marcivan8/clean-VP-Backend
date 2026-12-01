@@ -1166,7 +1166,14 @@ export class MediaExecutionEngine {
             if (clips.length === 0 || clips.some(c => c.captionStyle?.packId)) return false;
             const fields = stylePackToClipFields(packId);
             if (!fields) return false;
-            st.applyCaptionUpdate(fields, { clipId: clips[0].id, scope: 'global', skipHistory: true });
+            const generatedFields = {
+                ...fields,
+                captionStyle: {
+                    ...(fields.captionStyle || {}),
+                    wordHighlight: { mode: 'none', scale: 1 },
+                },
+            };
+            st.applyCaptionUpdate(generatedFields, { clipId: clips[0].id, scope: 'global', skipHistory: true });
             return true;
         } catch (err) {
             console.error('[MediaExecutionEngine] style caption look failed:', err);

@@ -582,7 +582,7 @@ function compileApplyCaptionStyle(step, ctx) {
     if (!style) {
         return skip(step.step_id, `Unknown caption style id "${step.styleId}" — skipped`);
     }
-    const updates = captionPackUpdates(style);
+    const updates = captionPackUpdates(style, { highlight: step.highlight !== false });
     if (!updates) {
         return skip(step.step_id, 'Caption style produced no field updates — skipped');
     }

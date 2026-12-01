@@ -83,15 +83,14 @@ export function resolveCaptionArtDirection(cap, context = {}) {
     const colors = PALETTES[family] || PALETTES.default;
     const accent = colors[emotion === 'high' ? 0 : emotion === 'focus' ? 1 : (token % colors.length)];
     const placement = placementFor({ subject: context.subject, emotion, index: context.index || 0, aspectRatio: context.aspectRatio });
+    // Keep caption entrance motion context-aware, but don't animate the spoken
+    // word's color by default. That is a deliberate user-facing option in the
+    // caption style controls, not an automatic side effect of generating text.
     const treatment = emotion === 'high' && family !== 'editorial' && family !== 'luxury'
-        ? { animationPreset: 'pop', wordHighlight: { mode: 'color', color: accent, scale: 1.1 } }
+        ? { animationPreset: 'pop', wordHighlight: { mode: 'none', scale: 1 } }
         : emotion === 'focus'
-            ? { animationPreset: family === 'tech' ? 'blur-reveal' : 'slide-up', wordHighlight: { mode: 'color', color: accent, scale: 1.04 } }
-            : { animationPreset: family === 'punchy' ? 'pop' : 'fade', wordHighlight: { mode: 'color', color: accent, scale: 1.02 } };
-    const tokens = String(cap?.text || cap?.content || '').split(/\s+/).filter(Boolean);
-    const emphasizedAt = emotion === 'neutral' ? -1 : tokens.findIndex(token =>
-        /\d/.test(token) || /^(never|always|best|worst|huge|insane|crazy|jamais|toujours|meilleur|pire|incroyable|enorme)[!?.,]*$/i.test(token));
-    const emphasis = emphasizedAt >= 0 ? [emphasizedAt] : undefined;
+            ? { animationPreset: family === 'tech' ? 'blur-reveal' : 'slide-up', wordHighlight: { mode: 'none', scale: 1 } }
+            : { animationPreset: family === 'punchy' ? 'pop' : 'fade', wordHighlight: { mode: 'none', scale: 1 } };
     const cue = cap?.intelligenceCue;
     const cueAt = Number(cue?.timelineTime);
     const localCueTime = Number.isFinite(cueAt) ? Math.max(0, cueAt - (Number(cap?.start) || 0)) : 0;
@@ -123,7 +122,6 @@ export function resolveCaptionArtDirection(cap, context = {}) {
         ...placement,
         captionStyle: { packId: null, contextFamily: family, emotion, ...treatment },
         animations: movement,
-        ...(emphasis ? { emphasis: { indices: emphasis, source: 'auto' } } : {}),
         meta: { contextFamily: family, emotion, rationale: `caption direction from ${family} style and ${emotion} transcript cues` },
     };
 }

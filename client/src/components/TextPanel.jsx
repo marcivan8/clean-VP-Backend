@@ -454,9 +454,16 @@ const TextPanel = () => {
 
     const textTrack    = tracks.find(t => t.type === 'text');
     const captionClips = textTrack?.clips || [];
+    const representativeCaption = captionClips.find(clip => Array.isArray(clip.words) && clip.words.length > 0)
+        || captionClips.find(clip => String(clip.clipId || clip.id || '').startsWith('caption-') || clip.style === 'subtitle')
+        || captionClips[0]
+        || {};
     // Representative clip for global mode display: prefer the active text clip,
     // fall back to the first caption clip so the editor is always populated.
     const globalStyle  = captionClips[0] || {};
+    const wordHighlightOn = !!representativeCaption.captionStyle?.wordHighlight
+        && representativeCaption.captionStyle.wordHighlight.mode !== 'none';
+    const captionWordsAvailable = captionClips.some(clip => Array.isArray(clip.words) && clip.words.length > 0);
     const baseClip     = (activeClip && isTextClip) ? activeClip : globalStyle;
     // Merge live-drag overrides so the panel UI reflects drag instantly,
     // without waiting for the store update to propagate back through Zustand.
@@ -680,6 +687,39 @@ const TextPanel = () => {
         </section>
     );
 
+    const WordHighlightControl = () => (
+        <section aria-label={t('textPanel.wordHighlightTitle')} style={{
+            marginBottom: 14, padding: '10px 12px', borderRadius: 9,
+            background: 'rgba(255,255,255,0.035)', border: '1px solid var(--line-soft)',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+        }}>
+            <div style={{ minWidth: 0 }}>
+                <div style={{ fontFamily: 'var(--f-sans)', fontSize: 11, fontWeight: 650, color: 'var(--fg)' }}>
+                    {t('textPanel.wordHighlightTitle')}
+                </div>
+                <div style={{ marginTop: 3, fontFamily: 'var(--f-sans)', fontSize: 10, lineHeight: 1.4, color: 'var(--fg-3)' }}>
+                    {captionWordsAvailable ? t('textPanel.wordHighlightHint') : t('textPanel.wordHighlightNeedsTiming')}
+                </div>
+            </div>
+            <button
+                type="button"
+                role="switch"
+                aria-checked={wordHighlightOn}
+                aria-label={t('textPanel.wordHighlightTitle')}
+                onClick={() => useTimelineStore.getState().setCaptionWordHighlight(!wordHighlightOn)}
+                style={{
+                    position: 'relative', width: 42, height: 24, flexShrink: 0, borderRadius: 99,
+                    border: '1px solid var(--line)', background: wordHighlightOn ? 'var(--fg)' : 'var(--bg-3)', cursor: 'pointer',
+                }}
+            >
+                <span style={{
+                    position: 'absolute', top: 2, left: wordHighlightOn ? 20 : 2, width: 18, height: 18,
+                    borderRadius: '50%', background: wordHighlightOn ? 'var(--bg)' : 'var(--fg-2)', transition: 'left .15s ease',
+                }} />
+            </button>
+        </section>
+    );
+
     // ── No captions yet → Add presets ─────────────────────────────────────────
     if (captionClips.length === 0) {
         return (
@@ -774,6 +814,7 @@ const TextPanel = () => {
             <div>
                 <Header />
                 <TranslationControls />
+                <WordHighlightControl />
                 <div style={{
                     display: 'flex', alignItems: 'center', gap: 5,
                     marginBottom: 8, padding: '4px 8px',
@@ -847,6 +888,7 @@ const TextPanel = () => {
         <div>
             <Header />
             <TranslationControls />
+            <WordHighlightControl />
             <StyleEditor
                 clip={displayClip}
                 onUpdate={handleUpdate}

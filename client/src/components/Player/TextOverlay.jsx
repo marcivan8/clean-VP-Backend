@@ -275,7 +275,7 @@ const CaptionWords = ({ content, words, time, reveal, highlight, emphasis, baseC
 
 const clampTextWidth = (value) => Math.max(20, Math.min(100, Number(value) || 80));
 
-/** Side handle that changes text wrapping width while anchoring the far edge. */
+/** Side handle that expands the text box around its current center. */
 const TextWidthHandle = ({ side, width, centerX, frameRef, onStart, onLive, onCommit, label }) => {
     const dragRef = React.useRef(null);
 
@@ -301,12 +301,13 @@ const TextWidthHandle = ({ side, width, centerX, frameRef, onStart, onLive, onCo
         if (!drag || drag.pointerId !== e.pointerId) return;
         e.stopPropagation();
         const delta = ((e.clientX - drag.startClientX) / drag.frameWidth) * 100;
-        const nextWidth = clampTextWidth(drag.startWidth + (side === 'right' ? delta : -delta));
-        // Use the clamped width change rather than raw pointer distance so
-        // dragging past the 20–100% limits cannot move the anchored edge.
-        const widthDelta = nextWidth - drag.startWidth;
-        const centerShift = (side === 'right' ? widthDelta : -widthDelta) / 2;
-        const nextX = Math.max(nextWidth / 2, Math.min(100 - nextWidth / 2, drag.startCenterX + centerShift));
+        // Both edges move when the box grows around its center, so the width changes
+        // by twice the pointer travel. That keeps the handle under the pointer.
+        const nextWidth = clampTextWidth(drag.startWidth + 2 * (side === 'right' ? delta : -delta));
+        // Grow/shrink around the current center so captions reflow instead of
+        // sliding with the dragged edge. Only adjust x when needed to keep the
+        // wider box inside the video frame.
+        const nextX = Math.max(nextWidth / 2, Math.min(100 - nextWidth / 2, drag.startCenterX));
         drag.latest = { textWidth: nextWidth, x: nextX };
         onLive?.(drag.latest);
     };

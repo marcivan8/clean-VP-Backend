@@ -1364,6 +1364,17 @@ export function polishShort(built, profile, opts = {}) {
     const captionPack = referenceStyle?.captionPack || profile?.captionPack;
     if (want.captions && captionPack) {
         const baseFields = { ...(stylePackToClipFields(captionPack) || {}), ...(opts.captionStyle || {}) };
+        const requestedHighlight = opts.captionStyle?.captionStyle?.wordHighlight;
+        const referenceHighlight = referenceStyle?.captionStyle?.wordHighlight;
+        const explicitHighlight = requestedHighlight?.mode && requestedHighlight.mode !== 'none'
+            ? requestedHighlight
+            : referenceHighlight?.mode && referenceHighlight.mode !== 'none' ? referenceHighlight : null;
+        if (baseFields.captionStyle) {
+            baseFields.captionStyle = {
+                ...baseFields.captionStyle,
+                wordHighlight: explicitHighlight || { mode: 'none', scale: 1 },
+            };
+        }
         const fields = referenceStyle ? {
             ...baseFields,
             ...(referenceStyle.captionStyle?.fontFamily ? { fontFamily: referenceStyle.captionStyle.fontFamily } : {}),
@@ -1373,10 +1384,7 @@ export function polishShort(built, profile, opts = {}) {
             captionStyle: {
                 ...(baseFields.captionStyle || {}),
                 ...(referenceStyle.captionStyle?.animationIn ? { animationPreset: referenceStyle.captionStyle.animationIn } : {}),
-                wordHighlight: {
-                    ...(baseFields.captionStyle?.wordHighlight || {}),
-                    ...(referenceStyle.accent ? { color: referenceStyle.accent } : {}),
-                },
+                ...(referenceHighlight && referenceHighlight.mode !== 'none' ? { wordHighlight: referenceHighlight } : {}),
             },
         } : baseFields;
         const paletteAccent = brand?.accent || referenceStyle?.accent || sourceAccent || look.accent;

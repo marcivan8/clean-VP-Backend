@@ -112,9 +112,8 @@ export class LongFormEditPlanner {
      * FULL_BUILD is "turn raw footage into a finished, visually engaging
      * edit" by definition — the brief this was built for says so explicitly
      * ("Do not simply add subtitles... Make the video visually communicate
-     * the ideas being spoken"), so for FULL_BUILD this runs unconditionally,
-     * same default-on reasoning as _captionSteps' keyword emphasis. Runs
-     * AFTER _captionSteps: animate_automatically's REVEAL/keyword-emphasis
+     * the ideas being spoken"), so for FULL_BUILD this runs unconditionally.
+     * It runs AFTER _captionSteps: animate_automatically's REVEAL/keyword-emphasis
      * detection reads the caption/text clips this step's silence_removal and
      * _captionSteps already produced, so captions must exist first.
      *
@@ -204,8 +203,7 @@ export class LongFormEditPlanner {
      * `captionBrief` (CaptionBriefParser.parseCaptionBrief output, or null for
      * a request that never mentioned captions at all) decides the look, not
      * whether captions happen — a full creative build gets captions by
-     * default; the brief only decides the style and whether keyword
-     * emphasis runs.
+     * default; the brief decides the style and whether keyword emphasis runs.
      */
     static _captionSteps(captionBrief, S) {
         const steps = [];
@@ -221,21 +219,20 @@ export class LongFormEditPlanner {
 
         steps.push(S('apply_caption_style', {
             styleId,
+            // Style packs keep their active-word color treatment available,
+            // but generated captions start with it off unless asked for.
+            highlight: false,
             reason: `Apply the "${styleId}" caption look consistently`,
         }));
 
-        // Keyword emphasis runs unconditionally for a full creative build —
-        // "a complete, polished edit" names keyword highlighting as part of
-        // what captions means here (see R124 doc), not an opt-in extra that
-        // depends on the brief happening to use the word "emphasize".
-        // CaptionBriefParser has no NEGATIVE detection ("don't highlight
-        // anything") today, so there is deliberately no suppression path
-        // here either — adding one without the parser support behind it
-        // would be a flag nothing can ever set.
-        steps.push(S('emphasize_keywords', {
-            args: {},
-            reason: 'Highlight the key word of each caption',
-        }));
+        // Keyword emphasis changes text color/weight on selected words too,
+        // so only run it when the caption brief explicitly asks for emphasis.
+        if (captionBrief?.wantsKeywordEmphasis === true) {
+            steps.push(S('emphasize_keywords', {
+                args: {},
+                reason: 'Highlight the key word of each caption',
+            }));
+        }
 
         return steps;
     }
