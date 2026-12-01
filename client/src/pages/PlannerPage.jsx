@@ -151,6 +151,24 @@ export default function PlannerPage() {
         (platformFilter === 'all' || post.provider === platformFilter)
         && (statusFilter === 'all' || post.status === statusFilter)
     ), [posts, platformFilter, statusFilter]);
+
+    // The global run feed also includes background work already visible in the
+    // editor. The Planner is only useful for items that need a decision or a
+    // recovery action. Collapse repeated identical attempts so old retries do
+    // not turn this into a wall of duplicate cards.
+    const plannerAttentionRuns = useMemo(() => {
+        const actionable = new Set(['awaiting_plan_approval', 'awaiting_short_review', 'awaiting_schedule_approval', 'blocked', 'interrupted']);
+        const grouped = new Map();
+        for (const run of agentRuns) {
+            if (!actionable.has(run.status)) continue;
+            const title = String(run.goal?.request || run.goal?.label || 'ROKA task').trim();
+            const key = [run.projectId || '', run.goal?.kind || '', title.toLowerCase(), run.status, String(run.stopReason || '').trim().toLowerCase()].join('|');
+            const existing = grouped.get(key);
+            if (existing) existing.duplicateCount += 1;
+            else grouped.set(key, { ...run, displayTitle: title, duplicateCount: 1 });
+        }
+        return [...grouped.values()];
+    }, [agentRuns]);
     const byDay = useMemo(() => groupByDay(filteredPosts), [filteredPosts]);
 
     const load = useCallback(async () => {
@@ -350,22 +368,22 @@ export default function PlannerPage() {
                     </div>
                 </div>
 
-                {agentRuns.length > 0 && <section aria-label="ROKA active tasks" data-testid="planner-agent-runs" style={{ ...surface, padding: 16, marginBottom: 18, background: 'color-mix(in oklch, var(--accent) 6%, var(--ds-surface-marketing))' }}>
+                {plannerAttentionRuns.length > 0 && <section aria-label={t('planner.rokaAttentionTitle', 'ROKA tasks needing attention')} data-testid="planner-agent-runs" style={{ ...surface, padding: isMobile ? 13 : 18, marginBottom: 18, background: 'linear-gradient(135deg, #ffffff 0%, #f6f8fc 100%)', borderColor: 'rgba(21,31,48,.12)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 10 }}>
-                        <div><div style={{ color: 'var(--accent)', font: '600 10px var(--f-mono)', letterSpacing: '.14em' }}>ROKA · ACTIVE TASKS</div><div style={{ marginTop: 4, color: 'var(--fg-3)', fontSize: 12 }}>Progress and approval waits stay visible while you work in the Planner.</div></div>
-                        <span style={{ color: 'var(--fg-3)', font: '11px var(--f-mono)' }}>{agentRuns.length}</span>
+                        <div><div style={{ color: '#566274', font: '600 10px var(--f-mono)', letterSpacing: '.14em' }}>{t('planner.rokaAttentionEyebrow', 'ROKA · NEEDS YOUR ATTENTION')}</div><div style={{ marginTop: 4, color: '#566274', fontSize: 12 }}>{t('planner.rokaAttentionDescription', 'Approvals and tasks that need a retry appear here.')}</div></div>
+                        <span aria-label={`${plannerAttentionRuns.length} tasks`} style={{ minWidth: 26, height: 26, display: 'grid', placeItems: 'center', padding: '0 6px', borderRadius: 999, color: '#151b27', background: '#edf1f6', font: '600 11px var(--f-mono)' }}>{plannerAttentionRuns.length}</span>
                     </div>
                     <div style={{ display: 'grid', gap: 8 }}>
-                        {agentRuns.map(run => {
+                        {plannerAttentionRuns.map(run => {
                             const isBlocked = ['blocked', 'interrupted'].includes(run.status);
-                            const title = String(run.goal?.request || run.goal?.label || 'ROKA task');
+                            const title = run.displayTitle;
                             const status = run.status === 'awaiting_schedule_approval' ? 'Waiting for schedule approval'
                                 : run.status === 'awaiting_short_review' ? 'Shorts ready for review'
                                     : run.status === 'blocked' ? 'Needs attention' : run.status === 'interrupted' ? 'Paused after interruption'
                                         : run.currentActivity || run.stage || 'Working';
-                            return <div key={run.id} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '11px 12px', border: '1px solid var(--line)', borderRadius: 12, background: 'rgba(0,0,0,.16)' }}>
-                                <div style={{ width: 8, height: 8, borderRadius: 99, background: isBlocked ? 'var(--warning, #f5a524)' : 'var(--accent)', boxShadow: `0 0 12px ${isBlocked ? 'var(--warning, #f5a524)' : 'var(--accent)'}`, flex: '0 0 auto' }} />
-                                <div style={{ minWidth: 0, flex: '1 1 240px' }}><div style={{ color: 'var(--fg)', fontSize: 13, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</div><div style={{ color: isBlocked ? 'var(--warning, #f5a524)' : 'var(--fg-3)', fontSize: 11, marginTop: 3 }}>{status}{run.currentDomain ? ` · ${run.currentDomain}` : ''}{run.progress > 0 && run.progress < 100 ? ` · ${run.progress}%` : ''}</div>{run.stopReason && <div style={{ color: 'var(--fg-3)', fontSize: 11, marginTop: 4 }}>{run.stopReason}</div>}</div>
+                            return <div key={run.id} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 13px', border: '1px solid rgba(21,31,48,.12)', borderRadius: 14, background: '#f4f6fa' }}>
+                                <div aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 99, background: isBlocked ? '#a45b00' : '#08798c', flex: '0 0 auto' }} />
+                                <div style={{ minWidth: 0, flex: '1 1 240px' }}><div style={{ color: '#151b27', fontSize: 13, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</div><div style={{ color: isBlocked ? '#925000' : '#566274', fontSize: 11, marginTop: 3 }}>{status}{run.currentDomain ? ` · ${run.currentDomain}` : ''}{run.progress > 0 && run.progress < 100 ? ` · ${run.progress}%` : ''}{run.duplicateCount > 1 ? ` · ${run.duplicateCount} ${t('planner.similarAttempts', 'similar attempts')}` : ''}</div>{run.stopReason && <div style={{ color: '#566274', fontSize: 11, lineHeight: 1.45, marginTop: 5 }}>{run.stopReason}</div>}</div>
                                 {run.goal?.kind === 'post_export' && <button type="button" onClick={() => { setNewPostSourceId(run.goal?.params?.sourceId || null); setNewPostOpen(true); }} style={{ ...ghostBtn, minHeight: 34, fontSize: 11, padding: '0 12px' }}>Resume post</button>}
                                 {run.projectId && run.goal?.kind !== 'post_export' && <button type="button" onClick={() => navigate(`/editor/${run.projectId}`)} style={{ ...ghostBtn, minHeight: 34, fontSize: 11, padding: '0 12px' }}>Open in editor</button>}
                             </div>;
@@ -739,35 +757,36 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = nu
         <div role="dialog" aria-modal="true" aria-label={t('planner.newPost', 'New post')}
             onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
             style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: isMobile ? 'flex-end' : 'center', justifyContent: 'center', padding: isMobile ? 0 : 16 }}>
-            <div style={{ ...surface, background: 'var(--bg-2)', width: '100%', maxWidth: 520, maxHeight: isMobile ? '88vh' : '85vh', overflowY: 'auto', padding: 18, boxSizing: 'border-box', borderRadius: isMobile ? '18px 18px 0 0' : 14 }}>
+            <div style={{ ...surface, background: '#f7f9fc', color: '#151b27', width: '100%', maxWidth: 520, maxHeight: isMobile ? '88vh' : '85vh', overflowY: 'auto', padding: 18, boxSizing: 'border-box', borderRadius: isMobile ? '18px 18px 0 0' : 18, border: '1px solid rgba(21,31,48,.14)', boxShadow: '0 24px 80px rgba(0,0,0,.32)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                    <h2 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>{picked ? (picked.projectName || picked.name) : t('planner.pickExport', 'Choose a video to post')}</h2>
-                    <button type="button" onClick={onClose} aria-label={t('planner.close', 'Close')} style={{ background: 'none', border: 'none', color: 'var(--fg-3)', cursor: 'pointer' }}><X size={18} /></button>
+                    <div><h2 style={{ margin: 0, color: '#151b27', fontSize: 17, fontWeight: 700 }}>{picked ? (picked.projectName || picked.name) : t('planner.pickExport', 'Choose a video to post')}</h2>{!picked && state.exports.length > 0 && <div style={{ marginTop: 4, color: '#566274', fontSize: 12 }}>{state.exports.length} {t('planner.availableExports', 'available exports')}</div>}</div>
+                    <button type="button" onClick={onClose} aria-label={t('planner.close', 'Close')} style={{ width: 34, height: 34, display: 'grid', placeItems: 'center', background: '#ffffff', border: '1px solid rgba(21,31,48,.12)', borderRadius: 999, color: '#566274', cursor: 'pointer' }}><X size={18} /></button>
                 </div>
 
-                {!picked && state.loading && <p style={{ fontSize: 13, color: 'var(--fg-3)' }}><Loader2 size={14} className="animate-spin" style={{ verticalAlign: 'middle' }} /> {t('planner.loadingExports', 'Loading your exports…')}</p>}
-                {!picked && state.error && <p role="alert" style={{ fontSize: 13, color: 'var(--coral, #ff6b6b)' }}>{state.error}</p>}
+                {!picked && state.loading && <p style={{ fontSize: 13, color: '#566274' }}><Loader2 size={14} className="animate-spin" style={{ verticalAlign: 'middle' }} /> {t('planner.loadingExports', 'Loading your exports…')}</p>}
+                {!picked && state.error && <p role="alert" style={{ fontSize: 13, color: '#b42318' }}>{state.error}</p>}
                 {!picked && !state.loading && !state.error && state.exports.length === 0 && (
-                    <p style={{ fontSize: 13, color: 'var(--fg-3)', lineHeight: 1.5 }}>
+                    <p style={{ fontSize: 13, color: '#566274', lineHeight: 1.5 }}>
                         {state.storageUnavailable
                             ? t('planner.noCloud', 'Exports are not stored in the cloud on this server, so they cannot be posted from here.')
                             : t('planner.noExports', 'No exports yet. Export a video from a project first, then come back to post it.')}
                     </p>
                 )}
                 {!picked && state.exports.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '58vh', overflowY: 'auto', padding: '2px 3px 4px 1px' }}>
                         {state.exports.map(item => (
                             <button key={item.id} type="button" onClick={() => setPicked(item)}
-                                style={{ ...surface, display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', textAlign: 'left', cursor: 'pointer', color: 'var(--fg)' }}>
-                                <Film size={16} color="var(--accent)" style={{ flexShrink: 0 }} />
+                                style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 13px', textAlign: 'left', cursor: 'pointer', color: '#151b27', background: '#ffffff', border: '1px solid rgba(21,31,48,.12)', borderRadius: 14, boxShadow: '0 3px 10px rgba(20,31,48,.04)' }}>
+                                <span aria-hidden="true" style={{ width: 36, height: 36, flex: '0 0 auto', display: 'grid', placeItems: 'center', color: '#00798c', background: '#e8f5f7', border: '1px solid rgba(0,121,140,.12)', borderRadius: 11 }}><Film size={17} /></span>
                                 <span style={{ flex: 1, minWidth: 0 }}>
                                     <span style={{ display: 'block', fontSize: 13.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                         {item.projectName || t('planner.exportNoProject', 'Export')}
                                     </span>
-                                    <span style={{ display: 'block', fontSize: 11.5, color: 'var(--fg-3)' }}>
+                                    <span style={{ display: 'block', fontSize: 11.5, color: '#566274', marginTop: 3 }}>
                                         {[item.createdAt ? dateFmt.format(new Date(item.createdAt)) : null, sizeLabel(item.size)].filter(Boolean).join(' · ')}
                                     </span>
                                 </span>
+                                <ChevronRight size={16} color="#667386" aria-hidden="true" />
                             </button>
                         ))}
                     </div>
