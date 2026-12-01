@@ -556,6 +556,7 @@
     "stroke": "Stroke",
     "color": "Color",
     "background": "Text background",
+    "backgroundToggle": "Text background",
     "backgroundOn": "Background on",
     "backgroundAdd": "Add background",
     "backgroundColor": "Background color",

@@ -269,11 +269,14 @@ const StyleEditor = ({ clip, onUpdate, onLiveUpdate, livePos, showContent = true
                 </ControlRow>
             </PanelSection>
 
-            <PanelSection title={t('textPanel.background', 'Text background')}>
-                <ControlRow label={t('textPanel.background', 'Background')}>
+            <PanelSection
+                title={t('textPanel.background', 'Text background')}
+                right={(
                     <button
                         type="button"
-                        aria-pressed={!!clip.backgroundColor}
+                        role="switch"
+                        aria-checked={!!clip.backgroundColor}
+                        aria-label={t('textPanel.backgroundToggle', 'Text background')}
                         onClick={() => onUpdate(clip.backgroundColor
                             ? { backgroundColor: null }
                             : {
@@ -283,51 +286,77 @@ const StyleEditor = ({ clip, onUpdate, onLiveUpdate, livePos, showContent = true
                                 backgroundPaddingY: 0.2,
                                 backgroundRadius: 0.28,
                             })}
-                        className={clip.backgroundColor ? 'vl-action-primary' : 'vl-action-secondary'}
-                        style={{ minHeight: 32, padding: '0 12px', fontSize: 11 }}
+                        style={{
+                            position: 'relative', width: 34, height: 20, padding: 2,
+                            border: '1px solid var(--line)', borderRadius: 999,
+                            background: clip.backgroundColor ? 'var(--fg)' : 'var(--glass-2)',
+                            cursor: 'pointer', flexShrink: 0, transition: 'background .15s ease',
+                        }}
                     >
-                        {clip.backgroundColor ? t('textPanel.backgroundOn', 'On') : t('textPanel.backgroundAdd', 'Add background')}
+                        <span style={{
+                            display: 'block', width: 14, height: 14, borderRadius: '50%',
+                            background: clip.backgroundColor ? 'var(--bg)' : 'var(--fg-3)',
+                            transform: clip.backgroundColor ? 'translateX(14px)' : 'translateX(0)',
+                            transition: 'transform .15s ease',
+                        }} />
                     </button>
-                </ControlRow>
+                )}
+            >
                 {clip.backgroundColor && <>
-                    <ControlRow label={t('textPanel.backgroundColor', 'Color')}>
+                    <div style={{ display: 'grid', gap: 5, minWidth: 0 }}>
+                        <span style={{ ...S.label, fontSize: 9 }}>{t('textPanel.backgroundColor', 'Background color')}</span>
                         <SwatchRow
                             ariaLabel={t('textPanel.backgroundColor', 'Background color')}
                             color={clip.backgroundColor}
                             onColor={(hex) => onUpdate({ backgroundColor: hex })}
                         />
-                    </ControlRow>
-                    <ControlRow label={t('textPanel.backgroundOpacity', 'Opacity')}>
+                    </div>
+                    <div style={{ display: 'grid', gap: 3, minWidth: 0 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontSize: 11, color: 'var(--fg-3)' }}>{t('textPanel.backgroundOpacity', 'Opacity')}</span>
+                            <span style={{ ...S.label, fontSize: 9, flexShrink: 0 }}>{Math.round(clip.backgroundOpacity ?? 100)}%</span>
+                        </div>
                         <TrackSlider
                             ariaLabel={t('textPanel.backgroundOpacity', 'Background opacity')}
                             value={clip.backgroundOpacity ?? 100}
-                            min={0} max={100} step={1} unit="%"
+                            min={0} max={100} step={1} box={false}
                             onChange={(v) => live({ backgroundOpacity: v })}
                             onCommit={(v) => onUpdate({ backgroundOpacity: v })}
                         />
-                    </ControlRow>
-                    <ControlRow label={t('textPanel.backgroundPadding', 'Padding')}>
-                        <NumberField
-                            value={clip.backgroundPaddingX ?? clip.backgroundPadding ?? 0.16}
-                            onChange={(v) => onUpdate({ backgroundPaddingX: v })}
-                            min={0} max={1.5} step={0.05} unit="em"
-                            subLabel={t('textPanel.backgroundHorizontal', 'Sides')}
-                        />
-                        <NumberField
-                            value={clip.backgroundPaddingY ?? (clip.backgroundPadding != null ? Number(clip.backgroundPadding) * 0.55 : 0.08)}
-                            onChange={(v) => onUpdate({ backgroundPaddingY: v })}
-                            min={0} max={1.5} step={0.05} unit="em"
-                            subLabel={t('textPanel.backgroundVertical', 'Top / bottom')}
-                        />
-                    </ControlRow>
-                    <ControlRow label={t('textPanel.backgroundCorners', 'Corners')}>
-                        <NumberField
-                            value={clip.backgroundRadius ?? 0.04}
-                            onChange={(v) => onUpdate({ backgroundRadius: v })}
-                            min={0} max={1.5} step={0.05} unit="em"
-                            subLabel={t('textPanel.backgroundRadius', 'Roundness')}
-                        />
-                    </ControlRow>
+                    </div>
+                    {[{
+                        key: 'backgroundPaddingX',
+                        label: t('textPanel.backgroundHorizontal', 'Side padding'),
+                        value: clip.backgroundPaddingX ?? clip.backgroundPadding ?? 0.16,
+                        min: 0, max: 1.5,
+                        format: value => `${Number(value).toFixed(2)} em`,
+                    }, {
+                        key: 'backgroundPaddingY',
+                        label: t('textPanel.backgroundVertical', 'Vertical padding'),
+                        value: clip.backgroundPaddingY ?? (clip.backgroundPadding != null ? Number(clip.backgroundPadding) * 0.55 : 0.08),
+                        min: 0, max: 1.5,
+                        format: value => `${Number(value).toFixed(2)} em`,
+                    }, {
+                        key: 'backgroundRadius',
+                        label: t('textPanel.backgroundRadius', 'Corner roundness'),
+                        value: clip.backgroundRadius ?? 0.04,
+                        min: 0, max: 1.5,
+                        format: value => `${Number(value).toFixed(2)} em`,
+                    }].map(setting => (
+                        <div key={setting.key} style={{ display: 'grid', gap: 3, minWidth: 0 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                <span style={{ fontSize: 11, color: 'var(--fg-3)' }}>{setting.label}</span>
+                                <span style={{ ...S.label, fontSize: 9, flexShrink: 0 }}>{setting.format(setting.value)}</span>
+                            </div>
+                            <TrackSlider
+                                ariaLabel={setting.label}
+                                value={setting.value}
+                                min={setting.min} max={setting.max} step={0.01} decimals={2} box={false}
+                                onChange={(value) => live({ [setting.key]: value })}
+                                onCommit={(value) => onUpdate({ [setting.key]: value })}
+                            />
+                        </div>
+                    ))}
                 </>}
             </PanelSection>
 

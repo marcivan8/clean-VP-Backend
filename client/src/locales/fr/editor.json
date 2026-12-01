@@ -556,6 +556,7 @@
     "stroke": "Contour",
     "color": "Couleur",
     "background": "Fond du texte",
+    "backgroundToggle": "Fond du texte",
     "backgroundOn": "Fond activé",
     "backgroundAdd": "Ajouter un fond",
     "backgroundColor": "Couleur du fond",

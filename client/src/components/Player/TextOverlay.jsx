@@ -275,9 +275,15 @@ const CaptionWords = ({ content, words, time, reveal, highlight, emphasis, baseC
 
 const clampTextWidth = (value) => Math.max(20, Math.min(100, Number(value) || 80));
 
-/** Side handle that expands the text box around its current center. */
+/** Side handle that resizes the text box while keeping its opposite edge fixed. */
 const TextWidthHandle = ({ side, width, centerX, frameRef, onStart, onLive, onCommit, label }) => {
     const dragRef = React.useRef(null);
+    const authoredWidth = clampTextWidth(width);
+    const authoredCenter = Math.max(0, Math.min(100, Number.isFinite(Number(centerX)) ? Number(centerX) : 50));
+    const authoredEdge = side === 'left'
+        ? authoredCenter - authoredWidth / 2
+        : authoredCenter + authoredWidth / 2;
+    const edgeAtFrameLimit = side === 'left' ? authoredEdge <= 1 : authoredEdge >= 99;
 
     const handlePointerDown = (e) => {
         e.stopPropagation();
@@ -286,11 +292,13 @@ const TextWidthHandle = ({ side, width, centerX, frameRef, onStart, onLive, onCo
         const frame = frameRef?.current?.getBoundingClientRect();
         if (!frame || frame.width <= 0) return;
         onStart?.();
+        const startWidth = clampTextWidth(width);
+        const startCenterX = Math.max(0, Math.min(100, Number.isFinite(Number(centerX)) ? Number(centerX) : 50));
         dragRef.current = {
             pointerId: e.pointerId,
             startClientX: e.clientX,
-            startWidth: clampTextWidth(width),
-            startCenterX: Number.isFinite(Number(centerX)) ? Number(centerX) : 50,
+            startLeft: Math.max(0, startCenterX - startWidth / 2),
+            startRight: Math.min(100, startCenterX + startWidth / 2),
             frameWidth: frame.width,
             latest: null,
         };
@@ -301,13 +309,20 @@ const TextWidthHandle = ({ side, width, centerX, frameRef, onStart, onLive, onCo
         if (!drag || drag.pointerId !== e.pointerId) return;
         e.stopPropagation();
         const delta = ((e.clientX - drag.startClientX) / drag.frameWidth) * 100;
-        // Both edges move when the box grows around its center, so the width changes
-        // by twice the pointer travel. That keeps the handle under the pointer.
-        const nextWidth = clampTextWidth(drag.startWidth + 2 * (side === 'right' ? delta : -delta));
-        // Grow/shrink around the current center so captions reflow instead of
-        // sliding with the dragged edge. Only adjust x when needed to keep the
-        // wider box inside the video frame.
-        const nextX = Math.max(nextWidth / 2, Math.min(100 - nextWidth / 2, drag.startCenterX));
+        const availableWidth = Math.max(0, drag.startRight - drag.startLeft);
+        const minWidth = Math.min(20, availableWidth);
+        let nextLeft = drag.startLeft;
+        let nextRight = drag.startRight;
+        if (side === 'right') {
+            // The left edge stays anchored; the right edge can reach the frame's
+            // full width. This makes the box grow with the pointer and reflow text.
+            nextRight = Math.max(drag.startLeft + minWidth, Math.min(100, drag.startRight + delta));
+        } else {
+            // Mirror the same behaviour from the left side, stopping at x=0.
+            nextLeft = Math.max(0, Math.min(drag.startRight - minWidth, drag.startLeft + delta));
+        }
+        const nextWidth = Math.max(minWidth, nextRight - nextLeft);
+        const nextX = (nextLeft + nextRight) / 2;
         drag.latest = { textWidth: nextWidth, x: nextX };
         onLive?.(drag.latest);
     };
@@ -332,7 +347,9 @@ const TextWidthHandle = ({ side, width, centerX, frameRef, onStart, onLive, onCo
             className="absolute z-50 flex items-center justify-center rounded-full border-2 border-white bg-[var(--accent,#00e5ff)] shadow-lg"
             style={{
                 top: '50%',
-                ...(side === 'left' ? { left: -15 } : { right: -15 }),
+                ...(side === 'left'
+                    ? { left: edgeAtFrameLimit ? 0 : -15 }
+                    : { right: edgeAtFrameLimit ? 0 : -15 }),
                 width: 30,
                 height: 46,
                 transform: 'translateY(-50%)',
