@@ -82,6 +82,33 @@ function stripEphemeralBlobUrls(value) {
         .filter(([, nested]) => nested !== undefined));
 }
 
+// Text clips created by a timeline split can share one clip entity. Keep that
+// sharing until a user edits one half, then detach just that placement so a
+// caption edit cannot rewrite its sibling (video splits still share sources).
+function detachSharedTextPlacement(placementId) {
+    const entities = timelineManager.getState().entities;
+    const placement = entities.placements[placementId];
+    if (!placement?.clipId) return null;
+    const shared = Object.values(entities.placements).filter(p => p.clipId === placement.clipId).length > 1;
+    if (!shared) return placement.clipId;
+    const clip = entities.clips[placement.clipId];
+    if (!clip) return null;
+    const isTextTrack = getLegacyTrackType(placementId) === 'text';
+    const isTextClip = ['text', 'caption'].includes(String(clip.type || '').toLowerCase());
+    if (!isTextTrack && !isTextClip) return placement.clipId;
+
+    const cloneId = `caption-edit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...fields } = clip;
+    timelineManager.dispatch(TimelineActions.addClip({ ...fields, id: cloneId }));
+    timelineManager.dispatch(TimelineActions.updatePlacement(placementId, { clipId: cloneId }));
+    return cloneId;
+}
+
+function getLegacyTrackType(placementId) {
+    const tracks = useTimelineStore?.getState?.().tracks || [];
+    return tracks.find(track => (track.clips || []).some(clip => clip.id === placementId))?.type;
+}
+
 // ── Synchronous pre-restore ────────────────────────────────────────────────
 // Populate timelineManager BEFORE React renders so the Revideo scene
 // compiles with the correct tracks on first mount (not empty "NO MEDIA").
@@ -1333,8 +1360,11 @@ const useTimelineStore = create(
                 if (updates.accentColor !== undefined) clipUpdates.accentColor = updates.accentColor;
 
                 if (Object.keys(clipUpdates).length > 0 && placement.clipId) {
+                    const targetClipId = getLegacyTrackType(placement.id) === 'text'
+                        ? (detachSharedTextPlacement(placement.id) || placement.clipId)
+                        : placement.clipId;
                     timelineManager.dispatch(
-                        TimelineActions.updateClip(placement.clipId, clipUpdates)
+                        TimelineActions.updateClip(targetClipId, clipUpdates)
                     );
                 }
 
@@ -1857,12 +1887,22 @@ const useTimelineStore = create(
                 if (!p?.clipId) return false;
                 const legacy = get().tracks.flatMap(t => t.clips || []).find(c => c.id === placementId);
                 if (!legacy) return false;
-                const shared = Object.values(st.placements).filter(x => x.clipId === p.clipId).length > 1;
-                const words = shared ? null : retimeWordsForText(legacy.words, text);
+                const words = retimeWordsForText(legacy.words, text);
                 const updates = { content: text, name: text };
                 if (words) updates.words = shiftCaptionWords(words, -(Number(p.wordShift) || 0));
                 get()._saveHistory();
-                timelineManager.dispatch(TimelineActions.updateClip(p.clipId, updates));
+                timelineManager.beginTransaction();
+                try {
+                    const targetClipId = detachSharedTextPlacement(placementId);
+                    if (!targetClipId) throw new Error('caption clip is unavailable');
+                    timelineManager.dispatch(TimelineActions.updateClip(targetClipId, updates));
+                    timelineManager.commitTransaction('Edit Caption Text');
+                } catch (err) {
+                    timelineManager.rollbackTransaction();
+                    set(s => ({ past: s.past.slice(0, -1) }));
+                    console.error('[editCaptionText] failed:', err);
+                    return false;
+                }
                 set({ tracks: timelineManager.toLegacyTracks() });
                 return true;
             },
@@ -1891,7 +1931,9 @@ const useTimelineStore = create(
                     // The words left keep their REAL timing (not spread evenly), so
                     // the cut below moves them exactly with the speech.
                     if (text) updates.words = shiftCaptionWords(plan.kept, -shift);
-                    timelineManager.dispatch(TimelineActions.updateClip(p.clipId, updates));
+                    const targetClipId = detachSharedTextPlacement(placementId);
+                    if (!targetClipId) throw new Error('caption clip is unavailable');
+                    timelineManager.dispatch(TimelineActions.updateClip(targetClipId, updates));
                     set({ tracks: timelineManager.toLegacyTracks() });
                     const cut = get().cutTimelineRanges(plan.ranges);
                     if (!cut) return { ok: false, error: 'nothing could be cut there' };
