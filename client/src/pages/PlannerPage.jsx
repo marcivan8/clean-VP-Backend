@@ -109,6 +109,8 @@ export default function PlannerPage() {
     const [newPostSourceId, setNewPostSourceId] = useState(null);
     const [newPostRequest, setNewPostRequest] = useState('');
     const [newPostProjectId, setNewPostProjectId] = useState(null);
+    const [platformRunId, setPlatformRunId] = useState('');
+    const [platformStepId, setPlatformStepId] = useState('');
     const [platformFilter, setPlatformFilter] = useState('all');
     const [statusFilter, setStatusFilter] = useState('all');
     // R178: the Planner has two views; ?view=performance opens the second.
@@ -129,9 +131,13 @@ export default function PlannerPage() {
             setNewPostSourceId(null);
             setNewPostOpen(true);
             setNewPostProjectId(url.searchParams.get('rokaProjectId'));
+            setPlatformRunId(url.searchParams.get('rokaRunId') || '');
+            setPlatformStepId(url.searchParams.get('rokaStepId') || '');
             url.searchParams.delete('rokaProjectId');
             url.searchParams.delete('rokaCompose');
             url.searchParams.delete('rokaRequest');
+            url.searchParams.delete('rokaRunId');
+            url.searchParams.delete('rokaStepId');
             window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
         } catch (error) {
             console.warn('[Planner] ROKA handoff could not be restored:', error.message);
@@ -319,12 +325,24 @@ export default function PlannerPage() {
                 initialExportId={newPostSourceId}
                 initialRequest={newPostRequest}
                 initialProjectId={newPostProjectId}
-                onClose={() => { setNewPostOpen(false); setNewPostSourceId(null); setNewPostRequest(''); setNewPostProjectId(null); }}
-                onScheduled={(post) => {
+                platformRunId={platformRunId}
+                platformStepId={platformStepId}
+                onClose={() => { setNewPostOpen(false); setNewPostSourceId(null); setNewPostRequest(''); setNewPostProjectId(null); setPlatformRunId(''); setPlatformStepId(''); }}
+                onScheduled={async (post) => {
+                    if (platformRunId && platformStepId && post) {
+                        const { completePlatformWorkflowStep, blockPlatformWorkflowStep } = await import('../agent/runs/platformWorkflowRuntime.js');
+                        const completed = await completePlatformWorkflowStep(platformRunId, platformStepId, { message: 'Post scheduled in Planner after your approval.' });
+                        if (!completed.ok) {
+                            await blockPlatformWorkflowStep(platformRunId, platformStepId, completed.error || 'The post was scheduled, but ROKA could not checkpoint this task.');
+                            setNotice({ type: 'error', text: 'The post was scheduled, but ROKA could not save the final task status.' });
+                        }
+                    }
                     setNewPostOpen(false);
                     setNewPostSourceId(null);
                     setNewPostRequest('');
                     setNewPostProjectId(null);
+                    setPlatformRunId('');
+                    setPlatformStepId('');
                     setHasAnyPosts(true);
                     if (post?.scheduledAt) {
                         const d = new Date(post.scheduledAt);
@@ -630,8 +648,9 @@ function PostCard({ post, isPro, busy, timeFmt, t, onReschedule, onCancel, onMar
  * R175: pick one of the user's recent exports (any project), then the same
  * publisher the Shorts panel and Export screen use.
  */
-function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = null, initialProjectId = null, initialRequest = '' }) {
+function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = null, initialProjectId = null, initialRequest = '', platformRunId = '', platformStepId = '' }) {
     const [state, setState] = useState({ loading: true, exports: [], error: null, storageUnavailable: false });
+    const [exportReloadKey, setExportReloadKey] = useState(0);
     const [picked, setPicked] = useState(null);
     const [video, setVideo] = useState(null);
     const [rokaDraft, setRokaDraft] = useState(null);
@@ -650,7 +669,7 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = nu
             }
         })();
         return () => { cancelled = true; };
-    }, [t]);
+    }, [t, exportReloadKey]);
 
     useEffect(() => {
         if (picked || state.loading) return;
@@ -752,6 +771,9 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = nu
 
     const dateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     const sizeLabel = (n) => (Number(n) > 0 ? `${(Number(n) / 1024 / 1024).toFixed(1)} MB` : '');
+    const scopedExports = platformRunId && initialProjectId
+        ? state.exports.filter(item => (item.projectId || item.project_id) === initialProjectId)
+        : state.exports;
 
     return (
         <div role="dialog" aria-modal="true" aria-label={t('planner.newPost', 'New post')}
@@ -765,16 +787,19 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = nu
 
                 {!picked && state.loading && <p style={{ fontSize: 13, color: '#566274' }}><Loader2 size={14} className="animate-spin" style={{ verticalAlign: 'middle' }} /> {t('planner.loadingExports', 'Loading your exports…')}</p>}
                 {!picked && state.error && <p role="alert" style={{ fontSize: 13, color: '#b42318' }}>{state.error}</p>}
-                {!picked && !state.loading && !state.error && state.exports.length === 0 && (
+                {!picked && !state.loading && !state.error && (state.exports.length === 0 || (platformRunId && scopedExports.length === 0)) && (
                     <p style={{ fontSize: 13, color: '#566274', lineHeight: 1.5 }}>
-                        {state.storageUnavailable
+                        {platformRunId && initialProjectId && state.exports.length > 0
+                            ? 'I can only schedule an export from this edited project. Its export is not available yet. Return to the editor, finish exporting, then resume this ROKA task.'
+                            : state.storageUnavailable
                             ? t('planner.noCloud', 'Exports are not stored in the cloud on this server, so they cannot be posted from here.')
                             : t('planner.noExports', 'No exports yet. Export a video from a project first, then come back to post it.')}
+                        {platformRunId && <button type="button" onClick={() => { setState(current => ({ ...current, loading: true, error: null })); setExportReloadKey(key => key + 1); }} style={{ ...ghostBtn, marginLeft: 8, minHeight: 32, fontSize: 12 }}>Check again</button>}
                     </p>
                 )}
-                {!picked && state.exports.length > 0 && (
+                {!picked && scopedExports.length > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '58vh', overflowY: 'auto', padding: '2px 3px 4px 1px' }}>
-                        {state.exports.map(item => (
+                        {scopedExports.map(item => (
                             <button key={item.id} type="button" onClick={() => setPicked(item)}
                                 style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 13px', textAlign: 'left', cursor: 'pointer', color: '#151b27', background: '#ffffff', border: '1px solid rgba(21,31,48,.12)', borderRadius: 14, boxShadow: '0 3px 10px rgba(20,31,48,.04)' }}>
                                 <span aria-hidden="true" style={{ width: 36, height: 36, flex: '0 0 auto', display: 'grid', placeItems: 'center', color: '#00798c', background: '#e8f5f7', border: '1px solid rgba(0,121,140,.12)', borderRadius: 11 }}><Film size={17} /></span>

@@ -440,7 +440,7 @@ console.log('\n§7 typed goals: sentence -> criteria -> verify');
 
     // Chat routing
     const wc = read('client/src/agent/WorkflowController.js');
-    ok(/const goal = resumeProjectOutcomeId \? null : this\._shortsGoalFor\(prompt\);[\s\S]*?this\._startShortsRun\(goal\);\s*return;[\s\S]*?this\.actor\.send\(\{ type: 'START'/.test(wc), 'a typed shorts goal starts a run instead of the one-shot command');
+    ok(/if \(resumeProjectOutcomeId\) \{[\s\S]*?return;\s*\}\s*const goal = this\._shortsGoalFor\(prompt\);[\s\S]*?this\._startShortsRun\(goal\);\s*return;[\s\S]*?this\.actor\.send\(\{ type: 'START'/.test(wc), 'a typed shorts goal starts a run instead of the one-shot command, and a resume never starts a new shorts run');
     ok(/editingMode === 'auto'/.test(wc.slice(wc.indexOf('_shortsGoalFor(prompt) {'))) && /innerWidth < 768/.test(wc), 'not in Auto mode and not on mobile (no run screen there yet)');
     ok(/ai\.setIsAnalyzing\(false\)/.test(wc) && /getUserPlanDirect\(\)\) === 'free'/.test(wc), 'the chat spinner is cleared and Free accounts get the upgrade prompt');
     ok(/verification: ns\.verification/.test(read('services/tracing/langfuse.js')), 'the verdict is in the Langfuse trace');

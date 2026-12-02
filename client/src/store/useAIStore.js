@@ -64,6 +64,12 @@ const useAIStore = create((set) => ({
         logs: [...state.logs, { ...log, _seq: log._seq ?? nextSeq(), _at: log._at ?? Date.now() }]
     })),
 
+    resolveCommandSuggestion: (id, message) => set((state) => ({
+        logs: state.logs.map(log => log.id === id
+            ? { ...log, type: 'assistant', message, commandSuggestions: undefined, resolved: true }
+            : log)
+    })),
+
     addSuggestion: (suggestion) => set((state) => ({
         // The Brain card is a live recommendation, not a chat turn. Replace
         // the prior one so repeated project analyses don't stack command cards.

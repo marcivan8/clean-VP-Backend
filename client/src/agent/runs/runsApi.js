@@ -20,6 +20,9 @@ export function runPayload(run) {
             stopReason: run.stopReason || null,
             plan: run.plan,
             executionPlan: run.executionPlan || null,
+            // Which design project and timeline asset a multi-surface workflow made,
+            // so the editor step still finds them after a reload.
+            platformContext: run.platformContext || null,
             criteria: run.criteria,
             verification: run.verification,
             steps: run.steps,

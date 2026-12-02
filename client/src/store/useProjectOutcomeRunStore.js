@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { createGoal } from '../agent/runs/goalContract.js';
-import { createRunRemote, saveRunRemote, latestRunRemote } from '../agent/runs/runsApi.js';
+import { createRunRemote, saveRunRemote, latestRunRemote, getRunRemote } from '../agent/runs/runsApi.js';
 
 const nowIso = () => new Date().toISOString();
 
@@ -16,7 +16,7 @@ const useProjectOutcomeRunStore = create((set, get) => ({
     saved: true,
     saveError: null,
 
-    start: async (request, projectId) => {
+    start: async (request, projectId, executionPlan = null) => {
         try {
             const built = createGoal('project_outcome', { request });
             if (!built.ok || !projectId) {
@@ -27,7 +27,7 @@ const useProjectOutcomeRunStore = create((set, get) => ({
             const createdAt = Date.now();
             const run = { id: null, projectId, goal: built.goal, status: 'awaiting_plan_approval',
                 stage: 'understand', progress: 0, retrySafe: false, result: null, stopReason: null,
-                currentDomain: null, currentActivity: null, plan: null, executionPlan: null, verification: null,
+                currentDomain: null, currentActivity: null, plan: null, executionPlan: executionPlan || null, verification: null,
                 approvals: [], activities: [], steps: [{ id: 'understand', status: 'running', startedAt: createdAt }], createdAt };
             set({ run, saved: false, saveError: null });
             const res = await createRunRemote(run);
@@ -71,6 +71,45 @@ const useProjectOutcomeRunStore = create((set, get) => ({
         }
     },
 
+    loadById: async (id) => {
+        try {
+            if (!id) return { ok: false, error: 'A saved task id is required.' };
+            const res = await getRunRemote(id);
+            if (!res.ok || !res.run || res.run.goal?.kind !== 'project_outcome') return { ok: false, error: res.error || 'The saved platform task could not be found.' };
+            const run = mapRow(res.run);
+            set({ run, saved: true, saveError: null });
+            return { ok: true, run };
+        } catch (error) {
+            console.error('[ProjectOutcomeRun] load by id failed:', error);
+            return { ok: false, error: error.message || 'The saved task could not be loaded.' };
+        }
+    },
+
+    updatePlatformStep: async (stepId, status, detail = {}) => {
+        const current = get().run;
+        const steps = current?.executionPlan?.steps;
+        if (!Array.isArray(steps) || !steps.some(step => step.id === stepId)) return { ok: false, error: 'The platform step is not part of this task.' };
+        const now = Date.now();
+        const executionPlan = {
+            ...current.executionPlan,
+            steps: steps.map(step => step.id !== stepId ? step : {
+                ...step,
+                ...detail,
+                status,
+                ...(status === 'running' ? { startedAt: step.startedAt || now } : {}),
+                ...(['done', 'failed', 'blocked'].includes(status) ? { endedAt: now } : {}),
+            }),
+        };
+        const active = executionPlan.steps.find(step => step.status === 'running');
+        return get().update({
+            executionPlan,
+            currentDomain: active?.domain || current.currentDomain,
+            currentActivity: active?.label || current.currentActivity,
+            stage: active?.domain || detail.stage || current.stage,
+            ...(status === 'blocked' || status === 'failed' ? { stopReason: detail.message || detail.error || 'This workflow step needs attention.', retrySafe: detail.retrySafe === true } : {}),
+        });
+    },
+
     recordActivity: async (activity) => {
         const current = get().run;
         if (!current || !activity?.jobId || !Number.isFinite(Number(activity.index))) return { ok: false };
@@ -91,9 +130,16 @@ const useProjectOutcomeRunStore = create((set, get) => ({
             if (res.ok) {
                 let run = mapRow(res.run);
                 if (run && ['finding', 'awaiting_plan_approval'].includes(run.status)) {
-                    const safeBeforeExecution = run.status === 'awaiting_plan_approval';
+                    const activePlatformStep = run.executionPlan?.steps?.find(step => step.status === 'running' || step.status === 'blocked');
+                    // A route change into Design Studio or Planner is a durable
+                    // handoff, not a lost in-flight edit. Let ROKA reopen that
+                    // exact surface after refresh. Export confirmation is also
+                    // safe to resume because no file exists until the user
+                    // confirms the export UI.
+                    const safeBeforeExecution = run.status === 'awaiting_plan_approval'
+                        || ['design_studio', 'planner', 'export'].includes(activePlatformStep?.domain);
                     run = { ...run, status: 'interrupted', retrySafe: safeBeforeExecution,
-                        stopReason: safeBeforeExecution ? 'The page closed before any edit was applied. You can safely try this request again.' : 'The page closed while this task was applying changes. Review the project before asking ROKA to continue.' };
+                        stopReason: safeBeforeExecution ? 'This task paused at a safe handoff. ROKA can reopen the current step.' : 'The page closed while this task was applying changes. Review the project before asking ROKA to continue.' };
                     set({ run, saved: false });
                     await get().update({ status: 'interrupted', stopReason: run.stopReason, retrySafe: safeBeforeExecution });
                 } else set({ run, saved: true, saveError: null });

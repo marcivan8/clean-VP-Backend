@@ -20,6 +20,8 @@ import { autoShortCount } from './PlatformProfiles.js';
 import useMobileFlowStore from '../store/useMobileFlowStore.js';
 import { domainForTool } from './ToolCapabilityCatalog.js';
 import { platformPlanFromEditor, mergePlatformPlanActivity, platformGoalEvidence } from './runs/platformGoalProgress.js';
+import { planPlatformWorkflow } from './runs/platformWorkflowPlan.js';
+import { handoffToNextPlatformStep, blockPlatformWorkflowStep, navigateToPlatformStep } from './runs/platformWorkflowRuntime.js';
 
 // Per-operation editorial descriptions and next-step suggestions.
 // Keys must match the `operation` field returned by IntentParser / EditJobManager.
@@ -77,6 +79,13 @@ const OPERATION_META = {
     // Long-form
     long_form_edit:    { description: 'Complete edit applied — content-aware structure, captions, graphics, and animation for your video.', suggestion: 'Add captions', suggestionPrompt: 'Add captions' },
     remove_repetition: { description: 'Repetitive and low-value segments removed — only your best takes remain.', suggestion: 'Make it more dynamic', suggestionPrompt: 'Make it more dynamic' },
+};
+
+const platformStepPrompt = (step, run) => {
+    const prompt = String(step?.prompt || run?.goal?.request || '').trim();
+    const assetId = run?.platformContext?.designTimelineAssetId;
+    if (!assetId || !['editing', 'motion'].includes(step?.domain)) return prompt;
+    return `A Design Studio graphic was saved to this project's timeline as asset ${assetId}. Use and preserve that existing overlay in this edit; do not create a duplicate. User's requested step: ${prompt}`.slice(0, 900);
 };
 
 function getOperationMeta(operation) {
@@ -193,6 +202,7 @@ const workflowMachine = createMachine({
     context: {
         userPrompt: '',
         resumeProjectOutcomeId: null,
+        platformWorkflowRunId: null,
         currentJobId: null,
         lastResult: null,
         initialHistoryLen: 0
@@ -210,6 +220,7 @@ const workflowMachine = createMachine({
                         useAIStore.getState().setIsAnalyzing(true);
                         context.userPrompt = event.prompt;
                         context.resumeProjectOutcomeId = event.resumeProjectOutcomeId || null;
+                        context.platformWorkflowRunId = event.platformWorkflowRunId || null;
                         context.initialHistoryLen = useTimelineStore.getState().past.length;
                         context.preJobFacts = timelineFacts(useTimelineStore.getState());
                         context.wasPlaying = useTimelineStore.getState().isPlaying;
@@ -221,7 +232,7 @@ const workflowMachine = createMachine({
         processing: {
             invoke: {
                 src: fromPromise(async ({ input }) => {
-                    const { userPrompt, resumeProjectOutcomeId } = input;
+                    const { userPrompt, resumeProjectOutcomeId, platformWorkflowRunId } = input;
                     console.log('[Workflow] Processing via EditJobManager...');
 
                     // R91: Auto mode runs the editing style's whole playbook
@@ -240,7 +251,18 @@ const workflowMachine = createMachine({
                         const { default: outcomeStore } = await import('../store/useProjectOutcomeRunStore.js');
                         const projectId = useTimelineStore.getState().projectId;
                         let taskStart;
-                        if (resumeProjectOutcomeId) {
+                        if (platformWorkflowRunId) {
+                            let savedRun = outcomeStore.getState().run;
+                            if (savedRun?.id !== platformWorkflowRunId) {
+                                const loaded = await outcomeStore.getState().loadById(platformWorkflowRunId);
+                                savedRun = loaded.run;
+                            }
+                            if (!savedRun || savedRun.goal?.kind !== 'project_outcome' || !savedRun.executionPlan?.steps?.length) {
+                                return { success: false, message: 'The saved multi-step ROKA task could not be restored.' };
+                            }
+                            if (savedRun.status === 'awaiting_plan_approval') await outcomeStore.getState().update({ status: 'finding', stage: 'apply', currentDomain: savedRun.executionPlan.steps[0]?.domain || 'editing', currentActivity: 'Starting the approved workflow' });
+                            taskStart = { ok: true, run: outcomeStore.getState().run };
+                        } else if (resumeProjectOutcomeId) {
                             const savedRun = outcomeStore.getState().run;
                             if (savedRun?.id !== resumeProjectOutcomeId || !['blocked', 'interrupted'].includes(savedRun.status) || !savedRun.retrySafe) {
                                 return { success: false, message: 'This saved task is no longer safe to retry. Review the project and start a new request.' };
@@ -264,6 +286,7 @@ const workflowMachine = createMachine({
                         let writeChain = Promise.resolve();
                         let observedJobId = null;
                         let executionStarted = false;
+                        let activePrompt = userPrompt;
                         const startedAt = Date.now();
                         const pendingActivities = new Map();
                         let activityFlushTimer = null;
@@ -283,7 +306,9 @@ const workflowMachine = createMachine({
                                     else activities.push(item);
                                 }
                                 const currentActivity = batch[batch.length - 1];
-                                const executionPlan = batch.reduce((current, item) => mergePlatformPlanActivity(current, item), latest.executionPlan);
+                                const executionPlan = platformWorkflowRunId
+                                    ? latest.executionPlan
+                                    : batch.reduce((current, item) => mergePlatformPlanActivity(current, item), latest.executionPlan);
                                 await outcomeStore.getState().update({ activities: activities.slice(-60), currentDomain: currentActivity.domain,
                                     currentActivity: currentActivity.label || currentActivity.action || null, executionPlan, stage: 'apply' });
                             });
@@ -306,7 +331,7 @@ const workflowMachine = createMachine({
                         });
                         const unsubscribe = useJobStore.subscribe((state) => {
                             const jobs = Object.values(state.jobs || {});
-                            const job = jobs.find(candidate => candidate.userPrompt === userPrompt && candidate.createdAt >= startedAt);
+                            const job = jobs.find(candidate => candidate.userPrompt === activePrompt && candidate.createdAt >= startedAt);
                             if (!job || job.id === observedJobId) {
                                 if (job) observedJobId = job.id;
                             }
@@ -316,7 +341,7 @@ const workflowMachine = createMachine({
                             if (['EXECUTING', 'VERIFYING'].includes(job.state)) executionStarted = true;
                             const editorPlan = job.plan ? platformPlanFromEditor(job.plan) : null;
                             const patch = { stage: stageByState[job.state] || 'working', progress: job.progress || 0, jobId: job.id,
-                                plan: job.plan || null, executionPlan: editorPlan || outcomeStore.getState().run?.executionPlan || null,
+                                plan: job.plan || null, executionPlan: platformWorkflowRunId ? outcomeStore.getState().run?.executionPlan : (editorPlan || outcomeStore.getState().run?.executionPlan || null),
                                 intent: job.intent?.operation || null };
                             if (editorPlan?.steps?.length) {
                                 patch.currentDomain = editorPlan.steps[0].domain;
@@ -329,8 +354,55 @@ const workflowMachine = createMachine({
                             writeChain = writeChain.then(() => outcomeStore.getState().update(patch));
                         });
                         try {
-                            const output = await (auto ? runAutopilot(userPrompt) : editJobManager.processEditRequest(userPrompt));
+                            let output;
+                            if (platformWorkflowRunId) {
+                                const workflow = outcomeStore.getState().run;
+                                const steps = workflow?.executionPlan?.steps || [];
+                                const activeIndex = steps.findIndex(step => step.status === 'running');
+                                const localSteps = [];
+                                for (let index = Math.max(0, activeIndex); index < steps.length; index += 1) {
+                                    const step = steps[index];
+                                    if (!['editing', 'motion', 'export'].includes(step.domain)) break;
+                                    if (step.status !== 'done') localSteps.push(step);
+                                }
+                                let completed = 0;
+                                for (const step of localSteps) {
+                                    if (step.status === 'done') { completed += 1; continue; }
+                                    activePrompt = platformStepPrompt(step, workflow) || userPrompt;
+                                    await outcomeStore.getState().updatePlatformStep(step.id, 'running');
+                                    await outcomeStore.getState().update({ status: 'finding', stage: step.domain, currentDomain: step.domain, currentActivity: step.label, stopReason: null, retrySafe: false });
+                                    const stepAuto = auto && step.domain === 'editing';
+                                    const stepOutput = await (stepAuto ? runAutopilot(activePrompt) : editJobManager.processEditRequest(activePrompt));
+                                    const completion = projectOutcomeCompletion(stepOutput, { auto: stepAuto });
+                                    if (stepOutput?.requiresClarification || completion.status !== 'done') {
+                                        const message = stepOutput?.message || completion.stopReason || `ROKA could not verify: ${step.label}.`;
+                                        await outcomeStore.getState().updatePlatformStep(step.id, 'blocked', { message, retrySafe: stepOutput?.requiresApproval === true || completion.stage === 'approval' || !executionStarted });
+                                        await outcomeStore.getState().update({ status: 'blocked', stage: stepOutput?.requiresClarification ? 'clarification' : step.domain,
+                                            stopReason: message, retrySafe: stepOutput?.requiresApproval === true || completion.stage === 'approval' || !executionStarted });
+                                        output = stepOutput;
+                                        break;
+                                    }
+                                    await outcomeStore.getState().updatePlatformStep(step.id, 'done', { result: stepOutput.message || null });
+                                    completed += 1;
+                                    output = stepOutput;
+                                }
+                                if (completed === localSteps.length && !output?.requiresClarification) {
+                                    await flushActivities();
+                                    await Promise.all([writeChain, activityWriteChain]);
+                                    const handoff = await handoffToNextPlatformStep(platformWorkflowRunId);
+                                    if (!handoff.ok) throw new Error(handoff.error || 'The next platform step could not start.');
+                                    if (handoff.handedOff) {
+                                        output = { success: true, operation: 'platform_workflow', workflowHandoff: true,
+                                            message: `Finished the video work. Continuing with ${handoff.step.label.toLowerCase()}.`, validation: { success: true } };
+                                    } else output = { success: true, operation: 'platform_workflow', message: 'All requested platform steps are complete.', validation: { success: true } };
+                                }
+                            } else output = await (auto ? runAutopilot(userPrompt) : editJobManager.processEditRequest(userPrompt));
                             const latestRun = outcomeStore.getState().run;
+                            if (platformWorkflowRunId) {
+                                await flushActivities();
+                                await Promise.all([writeChain, activityWriteChain]);
+                                return output;
+                            }
                             // A real export may finish while the command that
                             // opened its modal is still unwinding. Never let
                             // that earlier approval handoff overwrite the
@@ -356,7 +428,9 @@ const workflowMachine = createMachine({
                         } catch (error) {
                             await flushActivities();
                             await Promise.all([writeChain, activityWriteChain]);
-                            await outcomeStore.getState().update({ status: 'blocked', stage: 'blocked', stopReason: error.message || 'The request failed.', retrySafe: false });
+                            const activeStep = platformWorkflowRunId && outcomeStore.getState().run?.executionPlan?.steps?.find(step => step.status === 'running');
+                            if (activeStep) await blockPlatformWorkflowStep(platformWorkflowRunId, activeStep.id, error.message || 'The request failed.');
+                            else await outcomeStore.getState().update({ status: 'blocked', stage: 'blocked', stopReason: error.message || 'The request failed.', retrySafe: false });
                             throw error;
                         } finally {
                             unsubscribe();
@@ -368,7 +442,7 @@ const workflowMachine = createMachine({
                     console.log('[Workflow] Job completed:', result);
                     return result;
                 }),
-                input: ({ context }) => ({ userPrompt: context.userPrompt, resumeProjectOutcomeId: context.resumeProjectOutcomeId }),
+                input: ({ context }) => ({ userPrompt: context.userPrompt, resumeProjectOutcomeId: context.resumeProjectOutcomeId, platformWorkflowRunId: context.platformWorkflowRunId }),
                 onDone: [
                     {
                         target: 'clarifying',
@@ -439,8 +513,9 @@ const workflowMachine = createMachine({
                                 if (result.operation === 'chat') {
                                     useAIStore.getState().addLog({
                                         id: 'chat-' + Date.now(),
-                                        type: 'assistant',
+                                        type: result.commandSuggestions?.length ? 'command_suggestions' : 'assistant',
                                         message: result.message || 'Sure thing!',
+                                        commandSuggestions: result.commandSuggestions || undefined,
                                         timestamp: new Date().toLocaleTimeString()
                                     });
                                 } else {
@@ -794,13 +869,26 @@ export class WorkflowController {
         // criteria, whose plan waits for approval in the Shorts tab. Normal
         // mode on desktop only (the run UI is not on mobile yet, and Auto mode
         // keeps running its own playbook).
-        const goal = resumeProjectOutcomeId ? null : this._shortsGoalFor(prompt);
+        // A saved multi-surface run resumes at its active step, rather than
+        // being reparsed as a fresh one-command editor request.
+        if (resumeProjectOutcomeId) {
+            this._resumePlatformWorkflow(prompt.trim(), resumeProjectOutcomeId);
+            return;
+        }
+
+        const goal = this._shortsGoalFor(prompt);
         if (goal) {
             this._startShortsRun(goal);
             return;
         }
 
-        const handoff = resumeProjectOutcomeId ? null : platformHandoffFor(prompt);
+        const platformPlan = planPlatformWorkflow(prompt);
+        if (platformPlan) {
+            this._startPlatformWorkflow(prompt, platformPlan);
+            return;
+        }
+
+        const handoff = platformHandoffFor(prompt);
         if (handoff && typeof window !== 'undefined') {
             const ai = useAIStore.getState();
             ai.setIsAnalyzing(false);
@@ -817,6 +905,66 @@ export class WorkflowController {
         }
 
         this.actor.send({ type: 'START', prompt: prompt.trim(), resumeProjectOutcomeId });
+    }
+
+    async _resumePlatformWorkflow(prompt, runId) {
+        try {
+            const store = (await import('../store/useProjectOutcomeRunStore.js')).default;
+            const loaded = store.getState().run?.id === runId ? { run: store.getState().run } : await store.getState().loadById(runId);
+            const run = loaded?.run;
+            if (run?.executionPlan?.steps?.length) {
+                const step = run.executionPlan.steps.find(item => item.status === 'running' || item.status === 'blocked')
+                    || run.executionPlan.steps.find(item => item.status === 'queued');
+                if (!step) return;
+                await store.getState().updatePlatformStep(step.id, 'running');
+                await store.getState().update({ status: 'finding', stage: step.domain, currentDomain: step.domain,
+                    currentActivity: step.label, stopReason: null, retrySafe: false });
+                const isLocalStep = ['editing', 'motion', 'export'].includes(step.domain);
+                if (isLocalStep && typeof window !== 'undefined' && window.location.pathname.startsWith('/editor')) {
+                    this.actor.send({ type: 'START', prompt: platformStepPrompt(step, run) || prompt, platformWorkflowRunId: runId });
+                    return;
+                }
+                if (!navigateToPlatformStep(store.getState().run, step)) throw new Error(`Could not reopen ${step.domain.replace('_', ' ')}.`);
+                return;
+            }
+            this.actor.send({ type: 'START', prompt, resumeProjectOutcomeId: runId });
+        } catch (error) {
+            console.error('[Workflow] saved platform task could not resume:', error);
+            useAIStore.getState().addLog({ id: `platform-resume-${Date.now()}`, type: 'warning',
+                message: error.message || 'The saved task could not resume. Review its current step and try again.', timestamp: new Date().toLocaleTimeString() });
+        }
+    }
+
+    async _startPlatformWorkflow(request, executionPlan) {
+        const ai = useAIStore.getState();
+        const log = (type, message) => ai.addLog({ id: `platform-workflow-${Date.now()}`, type, message, timestamp: new Date().toLocaleTimeString() });
+        try {
+            const projectId = useTimelineStore.getState().projectId;
+            const store = (await import('../store/useProjectOutcomeRunStore.js')).default;
+            const created = await store.getState().start(request.trim().slice(0, 1200), projectId, executionPlan);
+            if (!created.ok || !created.run?.id) {
+                log('warning', `I found a multi-part request, but could not save it as a resumable task${created.error ? `: ${created.error}` : '.'} Save the current project and try again.`);
+                return;
+            }
+            const first = executionPlan.steps[0];
+            await store.getState().updatePlatformStep(first.id, 'running');
+            await store.getState().update({ status: 'finding', stage: first.domain, currentDomain: first.domain,
+                currentActivity: first.label, progress: 0, retrySafe: false, stopReason: null });
+            log('assistant', `I’ve split this into ${executionPlan.steps.length} connected steps: ${executionPlan.summary}. I’ll carry the same task across each workspace and pause if a step needs your approval or is blocked.`);
+            if (['editing', 'motion'].includes(first.domain)) {
+                this.actor.send({ type: 'START', prompt: first.prompt, platformWorkflowRunId: created.run.id });
+                return;
+            }
+            const routed = navigateToPlatformStep(store.getState().run, first);
+            if (!routed) {
+                const { blockPlatformWorkflowStep } = await import('./runs/platformWorkflowRuntime.js');
+                await blockPlatformWorkflowStep(created.run.id, first.id, `Could not open ${first.domain.replace('_', ' ')}.`);
+                log('warning', `The task is saved, but I couldn’t open ${first.domain.replace('_', ' ')}. You can resume it from ROKA tasks.`);
+            }
+        } catch (error) {
+            console.error('[Workflow] cross-platform task could not start:', error);
+            log('warning', 'I couldn’t start the multi-step task. The request is still here; try again after the project is ready.');
+        }
     }
 
     /** The shorts goal a prompt asks for, or null when it should run as a normal edit. */

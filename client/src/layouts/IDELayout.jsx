@@ -2283,11 +2283,21 @@ const IDELayout = ({ mode = 'editor' }) => {
                 await outcomeStore.getState().update({ status: 'finding', stage: 'apply', progress: 1,
                     approvals, currentActivity: 'Rendering the confirmed export', stopReason: null, retrySafe: false });
             } else if (outcome === 'complete') {
+                const exportStep = run.executionPlan?.steps?.find(step => step.domain === 'export' && step.status !== 'done');
+                if (exportStep) {
+                    await outcomeStore.getState().updatePlatformStep(exportStep.id, 'done', { result: 'The confirmed video export is ready.' });
+                    const { handoffToNextPlatformStep } = await import('../agent/runs/platformWorkflowRuntime.js');
+                    const handoff = await handoffToNextPlatformStep(run.id);
+                    if (!handoff.ok) console.warn('[ROKA] export completed, but the next platform step could not open:', handoff.error);
+                    return;
+                }
                 await outcomeStore.getState().update({ status: 'done', stage: 'complete', progress: 100,
                     currentActivity: null, stopReason: null, retrySafe: false,
                     result: { export: details, message: 'The video was exported successfully.' },
                     verification: { status: 'passed', completed: true, domains: ['export'], exportUrl: details.url || null } });
             } else {
+                const exportStep = run.executionPlan?.steps?.find(step => step.domain === 'export' && step.status !== 'done');
+                if (exportStep) await outcomeStore.getState().updatePlatformStep(exportStep.id, 'blocked', { message: details.error || 'The export did not finish.', retrySafe: true });
                 await outcomeStore.getState().update({ status: 'blocked', stage: 'blocked', progress: 0,
                     currentActivity: null, stopReason: details.error || 'The export did not finish.', retrySafe: true,
                     result: { export: details, message: details.error || 'The export did not finish.' } });

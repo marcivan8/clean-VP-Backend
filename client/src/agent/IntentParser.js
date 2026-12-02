@@ -235,6 +235,8 @@ const NLP_MAP = {
         // Direct phrasing users actually say (talking-head zoom rhythm only)
         'make it more dynamic', 'more dynamic', 'make it dynamic',
         'make this clip more dynamic', 'make this more dynamic', 'make the clip more dynamic',
+        'rends ca plus dynamique', 'rend ca plus dynamique', 'rends la plus dynamique',
+        'rend sa plus dynamique', 'rend sa plus dynamic', 'rends le plus dynamique',
         // Zoom rhythm vocabulary (no multicam/multi-camera — those route to virtualMulticam)
         'zoom rhythm', 'rhythm zoom', 'add zoom rhythm', 'camera rhythm', 'add rhythm',
         // Engagement / style
@@ -413,6 +415,74 @@ const CAMERA_EDIT_OPERATIONS = new Set([
 // It is never sent from the client — only { prompt, context, conversationHistory } are posted.
 
 export class IntentParser {
+    static _buildCommandSuggestions() {
+        return {
+            intent: INTENT_TYPES.CHAT,
+            operation: OPERATIONS.CHAT,
+            targets: [],
+            constraints: {},
+            confidence: 'HIGH',
+            missingParameters: [],
+            needs_clarification: false,
+            message: 'I can help with this edit. Choose what you want me to do:',
+            commandSuggestions: [
+                { label: 'Make it more dynamic', command: 'make it more dynamic', detail: 'Add a considered rhythm and motion.' },
+                { label: 'Clean this clip', command: 'clean this clip', detail: 'Remove silences and filler words.' },
+                { label: 'Add captions', command: 'add captions', detail: 'Generate captions from the transcript.' },
+                { label: 'Make it vertical', command: 'make it vertical', detail: 'Reframe the edit for 9:16.' },
+                { label: 'Trim to 60 seconds', command: 'trim to 60 seconds', detail: 'Shorten the edit to one minute.' },
+                { label: 'Export the video', command: 'export the video', detail: 'Render the current edit.' },
+            ],
+        };
+    }
+
+    static _resolveRecentAssistantFollowUp(prompt) {
+        const normalized = String(prompt || '').trim().toLowerCase();
+        if (!/^(?:do it|yes|yeah|yep|sure|go ahead|please do|that one|the first one|sounds good|proceed|fais[- ]le|vas[- ]y|oui|d'accord)[.!\s]*$/i.test(normalized)) return null;
+
+        const logs = useAIStore.getState().logs || [];
+        const lastUserIndex = logs.reduce((found, log, index) =>
+            log.type === 'info' && log.message?.startsWith('You: ') ? index : found, -1);
+        const previousAssistant = logs.slice(0, lastUserIndex < 0 ? logs.length : lastUserIndex).reverse().find(log =>
+            log.type === 'assistant' || log.type === 'success' || log.type === 'command_suggestions' || log.type === 'task_complete');
+        if (!previousAssistant) return null;
+        // A completed edit is an outcome, not an open proposal. Do not revive
+        // an older suggestion when the user confirms after seeing completion.
+        if (previousAssistant.type === 'task_complete') return null;
+
+        const options = previousAssistant.commandSuggestions || previousAssistant.data?.commandSuggestions;
+        if (Array.isArray(options) && options.length) {
+            const first = options[0];
+            return typeof first === 'string' ? first : first?.command || first?.label || null;
+        }
+
+        const message = String(previousAssistant.message || '').trim();
+        // Older brain replies embedded suggested actions as Markdown instead
+        // of a structured card. Keep “do it” tied to that proposal when a
+        // saved conversation predates the structured suggestion handoff.
+        const boldAction = message.match(/\*\*([^*]{3,100})\*\*/);
+        if (boldAction && /suggest|consider|recommend|could benefit|enhance/i.test(message)) {
+            const title = boldAction[1].replace(/\s+/g, ' ').trim();
+            if (/colou?r grade|lut/i.test(title)) return 'apply a LUT for a cinematic look';
+            if (/sound effects?/i.test(title)) return 'add sound effects';
+            if (/b[- ]?roll|cutaways?/i.test(title)) return 'add relevant B-roll or cutaways';
+            return title;
+        }
+        // Recover legacy suggestion lists from saved conversations as well as
+        // new structured cards, so an older chat can still understand “do it”.
+        const quoted = message.match(/[“\"]([^”\"]{3,100})[”\"]/);
+        if (quoted && /not sure i understood|here are some things you can try/i.test(message)) return quoted[1];
+
+        // A confirmation refers to ROKA's proposal, not to an arbitrary prior
+        // status message. Only resolve messages that explicitly offered an
+        // action, and pass that proposal back through the normal intent parser.
+        const proposal = message.match(/\b(?:i can|i could|i would|you can|you could|we can|let's|i recommend(?: that we)?|i suggest(?: that we)?|want me to|shall i)\s+([^?.!\n]{4,180})/i);
+        if (proposal) return proposal[1].replace(/\s+/g, ' ').trim().replace(/^(?:to\s+)/i, '');
+        const directAction = message.match(/^(?:please\s+)?(illustrate|create|design|add|make|turn|convert|reframe|crop|trim|clean|remove|animate|highlight|show|generate|build|summarize|summarise)\b[^\n]{2,180}/i);
+        if (directAction) return directAction[0].replace(/[.…]+$/g, '').trim();
+        return null;
+    }
+
     /** R92: a request for the recap of what was edited, why and with what impact. */
     static isRecapRequest(lower) {
         return /what did you|what have you (?:done|edited|changed)|show me what you|what changed|summari[sz]e.*(edit|change)|\brecap\b|why did you (?:edit|cut|do|change|make|remove|add)|explain (?:the|your|what you|all the|all your) ?(?:edits|changes|did|cuts)|what (?:was|has been) (?:done|edited|changed)|summary of (?:the |my |your )?edits|qu.est.ce que tu as fait|qu.as.tu fait|r[ée]sum[ée] des (?:modifs|modifications|changements)/.test(String(lower || ''));
@@ -425,7 +495,12 @@ export class IntentParser {
             return this.needsClarification('Empty or invalid input');
         }
 
-        const prompt = userPrompt.trim();
+        let prompt = userPrompt.trim();
+        const followUpAction = this._resolveRecentAssistantFollowUp(prompt);
+        if (followUpAction && followUpAction.toLowerCase() !== prompt.toLowerCase()) {
+            console.log('[IntentParser] Resolved confirmation from ROKA conversation:', followUpAction);
+            prompt = followUpAction;
+        }
         const structuredContext = ContextGenerator.getStructuredContext();
 
         // Auto mode can only execute a step when the parser gives it a
@@ -530,6 +605,10 @@ export class IntentParser {
             console.log('[IntentParser] Attempting API parse...');
             const apiResult = await this.parseViaAPI(prompt, structuredContext, signal);
             if (apiResult) {
+                const apiClarification = String(apiResult.reason || apiResult.message || '');
+                if (apiResult.needs_clarification && /not sure i understood|here are some things you can try/i.test(apiClarification)) {
+                    return this._buildCommandSuggestions();
+                }
                 const apiOperation = apiResult.operation || apiResult.intent?.operation;
                 console.log('[IntentParser] API parse successful:', apiOperation);
                 if (!(negatesCameraEdit(prompt) && CAMERA_EDIT_OPERATIONS.has(apiOperation))) {
@@ -1211,6 +1290,7 @@ export class IntentParser {
             const relevant = logs.filter(l =>
                 (l.type === 'info' && l.message?.startsWith('You: ')) ||
                 l.type === 'assistant' ||
+                l.type === 'command_suggestions' ||
                 l.type === 'success'
             );
             // Drop the last entry if it IS the current prompt (just added before this call)
@@ -1228,11 +1308,11 @@ export class IntentParser {
             // FIX: was fetch('/api/ai/parse-intent', ...) — no auth → 401 in production
             const response = await authFetch('/api/ai/parse-intent', {
                 method: 'POST',
-                // Mobile asks Roka to answer in the language the user wrote in
-                // (server adds a language rule only when this flag is true).
+                // Keep ROKA in the user's language on every surface, not only
+                // the mobile chat. The server adds this rule when the flag is true.
                 body: JSON.stringify({
                     prompt, context, conversationHistory,
-                    matchUserLanguage: typeof window !== 'undefined' && window.innerWidth < 768,
+                    matchUserLanguage: true,
                 }),
                 signal: controller.signal
             });
@@ -1654,9 +1734,7 @@ export class IntentParser {
         const smart = this._buildContextualSuggestion(lower, context);
         if (smart) return smart;
 
-        return this.needsClarification(
-            `Not sure I understood that. Here are some things you can try:\n• "make it more dynamic" — zoom rhythm for engagement\n• "clean this clip" — remove silences and filler words\n• "add captions" — auto-generate subtitles\n• "make it vertical" — convert to 9:16\n• "trim to 60 seconds" — shorten the clip\n• "export the video" — render the final cut`
-        );
+        return this._buildCommandSuggestions();
     }
 
     /**

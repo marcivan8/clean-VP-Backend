@@ -112,6 +112,7 @@ export class EditJobManager {
                     jobId,
                     operation: 'chat',
                     message: intentResult.message,
+                    commandSuggestions: intentResult.commandSuggestions || [],
                     suggestions: [],
                 };
             }

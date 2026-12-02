@@ -34,6 +34,7 @@ import { Logo } from '../components/Logo.jsx';
 import { useUserPlan } from '../hooks/useUserPlan.js';
 import ProFeatureLock from '../components/ProFeatureLock.jsx';
 import { createDesignProject, loadDesign, saveDesign, isCloudId } from '../lib/designProjects.js';
+import { updateProject } from '../lib/projectsApi.js';
 import { buildLocalVariations, applyVariationPatches } from '../design-studio/designVariations.js';
 import { authFetch } from '../utils/authFetch.js';
 import useTimelineStore from '../store/useTimelineStore.js';
@@ -135,6 +136,9 @@ function DesignProjectGate() {
     const [searchParams] = useSearchParams();
     const projectId = searchParams.get('projectId');
     const rokaPrompt = String(searchParams.get('rokaPrompt') || '').slice(0, 500);
+    const rokaRunId = String(searchParams.get('rokaRunId') || '');
+    const rokaStepId = String(searchParams.get('rokaStepId') || '');
+    const rokaProjectId = String(searchParams.get('rokaProjectId') || '');
     const [state, setState] = useState({ status: 'loading' });
 
     useEffect(() => {
@@ -170,8 +174,8 @@ function DesignProjectGate() {
         return () => { cancelled = true; };
     }, [projectId, navigate]);
 
-    if (state.status === 'new') return <NewDesignDialog initialPrompt={rokaPrompt} />;
-    if (state.status === 'ready') return <DesignStudioEditor key={projectId} projectId={projectId} projectName={state.name} />;
+    if (state.status === 'new') return <NewDesignDialog initialPrompt={rokaPrompt} rokaRunId={rokaRunId} rokaStepId={rokaStepId} rokaProjectId={rokaProjectId} />;
+    if (state.status === 'ready') return <DesignStudioEditor key={projectId} projectId={projectId} projectName={state.name} sourceProjectId={rokaProjectId} />;
     if (state.status === 'error') {
         return (
             <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', color: 'var(--fg)', padding: 16 }}>
@@ -189,7 +193,7 @@ function DesignProjectGate() {
 }
 
 /** "Name your design" — shown whenever the studio is opened without a design. */
-function NewDesignDialog({ initialPrompt = '' }) {
+function NewDesignDialog({ initialPrompt = '', rokaRunId = '', rokaStepId = '', rokaProjectId = '' }) {
     const navigate = useNavigate();
     const [name, setName] = useState(() => initialPrompt ? 'ROKA design' : '');
     const [format, setFormat] = useState('thumbnail');
@@ -202,8 +206,20 @@ function NewDesignDialog({ initialPrompt = '' }) {
         setBusy(true); setError('');
         const created = await createDesignProject(clean, { selectedFormat: format });
         if (created.error) { setBusy(false); setError(created.error); return; }
+        if (rokaRunId && rokaStepId) {
+            try {
+                const store = (await import('../store/useProjectOutcomeRunStore.js')).default;
+                const loaded = await store.getState().loadById(rokaRunId);
+                if (loaded.ok) await store.getState().update({ platformContext: { ...(loaded.run.platformContext || {}), designProjectId: created.id } });
+            } catch (saveError) {
+                console.warn('[Design Studio] ROKA design project link could not be saved:', saveError.message);
+            }
+        }
         const params = new URLSearchParams({ projectId: created.id });
         if (initialPrompt) params.set('rokaPrompt', initialPrompt.slice(0, 500));
+        if (rokaRunId) params.set('rokaRunId', rokaRunId);
+        if (rokaStepId) params.set('rokaStepId', rokaStepId);
+        if (rokaProjectId) params.set('rokaProjectId', rokaProjectId);
         navigate(`/design?${params.toString()}`, { replace: true });
     };
     return (
@@ -233,13 +249,18 @@ function NewDesignDialog({ initialPrompt = '' }) {
     );
 }
 
-function DesignStudioEditor({ projectId, projectName }) {
+function DesignStudioEditor({ projectId, projectName, sourceProjectId = '' }) {
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const rokaPrompt = String(searchParams.get('rokaPrompt') || '').slice(0, 500);
+    const rokaRunId = String(searchParams.get('rokaRunId') || '');
+    const rokaStepId = String(searchParams.get('rokaStepId') || '');
     const consumeRokaPrompt = () => {
         const next = new URLSearchParams(searchParams);
         next.delete('rokaPrompt');
+        next.delete('rokaRunId');
+        next.delete('rokaStepId');
+        next.delete('rokaProjectId');
         setSearchParams(next, { replace: true });
     };
     const { addOverlayClip, addAssets } = useTimelineStore();
@@ -1666,18 +1687,28 @@ function DesignStudioEditor({ projectId, projectName }) {
     };
 
     // Save to active project timeline as overlay track
-    const handleSaveToTimeline = () => {
+    const handleSaveToTimeline = async () => {
         const dataUrl = renderCanvasToImage(currentFormat.w, currentFormat.h);
-        if (!dataUrl) return;
+        if (!dataUrl) return false;
 
         const assetId = `design-asset-${Date.now()}`;
+        const imageBlob = await (await fetch(dataUrl)).blob();
+        const uploadBody = new FormData();
+        uploadBody.append('image', imageBlob, `design-${assetId}.png`);
+        const uploadResponse = await authFetch('/api/assets/image', { method: 'POST', body: uploadBody });
+        const uploaded = await uploadResponse.json().catch(() => null);
+        if (!uploadResponse.ok || !uploaded?.mediaUrl) {
+            showToast(uploaded?.error || 'The design could not be uploaded to the video project.');
+            return false;
+        }
         const asset = {
             id: assetId,
             name: `${projectName || 'Design'} Overlay`,
             type: 'image',
-            sourceUrl: dataUrl,
-            url: dataUrl,
-            thumbnail: dataUrl,
+            sourceUrl: uploaded.mediaUrl,
+            url: uploaded.mediaUrl,
+            thumbnail: uploaded.mediaUrl,
+            gcsPath: uploaded.gcsPath || uploaded.path || null,
             resolution: `${currentFormat.w}x${currentFormat.h}`,
             duration: 5,
         };
@@ -1688,6 +1719,35 @@ function DesignStudioEditor({ projectId, projectName }) {
 
         if (typeof addOverlayClip === 'function') {
             addOverlayClip(asset, { kind: 'sticker', duration: 5 });
+        }
+
+        // A ROKA workflow may hand the finished composition back to the editor
+        // as a real timeline asset. Persist it to the source video project
+        // before navigating away from Design Studio.
+        const timeline = useTimelineStore.getState();
+        const targetProjectId = sourceProjectId || timeline.projectId;
+        const timelinePayload = timeline.saveProject?.();
+        if (rokaRunId && (!targetProjectId || !timelinePayload)) {
+            useTimelineStore.getState().removeAsset(assetId);
+            showToast('The source video project is not ready to receive this design yet.');
+            return false;
+        }
+        // The payload is whatever timeline is in memory. Only write it to the
+        // project it belongs to, never to another one named in the address.
+        if (targetProjectId && timeline.projectId !== targetProjectId) {
+            useTimelineStore.getState().removeAsset(assetId);
+            showToast('Open the video project in the editor first, then save the design to it.');
+            return false;
+        }
+        if (targetProjectId && timelinePayload) {
+            let saved = false;
+            try { saved = await updateProject(targetProjectId, timelinePayload); }
+            catch (saveError) { console.warn('[Design Studio] source project save failed:', saveError.message); }
+            if (!saved) {
+                useTimelineStore.getState().removeAsset(assetId);
+                showToast('The graphic was added locally, but could not be saved to the video project.');
+                return false;
+            }
         }
 
         // Also persist as a design project for the Dashboard
@@ -1709,6 +1769,7 @@ function DesignStudioEditor({ projectId, projectName }) {
         }
 
         showToast('Saved to project timeline & dashboard library!');
+        return { success: true, assetId };
     };
 
     // Save to active project timeline as a live After Effects motion scene
@@ -1725,7 +1786,12 @@ function DesignStudioEditor({ projectId, projectName }) {
             // old bridge used legacy `text`/`box`/`x` fields that SceneSchema
             // silently discarded, so the timeline could receive an empty or
             // static-looking scene while the UI still reported success.
-            const visibleLayers = layers.filter(l => l.visible !== false);
+            // A sampled source frame is an art-direction reference for the
+            // thumbnail/design. Placing it as a full-frame image in the video
+            // scene would freeze and cover the live footage for the scene's
+            // duration. Keep the scene transparent and animate authored text
+            // and vector layers over the source video instead.
+            const visibleLayers = layers.filter(l => l.visible !== false && l.origin !== 'design-studio-source-frame');
             const nodes = [];
             let staggerDelay = 0;
             const entrance = (duration = 0.6, fromScale = 0.96) => ({
@@ -1833,9 +1899,8 @@ function DesignStudioEditor({ projectId, projectName }) {
                 });
                 if (!res?.success) return { success: false, message: res?.error || 'The animated scene could not be added to the timeline.' };
                 if (typeof state.addAssets === 'function') {
-                    const assetId = `motion_asset_${Date.now()}`;
                     state.addAssets([{
-                        id: assetId,
+                        id: res.compoundClipId,
                         name: `${projectName || 'Design'} Motion Scene`,
                         type: 'motion',
                         isMotionScene: true,
@@ -1843,8 +1908,45 @@ function DesignStudioEditor({ projectId, projectName }) {
                         createdAt: Date.now(),
                     }]);
                 }
-                showToast('Placed animated motion scene as one compound clip on the video timeline!');
-                return { success: true, message: 'Placed the animated motion scene as one compound clip on the video timeline.', details: { sceneId: res.sceneId, clipId: res.compoundClipId, clipCount: res.clipCount } };
+
+                // A cross-surface ROKA run must not leave the Design Studio
+                // until the editable scene is durable in the source video
+                // project. A flat canvas PNG loses the layer timings and
+                // motion that the next editor step is meant to use.
+                const targetProjectId = sourceProjectId || state.projectId;
+                const timelinePayload = state.saveProject?.();
+                if (rokaRunId && (!targetProjectId || !timelinePayload)) {
+                    state.undo?.();
+                    state.removeAsset?.(res.compoundClipId);
+                    showToast('The source video project is not ready to receive this motion scene yet.');
+                    return { success: false, message: 'The source video project is not ready to receive this motion scene yet.' };
+                }
+                // Same rule as the flat save: the payload belongs to the project in memory.
+                if (targetProjectId && state.projectId !== targetProjectId) {
+                    state.undo?.();
+                    state.removeAsset?.(res.compoundClipId);
+                    showToast('Open the video project in the editor first, then save the scene to it.');
+                    return { success: false, message: 'The video project is not open in the editor, so the scene was not saved to it. Open it and try again.' };
+                }
+                if (targetProjectId && timelinePayload) {
+                    let saved = false;
+                    try { saved = await updateProject(targetProjectId, timelinePayload); }
+                    catch (saveError) { console.warn('[Design Studio] motion scene save failed:', saveError.message); }
+                    if (!saved) {
+                        state.undo?.();
+                        state.removeAsset?.(res.compoundClipId);
+                        showToast('The motion scene was placed locally, but could not be saved to the video project.');
+                        return { success: false, message: 'The motion scene could not be saved to the source video project.' };
+                    }
+                }
+
+                showToast('Placed the animated motion scene as one compound clip on the video timeline.');
+                return {
+                    success: true,
+                    assetId: res.compoundClipId,
+                    message: 'Placed the editable animated scene as one compound clip on the video timeline.',
+                    details: { sceneId: res.sceneId, clipId: res.compoundClipId, clipCount: res.clipCount },
+                };
             }
 
             return { success: false, message: 'The timeline scene placement action is unavailable.' };
@@ -2362,6 +2464,8 @@ function DesignStudioEditor({ projectId, projectName }) {
                     {/* Floating Collapsible AI Copilot Drawer (Image 1 Inspiration) */}
                     <DesignStudioAiDirector
                         initialPrompt={rokaPrompt}
+                        platformRunId={rokaRunId}
+                        platformStepId={rokaStepId}
                         onInitialPromptConsumed={consumeRokaPrompt}
                         projectId={projectId}
                         layers={layers}
@@ -2378,6 +2482,7 @@ function DesignStudioEditor({ projectId, projectName }) {
                         setShowVariationsTray={setShowVariationsTray}
                         setBriefText={setBriefText}
                         showToast={showToast}
+                        onSaveToTimeline={handleSaveToTimeline}
                         pushUndo={pushUndo}
                         format={currentFormat}
                         brandKit={brandKit}

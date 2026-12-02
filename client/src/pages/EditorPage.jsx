@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import IDELayout from '../layouts/IDELayout';
 import useTimelineStore from '../store/useTimelineStore';
 import { getProject } from '../lib/projectsApi.js';
@@ -21,6 +21,7 @@ console.log('[EditorPage] Component Rendered');
 const EditorPage = () => {
     const { projectId } = useParams();
     const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
     const { loadProject, setProjectId, setProjectName } = useTimelineStore();
 
     // Inject caption-editor fonts on first mount; the catalog is also used by Design Studio.
@@ -31,6 +32,7 @@ const EditorPage = () => {
     // Show a loading screen while the cloud project hydrates
     const [cloudLoading, setCloudLoading] = useState(!!projectId);
     const loadedRef = useRef(null); // guard against double-load in React StrictMode
+    const resumedPlatformRunRef = useRef(null);
 
     useEffect(() => {
         if (!projectId) return; // no ID → fresh editor, nothing to load
@@ -101,6 +103,27 @@ const EditorPage = () => {
 
         fetchAndHydrate();
     }, [projectId, loadProject, setProjectId, setProjectName, navigate]);
+
+    // Cross-surface ROKA tasks can return from Design Studio or Planner to an
+    // editor step. Consume the handoff only after the saved timeline is loaded,
+    // then remove the URL markers so a later refresh cannot replay that step.
+    useEffect(() => {
+        const runId = searchParams.get('rokaRunId');
+        const stepId = searchParams.get('rokaStepId') || '';
+        const handoffKey = `${runId || ''}:${stepId}`;
+        if (cloudLoading || !runId || resumedPlatformRunRef.current === handoffKey) return;
+        resumedPlatformRunRef.current = handoffKey;
+        const next = new URLSearchParams(searchParams);
+        next.delete('rokaRunId');
+        next.delete('rokaStepId');
+        next.delete('rokaDesignAssetId');
+        setSearchParams(next, { replace: true });
+        import('../agent/WorkflowController.js').then(({ workflowController }) => {
+            workflowController.processUserPrompt('Resume saved ROKA task', { resumeProjectOutcomeId: runId });
+        }).catch((error) => {
+            console.error('[EditorPage] ROKA workflow handoff failed:', error);
+        });
+    }, [cloudLoading, searchParams, setSearchParams]);
 
     if (cloudLoading) {
         return (

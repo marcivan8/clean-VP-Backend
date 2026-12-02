@@ -16,7 +16,13 @@ ok(/\.eq\('id', projectId\)\.eq\('timeline_state->>kind', DESIGN_KIND\)/.test(dp
 ok(/data\.length === 0\)[\s\S]{0,120}return false/.test(dp), 'a save that matched no row is reported as not saved (R38)');
 ok(/notDesign: true/.test(dp), 'opening a video project in the studio is refused');
 const page = code(read('../client/src/pages/DesignStudioPage.jsx'));
-ok(!/metadata:\s*\{\s*design_studio/.test(page) && !/updateProject\(/.test(page), 'the studio no longer writes { metadata } over a project timeline');
+// updateProject is allowed only to hand a ROKA design back to the video project,
+// and only with that project's own timeline: every call must sit behind a
+// check that the project in memory is the target (otherwise another project is overwritten).
+const updateCalls = (page.match(/updateProject\(/g) || []).length;
+const guardedSaves = (page.match(/\.projectId !== targetProjectId/g) || []).length;
+ok(!/metadata:\s*\{\s*design_studio/.test(page) && updateCalls === guardedSaves,
+    'the studio never writes { metadata } over a project, and writes a timeline only to the project it belongs to');
 ok(!/useTimelineStore\.getState\(\)\.projectId/.test(page), 'the studio never borrows the video editor\'s project id');
 ok(/if \(!projectId\) \{ done\(\{ status: 'new' \}\)/.test(page) && /function NewDesignDialog/.test(page) && /createDesignProject\(clean,/.test(page), 'opened without a design, it asks for a name and creates one');
 ok(/!isCloudId\(projectId\)[\s\S]{0,600}createDesignProject\(name, local/.test(page), 'an old browser-only design is moved to the account');
@@ -82,7 +88,7 @@ ok(many.layers.length === 60, 'at most 60 operations are applied per answer');
 const dir = code(read('../client/src/design-studio/components/DesignStudioAiDirector.jsx'));
 // The outcome-run bookkeeping now sits between the two (444510f1); what
 // matters is that the local parser only runs when it is NOT a build.
-ok(/const build = isBuildRequest\(textToRun\);[\s\S]{0,1500}?if \(!build\)/.test(dir), 'a full brief skips the local parser');
+ok(/const build = isBuildRequest\(textToRun\);[\s\S]{0,4000}?if \(!build\)/.test(dir), 'a full brief skips the local parser');
 ok(/applyDesignOperations\(layers, data\.operations/.test(dir) && /result\.applied === 0/.test(dir), 'the AI\'s answer goes through the gate, and "nothing changed" is said');
 ok(/catalog: buildComponentCatalog\(components\)/.test(dir) && /media: modelMedia\.map\(m => \(\{ id: m\.id, name: m\.name \}\)\)/.test(dir) && /format: \{ w: format\?\.w/.test(dir), 'the AI gets the library, the media ids and the real format size');
 

@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
-import { Sparkles, Brain, Check, X, Activity, Loader2, Shield, Type, Undo2 } from 'lucide-react';
+import { Sparkles, Brain, Check, X, Activity, Loader2, Shield, Type, Undo2, ArrowRight } from 'lucide-react';
 import useAIStore from '../../store/useAIStore';
 import { useShallow } from 'zustand/react/shallow';
 import useTimelineStore from '../../store/useTimelineStore';
@@ -21,6 +21,29 @@ import { withAssistantMedia } from './assistantDocuments.js';
 import AgentRunPresence from './AgentRunPresence.jsx';
 import RokaWorkJournal from './RokaWorkJournal.jsx';
 
+const SUGGESTION_COMMANDS = Object.freeze({
+    apply_lut: 'apply a LUT for a cinematic look',
+    recommend_luts: 'recommend a colour grade',
+    color_grade: 'make it cinematic',
+    search_sfx: 'find sound effects',
+    recommend_sfx: 'recommend sound effects',
+    add_sfx: 'add sound effects',
+    place_contextual_broll: 'add relevant B-roll or cutaways',
+    rhythm_zoom: 'make it more dynamic',
+    auto_captions: 'add captions',
+    virtual_multicam: 'add virtual multicam',
+});
+
+function toCommandSuggestion(item) {
+    const source = typeof item === 'string' ? { text: item } : item;
+    if (!source || typeof source !== 'object') return null;
+    const label = String(source.label || source.title || source.text || source.name || '').replace(/\*\*/g, '').trim();
+    const rawCommand = String(source.command || source.action || '').trim();
+    const command = SUGGESTION_COMMANDS[rawCommand] || (rawCommand && !rawCommand.includes('_') ? rawCommand : '') || label;
+    if (!label || !command) return null;
+    const detail = String(source.detail || source.reason || source.why || '').replace(/\s+/g, ' ').trim();
+    return { label, command, ...(detail ? { detail } : {}) };
+}
 
 // --- Sub-components ---
 
@@ -171,9 +194,44 @@ const TaskCompletionCard = ({ log }) => {
     );
 };
 
-const LogItem = ({ log }) => {
+const CommandSuggestionsCard = ({ log, onChoose, onDismiss }) => {
+    const items = Array.isArray(log.commandSuggestions) ? log.commandSuggestions : [];
+    return (
+        <section className="roka-command-suggestions animate-in fade-in slide-in-from-bottom-2 duration-300" aria-label="ROKA command suggestions">
+            <header className="roka-command-suggestions__header">
+                <span>ROKA <i /> SUGGESTED COMMANDS</span>
+                <button type="button" onClick={() => onDismiss(log)} aria-label="Dismiss suggestions" title="Dismiss suggestions">
+                    <X size={15} />
+                </button>
+            </header>
+            <p className="roka-command-suggestions__intro">{log.message}</p>
+            <div className="roka-command-suggestions__list">
+                {items.map((item, index) => {
+                    const command = typeof item === 'string' ? item : item.command || item.label;
+                    const label = typeof item === 'string' ? item : item.label || command;
+                    const detail = typeof item === 'string' ? '' : item.detail;
+                    return (
+                        <div className="roka-command-suggestions__item" key={`${command}-${index}`}>
+                            <div className="roka-command-suggestions__copy">
+                                <span>{label}</span>
+                                {detail && <small>{detail}</small>}
+                            </div>
+                            <button type="button" onClick={() => onChoose(log, { command, label })} aria-label={`Run ${label}`}>
+                                Run <ArrowRight size={14} />
+                            </button>
+                        </div>
+                    );
+                })}
+            </div>
+            <button type="button" className="roka-command-suggestions__dismiss" onClick={() => onDismiss(log)}>Not now</button>
+        </section>
+    );
+};
+
+const LogItem = ({ log, onChooseSuggestion, onDismissSuggestion }) => {
     const { t } = useTranslation('editor');
     if (log.type === 'assistant')       return <AssistantLogItem log={log} />;
+    if (log.type === 'command_suggestions') return <CommandSuggestionsCard log={log} onChoose={onChooseSuggestion} onDismiss={onDismissSuggestion} />;
     if (log.type === 'task_complete')   return <TaskCompletionCard log={log} />;
     if (log.type === 'caption_styles')  return <CaptionStylesCard log={log} />;
     // User's own typed command — right-aligned bubble
@@ -638,7 +696,7 @@ const CaptionStylesCard = ({ log }) => {
 
 const ReasoningPanel = ({ className, onImportMedia }) => {
     const { t } = useTranslation('editor');
-    const { logs, isAnalyzing, setIsAnalyzing, addLog, contextualSuggestion, quickChips, setActiveTab } = useAIStore();
+    const { logs, isAnalyzing, setIsAnalyzing, addLog, resolveCommandSuggestion, contextualSuggestion, quickChips, setActiveTab } = useAIStore();
     // R91: Auto mode changes the input hint (EditingStylePicker below the box);
     // a style change re-reads the project for the Brain (effect below).
     const editingMode = useTimelineStore(s => s.editingMode);
@@ -843,7 +901,11 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
     useEffect(() => {
         if (!brainLastResponse) return;
         const r = brainLastResponse.response || {};
-        const candidates = [r.message, r.insight, r.summary, r.suggestions?.[0], r.warnings?.[0]]
+        const commandSuggestions = (Array.isArray(r.suggestions) ? r.suggestions : [])
+            .map(toCommandSuggestion)
+            .filter(Boolean)
+            .slice(0, 3);
+        const candidates = [r.message, r.insight, r.summary, commandSuggestions.length ? null : r.suggestions?.[0], r.warnings?.[0]]
             .map(value => {
                 const text = typeof value === 'string' ? value : value?.reason || value?.message || value?.text || value?.label;
                 return typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
@@ -851,7 +913,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
             .filter(Boolean);
         const fullBrief = [...new Set(candidates)].slice(0, 2).join(' ');
         const brief = fullBrief.length > 320 ? `${fullBrief.slice(0, 317).trimEnd()}…` : fullBrief;
-        if (!brief) return;
+        if (!brief && !commandSuggestions.length) return;
 
         // De-dupe unrelated re-renders, not completed analyses. Text and
         // proposal IDs can be identical across valid re-analyses, so use the
@@ -866,8 +928,9 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
 
         addLog({
             id: `brain-brief-${Date.now()}`,
-            type: 'assistant',
-            message: brief,
+            type: commandSuggestions.length ? 'command_suggestions' : 'assistant',
+            message: brief || 'I’ve finished reviewing the project. Choose a next step below.',
+            commandSuggestions: commandSuggestions.length ? commandSuggestions : undefined,
             timestamp: new Date().toLocaleTimeString(),
         });
     }, [brainLastResponse, projectId, addLog]);
@@ -876,17 +939,19 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
     const inputRef = useRef(null);
     const lastSubmitRef = useRef(0);
 
-    const processCommand = async () => {
+    const processCommand = async (commandOverride = null, { logUserMessage = true } = {}) => {
         const input = inputRef.current;
         if (!input) return;
-        const typedCommand = input.value.trim();
+        const typedCommand = commandOverride == null ? input.value.trim() : String(commandOverride).trim();
         if (!typedCommand && referenceDocuments.length === 0 && referenceMedia.length === 0) return;
-        const commandWithDocuments = withAssistantDocuments(
+        const commandWithDocuments = commandOverride == null ? withAssistantDocuments(
             typedCommand,
             referenceDocuments,
             t('assistant.documentDefaultPrompt')
-        );
-        const command = withAssistantMedia(commandWithDocuments, referenceMedia, t('assistant.mediaDefaultPrompt'));
+        ) : typedCommand;
+        const command = commandOverride == null
+            ? withAssistantMedia(commandWithDocuments, referenceMedia, t('assistant.mediaDefaultPrompt'))
+            : commandWithDocuments;
 
         // Dedup guard: ignore if same message submitted < 300 ms ago
         const now = Date.now();
@@ -895,15 +960,17 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
 
         input.value = '';
 
-        addLog({
-            id: 'user-' + now,
-            timestamp: new Date().toLocaleTimeString(),
-            type: 'info',
-            message: `You: ${typedCommand || (referenceDocuments.length ? t('assistant.documentDefaultPrompt') : t('assistant.mediaDefaultPrompt'))}`
-                + ([...referenceDocuments, ...referenceMedia].length
-                    ? `\n${t('assistant.referencesLabel', { defaultValue: 'References' })}: ${[...referenceDocuments, ...referenceMedia].map(item => item.name).join(', ')}`
-                    : '')
-        });
+        if (logUserMessage) {
+            addLog({
+                id: 'user-' + now,
+                timestamp: new Date().toLocaleTimeString(),
+                type: 'info',
+                message: `You: ${typedCommand || (referenceDocuments.length ? t('assistant.documentDefaultPrompt') : t('assistant.mediaDefaultPrompt'))}`
+                    + ([...referenceDocuments, ...referenceMedia].length
+                        ? `\n${t('assistant.referencesLabel', { defaultValue: 'References' })}: ${[...referenceDocuments, ...referenceMedia].map(item => item.name).join(', ')}`
+                        : '')
+            });
+        }
 
         // If the agent is waiting for clarification, answer it directly.
         // This prevents the "please clarify → please clarify" loop where each
@@ -953,6 +1020,15 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
                 message: t('assistant.rokaError', { message: err.message })
             });
         }
+    };
+
+    const handleChooseCommandSuggestion = (log, option) => {
+        const label = option?.label || option?.command || 'that edit';
+        resolveCommandSuggestion(log.id, `I’ll run “${label}” now.`);
+        processCommand(option?.command || label, { logUserMessage: false });
+    };
+    const handleDismissCommandSuggestion = (log) => {
+        resolveCommandSuggestion(log.id, 'No change made. Tell me what you would like to do next.');
     };
 
     // Shared by every BrainPanel instance (the in-feed advisories and the
@@ -1081,7 +1157,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
                     </div>
                 )}
 
-                {visibleFeedItems.map(item => <LogItem key={item.id} log={item} />)}
+                {visibleFeedItems.map(item => <LogItem key={item.id} log={item} onChooseSuggestion={handleChooseCommandSuggestion} onDismissSuggestion={handleDismissCommandSuggestion} />)}
 
                 <RokaWorkJournal logs={logs} active={isAnalyzing} onCancel={cancelRun} />
 

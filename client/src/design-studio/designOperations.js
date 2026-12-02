@@ -99,6 +99,11 @@ export function applyDesignOperations(layers, operations, { components = [], med
                 const asset = media.find(m => m.id === src.mediaId);
                 if (!asset?.url) { skipped.push('an image that is not in your media'); continue; }
                 layer.src = asset.url;
+                // Frames sampled from the active edit are useful art direction
+                // references in Design Studio. Keep their provenance so the
+                // timeline bridge can avoid turning a still into a full-frame
+                // freeze over the source video.
+                if (asset.origin === 'design-studio-source-frame') layer.origin = asset.origin;
                 layer.name = layer.name === 'image' ? (asset.name || 'Image') : layer.name;
             }
             if (!Number.isFinite(layer.w) || !Number.isFinite(layer.h)) { layer.w = layer.w || 300; layer.h = layer.h || (src.type === 'text' ? 80 : 200); }

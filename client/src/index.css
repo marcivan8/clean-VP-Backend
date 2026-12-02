@@ -1810,6 +1810,27 @@ section { padding: 96px 0; position: relative; }
   letter-spacing: 0.14em;
 }
 .roka-chat-message p { margin: 0; color: var(--fg); font: 400 13px/1.6 var(--f-sans); }
+.roka-command-suggestions {
+  width: 100%;
+  margin: 0 0 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 17px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.055), rgba(11, 14, 21, 0.92) 72%);
+  box-shadow: 0 16px 36px -30px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.roka-command-suggestions__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 13px; border-bottom: 1px solid rgba(255, 255, 255, 0.075); }
+.roka-command-suggestions__header > span { display: flex; align-items: center; gap: 8px; color: var(--fg-2); font: 600 10px/1.2 var(--f-mono); letter-spacing: 0.12em; }
+.roka-command-suggestions__header i { width: 3px; height: 3px; border-radius: 50%; background: var(--fg-3); }
+.roka-command-suggestions__header button { display: grid; width: 28px; height: 28px; place-items: center; border: 1px solid rgba(255,255,255,.1); border-radius: 50%; background: rgba(255,255,255,.035); color: var(--fg-2); }
+.roka-command-suggestions__intro { margin: 0; padding: 12px 13px 8px; color: var(--fg-2); font: 400 12px/1.5 var(--f-sans); }
+.roka-command-suggestions__list { display: grid; gap: 6px; padding: 0 9px 9px; }
+.roka-command-suggestions__item { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 55px; padding: 9px 10px 9px 11px; border: 1px solid rgba(255,255,255,.055); border-radius: 12px; background: rgba(255,255,255,.035); }
+.roka-command-suggestions__copy { display: grid; gap: 3px; min-width: 0; color: var(--fg); font: 550 12px/1.35 var(--f-sans); }
+.roka-command-suggestions__copy small { color: var(--fg-3); font: 400 10px/1.4 var(--f-sans); }
+.roka-command-suggestions__item > button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 11px; border: 1px solid rgba(255,255,255,.15); border-radius: 999px; background: rgba(255,255,255,.09); color: var(--fg); font: 600 11px/1 var(--f-sans); transition: background 140ms ease, border-color 140ms ease; }
+.roka-command-suggestions__item > button:hover { border-color: rgba(255,255,255,.28); background: rgba(255,255,255,.15); }
+.roka-command-suggestions__dismiss { display: block; margin: 0 13px 11px auto; padding: 5px 8px; background: transparent; color: var(--fg-3); font: 500 10px/1.2 var(--f-sans); }
 .roka-action-card,
 .roka-caption-styles {
   margin: 0 0 12px;

@@ -178,6 +178,8 @@ export const COMMANDS = [
         summary: 'Push-ins and punch-ins timed to emphasised words.',
         phrases: ['make it more dynamic', 'add dynamic zoom', 'zoom rhythm', 'add movement',
                   'make it punchy', 'add energy', 'dynamic zooms',
+                  'rends ca plus dynamique', 'rend ca plus dynamique', 'rends la plus dynamique',
+                  'rend sa plus dynamique', 'rend sa plus dynamic', 'rends le plus dynamique',
                   'camera movement', 'camera movements', 'add camera movement', 'add camera movements',
                   'camera motion', 'add camera motion', 'camera push in', 'camera drift',
                   'camera zoom', 'camera shake', 'handheld camera', 'simulate camera movement',

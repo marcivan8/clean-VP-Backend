@@ -21,6 +21,7 @@ import { authFetch } from '../../utils/authFetch.js';
 import { STARTER_COMPONENTS } from '../designSystem.js';
 import { applyDesignOperations, buildComponentCatalog, isBuildRequest } from '../designOperations.js';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore.js';
+import { completePlatformWorkflowStep, blockPlatformWorkflowStep } from '../../agent/runs/platformWorkflowRuntime.js';
 import useTimelineStore from '../../store/useTimelineStore.js';
 import { isReferenceAsset } from '../../utils/assetRoles.js';
 import { buildVideoUrls } from '../../utils/captureProjectThumbnail.js';
@@ -37,6 +38,17 @@ const QUICK_SUGGESTIONS = [
     'Review design for contrast',
 ];
 
+function getSourceNarrativeContext(timeline) {
+    const words = Array.isArray(timeline?.captions) ? timeline.captions : [];
+    return words
+        .map((word) => String(word?.word || word?.content || word?.text || '').trim())
+        .filter(Boolean)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 1800);
+}
+
 export default function DesignStudioAiDirector({
     layers,
     setLayers,
@@ -45,6 +57,7 @@ export default function DesignStudioAiDirector({
     onDirectionApply,
     onRemoveBackground,
     onSaveAsMotionScene,
+    onSaveToTimeline,
     setDirections,
     directions,
     selectedFormat,
@@ -59,6 +72,8 @@ export default function DesignStudioAiDirector({
     customComponents = [],
     projectId = null,
     initialPrompt = '',
+    platformRunId = '',
+    platformStepId = '',
     onInitialPromptConsumed = null,
     onAddMediaAsset = null,
     capturePreview = null,
@@ -78,14 +93,17 @@ export default function DesignStudioAiDirector({
 
     useEffect(() => {
         let live = true;
-        if (!projectId) return () => { live = false; };
-        useProjectOutcomeRunStore.getState().loadLatest(projectId).then(() => {
+        const loadRun = platformRunId
+            ? useProjectOutcomeRunStore.getState().loadById(platformRunId)
+            : projectId ? useProjectOutcomeRunStore.getState().loadLatest(projectId) : Promise.resolve();
+        if (!platformRunId && !projectId) return () => { live = false; };
+        Promise.resolve(loadRun).then(() => {
             if (!live) return;
             const run = useProjectOutcomeRunStore.getState().run;
-            if (run?.status === 'blocked' && run.stage === 'design_studio' && run.retrySafe) setRecoverableRun(run);
+            if (!platformRunId && run?.status === 'blocked' && run.stage === 'design_studio' && run.retrySafe) setRecoverableRun(run);
         });
         return () => { live = false; };
-    }, [projectId]);
+    }, [projectId, platformRunId]);
 
     const handleExecute = async (customPrompt = null, resumeRun = null) => {
         const textToRun = (customPrompt || promptText).trim();
@@ -122,9 +140,29 @@ export default function DesignStudioAiDirector({
         // used to claim a long brief whenever it recognised every clause, and
         // the AI was never asked.
         const build = isBuildRequest(textToRun);
-        const outcome = resumeRun ? { ok: true, run: resumeRun } : await useProjectOutcomeRunStore.getState().start(textToRun, projectId);
+        const platformRun = platformRunId
+            ? await useProjectOutcomeRunStore.getState().loadById(platformRunId)
+            : null;
+        const outcome = resumeRun ? { ok: true, run: resumeRun }
+            : platformRunId ? platformRun : await useProjectOutcomeRunStore.getState().start(textToRun, projectId);
         const checkpoint = async (patch) => {
-            if (outcome?.run?.id) await useProjectOutcomeRunStore.getState().update(patch);
+            if (platformRunId && platformStepId) {
+                if (patch.status === 'done') {
+                    return completePlatformWorkflowStep(platformRunId, platformStepId, {
+                        message: patch.result?.message || patch.currentActivity || textToRun,
+                        designProjectId: projectId,
+                        timelineAssetId: patch.timelineAssetId || null,
+                    });
+                }
+                if (patch.status === 'blocked' || patch.status === 'failed') {
+                    return blockPlatformWorkflowStep(platformRunId, platformStepId, patch.stopReason || patch.result?.message || 'The Design Studio step needs attention.');
+                }
+                const { executionPlan, verification, ...safePatch } = patch;
+                if (outcome?.run?.id) return useProjectOutcomeRunStore.getState().update(safePatch);
+                return { ok: false, error: 'The saved multi-step ROKA task could not be loaded.' };
+            }
+            if (outcome?.run?.id) return useProjectOutcomeRunStore.getState().update(patch);
+            return { ok: false, error: outcome?.error || 'The design task could not be saved.' };
         };
         const designExecutionPlan = (operations, summary) => {
             const steps = (Array.isArray(operations) ? operations : []).slice(0, 40).map((operation, index) => ({
@@ -138,7 +176,7 @@ export default function DesignStudioAiDirector({
         };
         setRecoverableRun(null);
         if (resumeRun) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Resuming the saved design request', stopReason: null });
-        else if (outcome?.run?.id) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Planning the design change' });
+        else if (outcome?.run?.id && !platformRunId) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Planning the design change' });
 
         // Tier 1: fast local parser for single edits (instant, free).
         if (!build) {
@@ -163,6 +201,7 @@ export default function DesignStudioAiDirector({
         const components = [...(Array.isArray(customComponents) ? customComponents : []), ...STARTER_COMPONENTS];
         let media = (Array.isArray(mediaAssets) ? mediaAssets : []).filter(m => m?.url);
         let sourceFrameContext = '';
+        let sourceNarrativeContext = '';
         let selectedFrameAsset = null;
         const fail = (text) => {
             setHistory(prev => [...prev, { role: 'assistant', text, success: false }]);
@@ -178,10 +217,12 @@ export default function DesignStudioAiDirector({
             });
         };
         try {
+            const activeTimeline = useTimelineStore.getState();
+            sourceNarrativeContext = getSourceNarrativeContext(activeTimeline);
             const wantsSourceFrame = build && /thumbnail|snapshot|\bframe\b|cover(?:\s+image)?|poster|capture|photo from (?:this|the) (?:video|interview)/i.test(textToRun);
             if (wantsSourceFrame) {
                 setStatusMessage({ type: 'info', text: 'Choosing a clear frame from your edit...' });
-                const timeline = useTimelineStore.getState();
+                const timeline = activeTimeline;
                 const videoTracks = (timeline.tracks || []).filter(track => track?.type === 'video');
                 const videoClips = videoTracks.flatMap(track => track.clips || []).filter(clip => clip?.assetId);
                 const playhead = Number(timeline.currentTime) || 0;
@@ -206,7 +247,7 @@ export default function DesignStudioAiDirector({
                 try {
                     const selection = await authFetch('/api/ai/design-source-frame', {
                         method: 'POST',
-                        body: JSON.stringify({ prompt: textToRun, frames: candidates.map(({ time, image, clarity }) => ({ time, image, clarity })) }),
+                        body: JSON.stringify({ prompt: textToRun, narrativeContext: sourceNarrativeContext, frames: candidates.map(({ time, image, clarity }) => ({ time, image, clarity })) }),
                     });
                     const choice = await selection.json().catch(() => null);
                     if (selection.ok && choice?.success && candidates[choice.bestIndex]) {
@@ -261,6 +302,7 @@ export default function DesignStudioAiDirector({
                     catalog: buildComponentCatalog(components),
                     media: modelMedia.map(m => ({ id: m.id, name: m.name })),
                     sourceFrameContext,
+                    sourceNarrativeContext,
                 }),
             });
             const data = await res.json().catch(() => null);
@@ -278,6 +320,7 @@ export default function DesignStudioAiDirector({
                     id: `source-frame-layer-${Date.now()}`,
                     name: selectedFrameAsset.name,
                     type: 'image',
+                    origin: 'design-studio-source-frame',
                     src: selectedFrameAsset.url,
                     x: 0,
                     y: 0,
@@ -304,7 +347,7 @@ export default function DesignStudioAiDirector({
                     try {
                         const reviewResponse = await authFetch('/api/ai/design-review', {
                             method: 'POST',
-                            body: JSON.stringify({ preview, brief: textToRun, format, layers: result.layers }),
+                            body: JSON.stringify({ preview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, layers: result.layers }),
                         });
                         const review = await reviewResponse.json().catch(() => null);
                         if (reviewResponse.ok && review?.success) {
@@ -325,6 +368,7 @@ export default function DesignStudioAiDirector({
                                         catalog: buildComponentCatalog(components),
                                         media: modelMedia.map(m => ({ id: m.id, name: m.name })),
                                         sourceFrameContext,
+                                        sourceNarrativeContext,
                                     }),
                                 });
                                 const repairData = await repairResponse.json().catch(() => null);
@@ -339,7 +383,7 @@ export default function DesignStudioAiDirector({
                                             try {
                                                 const finalResponse = await authFetch('/api/ai/design-review', {
                                                     method: 'POST',
-                                                    body: JSON.stringify({ preview: refinedPreview, brief: textToRun, format, layers: result.layers }),
+                                                    body: JSON.stringify({ preview: refinedPreview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, layers: result.layers }),
                                                 });
                                                 const finalResult = await finalResponse.json().catch(() => null);
                                                 if (finalResponse.ok && finalResult?.success) finalReview = finalResult;
@@ -373,10 +417,30 @@ export default function DesignStudioAiDirector({
             if (typeof setSelectedLayerIds === 'function' && result.selectIds.length) setSelectedLayerIds(result.selectIds.slice(0, 40));
             const note = result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : '';
             const replyMessage = `${data.message || 'Updated the design.'}${note}${qualityNote} One undo reverts it.`;
-            await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+            if (platformRunId && result.applied <= 0) {
+                fail('The design step did not produce any visible changes, so I paused the larger task instead of claiming it was complete.');
+                return;
+            }
+            const nextPlatformStep = platformRun?.run?.executionPlan?.steps?.find(item => item.status === 'queued');
+            let timelineAssetId = null;
+            if (platformRunId && ['editing', 'motion'].includes(nextPlatformStep?.domain)) {
+                setStatusMessage({ type: 'info', text: 'Saving the editable motion scene to your video timeline...' });
+                const timelineSave = typeof onSaveAsMotionScene === 'function' ? await onSaveAsMotionScene() : false;
+                if (!timelineSave?.assetId) {
+                    fail(timelineSave?.message || 'The design was created, but I could not save its editable motion scene to the video timeline. I paused before the editor step so the work is not lost.');
+                    return;
+                }
+                timelineAssetId = timelineSave.assetId;
+            }
+            const completion = await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+                timelineAssetId,
                 executionPlan: designExecutionPlan(data.operations, replyMessage),
                 verification: { status: 'passed', completed: true, domains: ['design_studio'], plannedCount: result.applied, observedCount: result.applied, unconfirmed: [] },
                 result: { success: true, verified: result.applied > 0, domain: 'design_studio', message: replyMessage, applied: result.applied, skipped: result.skipped } });
+            if (platformRunId && !completion?.ok) {
+                fail(completion?.error || 'The design is ready, but ROKA could not save the handoff to the next step. The task is paused so it can be resumed safely.');
+                return;
+            }
             setHistory(prev => [...prev, { role: 'assistant', text: replyMessage, success: true }]);
             setStatusMessage({ type: 'success', text: replyMessage });
             if (typeof showToast === 'function') showToast(data.message || 'Updated the design.');
@@ -396,7 +460,7 @@ export default function DesignStudioAiDirector({
         setIsExpanded(true);
         onInitialPromptConsumed?.();
         void handleExecute(prompt);
-    }, [initialPrompt, projectId]);
+    }, [initialPrompt, projectId, platformRunId, platformStepId]);
 
     if (!isExpanded) {
         return (
