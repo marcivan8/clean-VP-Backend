@@ -137,6 +137,7 @@
             "**Visual analysis:** still frames taken from your video are sent to Google (Gemini) or OpenAI, for example to describe scenes or pick b-roll.",
             "**Subject cut-outs:** a temporary private link to the video is sent to Replicate to separate a person from the background.",
             "**Searching our media library:** your search text is sent to OpenAI to find matching assets.",
+            "**Imported caption script alignment:** text extracted from your script and the existing source captions are sent to the configured AI provider to align the exact supplied wording with caption timings. The uploaded document is read in your browser and is not stored as a media asset.",
             "**Social copy generation:** the title, context and selected platform you provide are sent to the configured conversational AI provider to generate a suggested description or caption."
           ]
         },

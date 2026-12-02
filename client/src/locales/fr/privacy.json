@@ -137,6 +137,7 @@
             "**Analyse visuelle :** des images fixes extraites de votre vidéo sont envoyées à Google (Gemini) ou OpenAI, par exemple pour décrire les scènes ou choisir des plans d'illustration.",
             "**Détourage :** un lien privé et temporaire vers la vidéo est envoyé à Replicate pour séparer une personne de l'arrière-plan.",
             "**Recherche dans notre bibliothèque de médias :** le texte de votre recherche est envoyé à OpenAI pour trouver les éléments correspondants.",
+            "**Alignement d'un script de sous-titres importé :** le texte extrait du script et les sous-titres sources existants sont transmis au prestataire d'IA configuré pour répartir le texte exact fourni sur les durées des sous-titres. Le document est lu dans votre navigateur et n'est pas enregistré comme ressource média.",
             "**Rédaction de textes pour les réseaux sociaux :** le titre, le contexte et la plateforme que vous fournissez sont transmis au prestataire d'IA de conversation configuré pour générer une proposition de description ou de légende."
           ]
         },
