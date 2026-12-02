@@ -52,6 +52,7 @@ export const COMMAND_PHRASE = Object.freeze({
     "place_contextual_illustrations": "Add contextual vector illustrations",
     "set_brand_kit": "Set the brand colours and fonts",
     "storyboard_video": "Storyboard the whole video",
+    "translate_captions": "translate captions to",
     "add_transition": "add a transition",
     "organize_clips": "Organise clips",
     "remove_clip": "delete the selected clip",

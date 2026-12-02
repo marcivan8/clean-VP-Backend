@@ -379,6 +379,15 @@ export const COMMANDS = [
         destructive: false,
     },
     {
+        id: 'translate_captions',
+        category: 'text',
+        label: 'Translate captions',
+        summary: 'Translates the selected caption, or the caption track, while keeping its timing and styling.',
+        phrases: ['translate captions to', 'translate subtitles to', 'translate this caption to', 'translate selected caption to', 'traduis les sous-titres en', 'traduire les sous-titres en'],
+        destructive: false,
+        params: [{ name: 'targetLanguage', type: 'text', required: true }],
+    },
+    {
         // R88 (to-do A2) — keyword emphasis. Free JS rules first, LLM only for
         // the captions the rules cannot settle (utils/captionEmphasis.js).
         id: 'emphasize_keywords',

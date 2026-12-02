@@ -1286,6 +1286,51 @@ export class MediaExecutionEngine {
         }
 
         switch (action) {
+            case 'translate_captions': {
+                const language = String(args.targetLanguage || '').trim().toLowerCase();
+                if (!language) return { action, success: false, message: 'Choose a language, for example “translate captions to English”.' };
+                const fresh = useTimelineStore.getState();
+                const textTrack = fresh.tracks.find(track => track.type === 'text');
+                if (!textTrack) return { action, success: false, message: 'There are no timed captions on the timeline yet.' };
+                const isCaption = clip => Array.isArray(clip.words) || clip.style === 'subtitle' || String(clip.clipId || clip.id || '').startsWith('caption-');
+                const selected = args.clipId && textTrack.clips.find(clip => clip.id === args.clipId);
+                const clips = (selected && isCaption(selected) ? [selected] : textTrack.clips.filter(isCaption)).sort((a, b) => a.start - b.start);
+                if (!clips.length) return { action, success: false, message: 'There are no timed captions to translate. Generate captions first.' };
+                const rows = clips.map((clip, index) => {
+                    const source = clip.captionTranslation?.source;
+                    const sourceText = String(source?.content ?? clip.content ?? clip.name ?? '').trim();
+                    return { clip, id: `caption-${index}`, text: sourceText, stored: clip.captionTranslation || {} };
+                }).filter(row => row.text);
+                const needTranslation = rows.filter(row => !row.stored.byLanguage?.[language]);
+                const translated = new Map();
+                for (let offset = 0; offset < needTranslation.length; offset += 200) {
+                    const batch = needTranslation.slice(offset, offset + 200);
+                    const response = await authFetch('/api/captions/translate', {
+                        method: 'POST',
+                        body: JSON.stringify({ targetLanguage: language, captions: batch.map(({ id, text }) => ({ id, text })) }),
+                    });
+                    const data = await response.json().catch(() => ({}));
+                    if (!response.ok) return { action, success: false, message: data.message || data.error || 'Caption translation failed. Your timeline is unchanged.' };
+                    for (const row of data.translations || []) if (row?.id && row?.text) translated.set(row.id, String(row.text).trim());
+                    if (batch.some(row => !translated.has(row.id))) return { action, success: false, message: 'The translation service returned an incomplete caption set. Your timeline is unchanged.' };
+                }
+                const updates = rows.map(row => {
+                    const original = row.stored.source || {
+                        content: row.clip.content ?? row.clip.name ?? '', name: row.clip.name ?? row.clip.content ?? '',
+                        words: Array.isArray(row.clip.words) ? row.clip.words : [], emphasis: row.clip.emphasis ?? null,
+                    };
+                    const text = row.stored.byLanguage?.[language] || translated.get(row.id);
+                    return { clipId: row.clip.id, fields: {
+                        content: text, name: text, words: [], emphasis: null,
+                        captionTranslation: { source: original, byLanguage: { ...(row.stored.byLanguage || {}), [language]: text }, language },
+                    } };
+                });
+                const applied = fresh.applyCaptionTranslations?.(updates);
+                return { action, success: applied === true, message: applied === true
+                    ? `Translated ${updates.length} caption${updates.length === 1 ? '' : 's'} to ${language}. One undo restores the previous wording.`
+                    : 'Could not apply the translated text. Your captions are unchanged.',
+                    details: applied === true ? { language, clipIds: updates.map(item => item.clipId), count: updates.length } : undefined };
+            }
             case 'open_export_modal': {
                 if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
                     return { action, success: false, message: 'Export settings are only available in the editor.' };

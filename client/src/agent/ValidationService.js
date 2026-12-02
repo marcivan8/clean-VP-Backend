@@ -90,7 +90,7 @@ export class ValidationService {
         // Skip it for those operations so they never trigger an erroneous rollback.
         const RESTRUCTURING_OPS = new Set([
             'silence_removal', 'remove_filler_words', 'long_form_edit',
-            'smart_cleanup', 'remove_repetition', 'auto_captions', 'generate_captions', 'generate_transcript',
+            'smart_cleanup', 'remove_repetition', 'auto_captions', 'translate_captions', 'generate_captions', 'generate_transcript',
             'reorder_clips',
             'polish_short', 'repurpose_shorts', 'auto_reel', 'apply_style_recipe', 'resume_failed_job',
             // These change graphic/effect state without changing footage cuts.
@@ -223,6 +223,22 @@ export class ValidationService {
 
             case 'export_video':
                 return this.validateExport(plan, executionResult);
+
+            case 'translate_captions': {
+                const result = (executionResult.results || []).find(item => item?.action === 'translate_captions');
+                const ids = Array.isArray(result?.details?.clipIds) ? result.details.clipIds : [];
+                const expectedLanguage = String(result?.details?.language || '').toLowerCase();
+                const clips = new Map((state.tracks || []).flatMap(track => (track.clips || []).map(clip => [clip.id, clip])));
+                const persisted = ids.filter(id => clips.get(id)?.captionTranslation?.language === expectedLanguage);
+                if (result?.success !== true || ids.length === 0 || persisted.length !== ids.length) {
+                    return {
+                        outputs: [],
+                        issues: [{ type: ISSUE_TYPES.INTEGRITY_ERROR, message: 'Caption translation reported success, but the translated caption text was not fully saved to the timeline.' }],
+                        warnings: [],
+                    };
+                }
+                return { outputs: [{ action: 'translate_captions', status: 'verified', count: persisted.length, language: expectedLanguage }], issues: [], warnings: [] };
+            }
 
             case 'silence_removal':
                 return this.validateSilenceRemoval(plan, executionResult);

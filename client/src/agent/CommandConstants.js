@@ -42,6 +42,7 @@ export const OPERATIONS = {
     AUDIO_DENOISE: 'audio_denoise',
     NORMALIZE_AUDIO: 'normalize_audio',
     AUTO_CAPTIONS: 'auto_captions',
+    TRANSLATE_CAPTIONS: 'translate_captions',
     APPLY_PRESET: 'apply_preset',
 
     // New long-form operations

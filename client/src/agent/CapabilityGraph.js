@@ -137,6 +137,7 @@ export const CAPABILITIES = Object.freeze({
     // auto_captions is the single most load-bearing producer in the graph: it
     // is what unlocks every transcript-gated cleanup and cutting command.
     auto_captions:       { requires: [R.CLIPS], provides: [R.TRANSCRIPT, R.CAPTION_CLIPS] },
+    translate_captions:  { requires: [R.CAPTION_CLIPS] },
     emphasize_keywords:  { requires: [R.CAPTION_CLIPS], provides: [R.KEYWORD_EMPHASIS] },
     clear_keywords:      { requires: [R.KEYWORD_EMPHASIS] },
     add_text_overlay:    { requires: [R.CLIPS] },

@@ -1823,15 +1823,19 @@ const useTimelineStore = create(
                             },
                         };
                     }
-                    entityUpdates.set(placement.clipId, fields);
+                    entityUpdates.set(placement.id, fields);
                 }
                 if (entityUpdates.size === 0) return false;
 
                 get()._saveHistory();
                 timelineManager.beginTransaction();
                 try {
-                    for (const [entityId, fields] of entityUpdates) {
-                        timelineManager.dispatch(TimelineActions.updateClip(entityId, fields));
+                    // Split captions can share one entity; translating one
+                    // half must not rewrite the other.
+                    for (const [placementId, fields] of entityUpdates) {
+                        const targetClipId = detachSharedTextPlacement(placementId);
+                        if (!targetClipId) throw new Error('caption clip is unavailable');
+                        timelineManager.dispatch(TimelineActions.updateClip(targetClipId, fields));
                     }
                     timelineManager.commitTransaction('Translate Captions');
                 } catch (err) {

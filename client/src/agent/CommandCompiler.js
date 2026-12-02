@@ -1232,6 +1232,7 @@ const COMMAND_REGISTRY = new Map([
     ['add_caption', { compiler: compileAddCaption }],
     ['color_grade', { compiler: compileColorGrade }],
     ['auto_captions', { compiler: compileAutoCaptions }],
+    ['translate_captions', { compiler: compileAtomicStore('translate_captions', 'Translate selected or existing captions') }],
     ['apply_caption_style', { compiler: compileApplyCaptionStyle }],
 
     // Export commands

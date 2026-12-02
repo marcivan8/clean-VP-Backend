@@ -183,8 +183,8 @@
       "execution": "This Brain response is advisory only; do not claim Auto ran or report an edit as complete."
     }
   },
-  "commandCount": 72,
-  "registryDeclaredCount": 70,
+  "commandCount": 73,
+  "registryDeclaredCount": 71,
   "supplementCount": 2,
   "commands": [
     {
@@ -1030,6 +1030,33 @@
       "prefers": [],
       "provides": [],
       "inputs": [],
+      "effects": "May update timeline or project state.",
+      "cost": "local",
+      "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
+      "destructive": false,
+      "readOnly": false,
+      "macro": null
+    },
+    {
+      "id": "translate_captions",
+      "executes": "translate_captions",
+      "phrase": "translate captions to",
+      "category": "text",
+      "registryDeclared": true,
+      "label": "Translate captions",
+      "summary": "Translates the selected caption, or the caption track, while keeping its timing and styling.",
+      "requires": [
+        "captionClips"
+      ],
+      "prefers": [],
+      "provides": [],
+      "inputs": [
+        {
+          "name": "targetLanguage",
+          "type": "text",
+          "required": true
+        }
+      ],
       "effects": "May update timeline or project state.",
       "cost": "local",
       "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",

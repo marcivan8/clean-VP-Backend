@@ -570,6 +570,30 @@ export class IntentParser {
             return this.validateAndNormalize(completeBrief, prompt);
         }
 
+        // Resolve caption translation before CommandRegistry. Its phrase match
+        // is intentionally broad, while this path needs the actual target
+        // language and should preserve a selected caption's scope.
+        const translationTarget = extractCaptionTargetLanguage(prompt);
+        const lowerPrompt = prompt.toLowerCase();
+        const state = useTimelineStore.getState();
+        const selectedId = state.activeClipId || state.selectedClipIds?.[0] || null;
+        const selectedTrack = state.tracks?.find(track => track.clips?.some(clip => clip.id === selectedId));
+        const selected = selectedTrack?.type === 'text' ? selectedTrack.clips.find(clip => clip.id === selectedId) : null;
+        const isSelectedCaption = selected && (Array.isArray(selected.words) || selected.style === 'subtitle' || String(selected.clipId || selected.id || '').startsWith('caption-'));
+        const translationRequest = translationTarget
+            && /\b(?:translate|translation|translated|traduire|traduis|traduction|traduit)\b/i.test(lowerPrompt)
+            && (/\b(?:captions?|subtitles?|sous[- ]?titres?)\b/i.test(lowerPrompt)
+                || /\b(?:this|that|selected|current)\s+(?:caption|subtitle)\b/i.test(lowerPrompt)
+                || /\b(?:ce|cette|ces)\s+(?:sous[- ]?titre|caption)\b/i.test(lowerPrompt)
+                || isSelectedCaption);
+        if (translationRequest) {
+            return this.validateAndNormalize({
+                intent: 'edit', operation: 'translate_captions',
+                constraints: { target_language: translationTarget, ...(isSelectedCaption ? { clip_id: selected.id } : {}) },
+                confidence: 'HIGH', missingParameters: [],
+            }, prompt);
+        }
+
         const applyTargets = this.tryApplyTargetRanges(prompt);
         if (applyTargets) return this.validateAndNormalize(applyTargets, prompt);
 
@@ -970,6 +994,26 @@ export class IntentParser {
             };
         }
 
+        // Translation changes existing caption text; it must be detected before
+        // the broader captions/transcription matcher below. Otherwise a short
+        // selected caption can be sent through the transcript generation path.
+        const translationTarget = extractCaptionTargetLanguage(prompt);
+        const asksToTranslateCaptions = translationTarget &&
+            /\b(?:translate|translation|translated|traduire|traduis|traduction|traduit)\b/i.test(lower) &&
+            (/\b(?:captions?|subtitles?|sous[- ]?titres?)\b/i.test(lower) || /\b(?:this|that|selected|current)\s+(?:caption|subtitle)\b/i.test(lower) || /\b(?:ce|cette|ces)\s+(?:sous[- ]?titre|caption)\b/i.test(lower));
+        if (asksToTranslateCaptions) {
+            const state = useTimelineStore.getState();
+            const selectedId = state.activeClipId || state.selectedClipIds?.[0] || null;
+            const selectedTrack = state.tracks?.find(track => track.clips?.some(clip => clip.id === selectedId));
+            const selected = selectedTrack?.type === 'text' ? selectedTrack.clips.find(clip => clip.id === selectedId) : null;
+            const isCaption = selected && (Array.isArray(selected.words) || selected.style === 'subtitle' || String(selected.id || '').startsWith('caption-'));
+            return {
+                intent: 'edit', operation: 'translate_captions',
+                constraints: { target_language: translationTarget, ...(isCaption ? { clip_id: selected.id } : {}) },
+                confidence: 'HIGH', missingParameters: [], originalPrompt: prompt,
+            };
+        }
+
         // ── Caption / transcription (highest priority — most misclassified) ──
         if (matches('autoCaptions')) {
             const timeline = ContextGenerator.getTimelineContext();
@@ -1346,6 +1390,19 @@ export class IntentParser {
         
         const matches = (category) =>
             NLP_MAP[category]?.some(phrase => lower.includes(phrase)) ?? false;
+
+        const translationTarget = extractCaptionTargetLanguage(prompt);
+        if (translationTarget && /\b(?:translate|translation|translated|traduire|traduis|traduction|traduit)\b/i.test(lower)
+            && (/\b(?:captions?|subtitles?|sous[- ]?titres?)\b/i.test(lower) || /\b(?:this|that|selected|current)\s+(?:caption|subtitle)\b/i.test(lower))) {
+            const state = useTimelineStore.getState();
+            const selectedId = state.activeClipId || state.selectedClipIds?.[0] || null;
+            const selectedTrack = state.tracks?.find(track => track.clips?.some(clip => clip.id === selectedId));
+            const selected = selectedTrack?.type === 'text' ? selectedTrack.clips.find(clip => clip.id === selectedId) : null;
+            const isCaption = selected && (Array.isArray(selected.words) || selected.style === 'subtitle' || String(selected.id || '').startsWith('caption-'));
+            return this.createIntent(INTENT_TYPES.EDIT, 'translate_captions', {
+                constraints: { target_language: translationTarget, ...(isCaption ? { clip_id: selected.id } : {}) },
+            });
+        }
 
         // ── Caption / transcription — highest priority in localParse too.
         // tryLocalFirst handles the direct case; this covers re-parses that come

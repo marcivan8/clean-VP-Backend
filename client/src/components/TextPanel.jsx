@@ -550,9 +550,12 @@ const TextPanel = () => {
 
     const textTrack    = tracks.find(t => t.type === 'text');
     const captionClips = textTrack?.clips || [];
-    const representativeCaption = captionClips.find(clip => Array.isArray(clip.words) && clip.words.length > 0)
-        || captionClips.find(clip => String(clip.clipId || clip.id || '').startsWith('caption-') || clip.style === 'subtitle')
-        || captionClips[0]
+    const isCaptionClip = clip => !!clip && (Array.isArray(clip.words) || String(clip.clipId || clip.id || '').startsWith('caption-') || clip.style === 'subtitle');
+    const timedCaptionClips = captionClips.filter(isCaptionClip);
+    const selectedCaption = isTextClip && isCaptionClip(activeClip) ? activeClip : null;
+    const representativeCaption = timedCaptionClips.find(clip => Array.isArray(clip.words) && clip.words.length > 0)
+        || timedCaptionClips.find(clip => String(clip.clipId || clip.id || '').startsWith('caption-') || clip.style === 'subtitle')
+        || timedCaptionClips[0]
         || {};
     // Representative clip for global mode display: prefer the active text clip,
     // fall back to the first caption clip so the editor is always populated.
@@ -661,7 +664,9 @@ const TextPanel = () => {
         setTranslationMessage('');
         try {
             const freshTrack = useTimelineStore.getState().tracks.find(track => track.type === 'text');
-            const clips = (freshTrack?.clips || []).slice().sort((a, b) => a.start - b.start);
+            const freshClips = (freshTrack?.clips || []).filter(isCaptionClip).slice().sort((a, b) => a.start - b.start);
+            const selectedFresh = selectedCaption && freshClips.find(clip => clip.id === selectedCaption.id);
+            const clips = selectedFresh ? [selectedFresh] : freshClips;
             if (!clips.length) return;
             const pending = [];
             const requestIds = new Map();
@@ -684,6 +689,7 @@ const TextPanel = () => {
                 const data = await response.json().catch(() => ({}));
                 if (!response.ok) throw new Error(data.message || data.error || t('textPanel.translationFailed'));
                 received = new Map((data.translations || []).map(row => [row.id, row.text]));
+                if (pending.some(row => !String(received.get(row.id) || '').trim())) throw new Error(t('textPanel.translationFailed'));
             }
 
             const updates = [];
@@ -717,7 +723,9 @@ const TextPanel = () => {
             if (!updates.length) throw new Error(t('textPanel.translationFailed'));
             const applied = useTimelineStore.getState().applyCaptionTranslations(updates);
             if (!applied) throw new Error(t('textPanel.translationFailed'));
-            setTranslationMessage(t('textPanel.translationDone', { language: CAPTION_LANGUAGES.find(([code]) => code === translationLanguage)?.[1] || translationLanguage }));
+            setTranslationMessage(t(selectedFresh ? 'textPanel.translationSelectedDone' : 'textPanel.translationDone', {
+                language: CAPTION_LANGUAGES.find(([code]) => code === translationLanguage)?.[1] || translationLanguage,
+            }));
         } catch (err) {
             console.error('[TextPanel] caption translation failed:', err);
             setTranslationMessage(err.message || t('textPanel.translationFailed'));
@@ -728,7 +736,7 @@ const TextPanel = () => {
 
     const restoreOriginalCaptions = () => {
         const freshTrack = useTimelineStore.getState().tracks.find(track => track.type === 'text');
-        const updates = (freshTrack?.clips || []).flatMap(clip => {
+        const updates = (freshTrack?.clips || []).filter(isCaptionClip).flatMap(clip => {
             const source = clip.captionTranslation?.source;
             if (!source) return [];
             return [{
@@ -755,7 +763,7 @@ const TextPanel = () => {
         try {
             const script = await readCaptionScriptFile(file);
             const freshTrack = useTimelineStore.getState().tracks.find(track => track.type === 'text');
-            const clips = (freshTrack?.clips || []).slice().sort((a, b) => a.start - b.start);
+            const clips = (freshTrack?.clips || []).filter(isCaptionClip).slice().sort((a, b) => a.start - b.start);
             if (!clips.length) throw new Error(t('textPanel.translationNoCaptions'));
             const captions = clips.map((clip, index) => ({
                 id: `caption-${index}`,
@@ -770,12 +778,19 @@ const TextPanel = () => {
             if (!Array.isArray(data.alignments) || data.alignments.length !== clips.length) {
                 throw new Error(t('textPanel.translationAlignmentFailed'));
             }
-            setScriptFileName(file.name);
-            setScriptAlignment({
+            const alignment = {
                 language: translationLanguage,
                 rows: data.alignments.map((row, index) => ({ ...row, clipId: clips[index].id })),
-            });
-            setTranslationMessage(t('textPanel.translationImportReady', { count: data.alignments.length }));
+                alignmentMethod: data.alignmentMethod || 'semantic',
+                applied: false,
+            };
+            setScriptFileName(file.name);
+            setScriptAlignment(alignment);
+            // Importing is the user's requested action: apply the exact script
+            // text as soon as alignment succeeds, in one undoable edit. Keep a
+            // visible readback below so the result is easy to verify.
+            const applied = applyImportedScript(alignment);
+            if (!applied) throw new Error(t('textPanel.translationFailed'));
         } catch (err) {
             console.error('[TextPanel] imported caption script failed:', err);
             setTranslationMessage(err.message || t('textPanel.translationAlignmentFailed'));
@@ -785,11 +800,11 @@ const TextPanel = () => {
         }
     };
 
-    const applyImportedScript = () => {
-        if (!scriptAlignment?.rows?.length) return;
+    const applyImportedScript = (alignment = scriptAlignment) => {
+        if (!alignment?.rows?.length) return false;
         const freshTrack = useTimelineStore.getState().tracks.find(track => track.type === 'text');
         const clipsById = new Map((freshTrack?.clips || []).map(clip => [clip.id, clip]));
-        const updates = scriptAlignment.rows.flatMap(row => {
+        const updates = alignment.rows.flatMap(row => {
             const clip = clipsById.get(row.clipId);
             if (!clip || !row.text) return [];
             const stored = clip.captionTranslation || {};
@@ -799,7 +814,7 @@ const TextPanel = () => {
                 words: Array.isArray(clip.words) ? clip.words : [],
                 emphasis: clip.emphasis ?? null,
             };
-            const byLanguage = { ...(stored.byLanguage || {}), [scriptAlignment.language]: row.text };
+            const byLanguage = { ...(stored.byLanguage || {}), [alignment.language]: row.text };
             return [{
                 clipId: clip.id,
                 fields: {
@@ -807,24 +822,30 @@ const TextPanel = () => {
                     name: row.text,
                     words: [],
                     emphasis: null,
-                    captionTranslation: { source, byLanguage, language: scriptAlignment.language },
+                    captionTranslation: { source, byLanguage, language: alignment.language },
                 },
             }];
         });
-        if (updates.length !== scriptAlignment.rows.length) {
+        if (updates.length !== alignment.rows.length) {
             setTranslationMessage(t('textPanel.translationAlignmentFailed'));
-            return;
+            return false;
         }
         const applied = useTimelineStore.getState().applyCaptionTranslations(updates);
         if (!applied) {
             setTranslationMessage(t('textPanel.translationFailed'));
-            return;
+            return false;
         }
-        setScriptAlignment(null);
-        setTranslationMessage(t('textPanel.translationScriptApplied', { count: updates.length }));
+        setScriptAlignment({ ...alignment, applied: true });
+        setTranslationMessage(t(
+            alignment.alignmentMethod === 'proportional-fallback'
+                ? 'textPanel.translationScriptAppliedFallback'
+                : 'textPanel.translationScriptApplied',
+            { count: updates.length },
+        ));
+        return true;
     };
 
-    const hasTranslation = captionClips.some(clip => !!clip.captionTranslation?.language);
+    const hasTranslation = timedCaptionClips.some(clip => !!clip.captionTranslation?.language);
     const TranslationControls = () => (
         <section aria-label={t('textPanel.translationTitle')} style={{
             marginBottom: 14, padding: 12, borderRadius: 10,
@@ -850,9 +871,9 @@ const TextPanel = () => {
                     <option value="">{t('textPanel.translationChooseLanguage')}</option>
                     {CAPTION_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
                 </select>
-                <button type="button" onClick={translateCaptions} disabled={!translationLanguage || translationBusy || scriptImportBusy}
-                    style={{ border: 'none', borderRadius: 7, minHeight: 36, padding: '0 13px', background: 'var(--fg)', color: 'var(--bg)', fontFamily: 'var(--f-sans)', fontSize: 11, fontWeight: 700, cursor: translationLanguage && !translationBusy && !scriptImportBusy ? 'pointer' : 'not-allowed', opacity: translationLanguage && !translationBusy && !scriptImportBusy ? 1 : 0.55, whiteSpace: 'nowrap' }}>
-                    {translationBusy ? t('textPanel.translationWorking') : t('textPanel.translationAction')}
+                <button type="button" onClick={translateCaptions} disabled={!translationLanguage || timedCaptionClips.length === 0 || translationBusy || scriptImportBusy}
+                    style={{ border: 'none', borderRadius: 7, minHeight: 36, padding: '0 13px', background: 'var(--fg)', color: 'var(--bg)', fontFamily: 'var(--f-sans)', fontSize: 11, fontWeight: 700, cursor: translationLanguage && timedCaptionClips.length > 0 && !translationBusy && !scriptImportBusy ? 'pointer' : 'not-allowed', opacity: translationLanguage && timedCaptionClips.length > 0 && !translationBusy && !scriptImportBusy ? 1 : 0.55, whiteSpace: 'nowrap' }}>
+                    {translationBusy ? t('textPanel.translationWorking') : t(selectedCaption ? 'textPanel.translationSelectedAction' : 'textPanel.translationAction')}
                 </button>
                 {hasTranslation && <button type="button" onClick={restoreOriginalCaptions} disabled={translationBusy || scriptImportBusy} title={t('textPanel.translationRestore')}
                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--line)', borderRadius: 7, padding: '0 9px', background: 'transparent', color: 'var(--fg-2)', cursor: 'pointer' }}>
@@ -867,7 +888,7 @@ const TextPanel = () => {
                 onChange={event => alignImportedScript(event.target.files?.[0])}
                 style={{ display: 'none' }}
             />
-            <button type="button" onClick={() => scriptFileInput.current?.click()} disabled={!translationLanguage || scriptImportBusy || captionClips.length === 0}
+            <button type="button" onClick={() => scriptFileInput.current?.click()} disabled={!translationLanguage || scriptImportBusy || timedCaptionClips.length === 0}
                 style={{ display: 'flex', width: '100%', alignItems: 'center', justifyContent: 'center', gap: 7, marginTop: 8, minHeight: 34, borderRadius: 7, border: '1px solid var(--line)', background: 'rgba(255,255,255,0.045)', color: 'var(--fg-2)', fontFamily: 'var(--f-sans)', fontSize: 11, fontWeight: 600, cursor: translationLanguage && !scriptImportBusy ? 'pointer' : 'not-allowed', opacity: translationLanguage && !scriptImportBusy ? 1 : 0.55 }}>
                 {scriptImportBusy ? <RotateCcw size={13} className="animate-spin" /> : <Upload size={13} />}
                 {scriptImportBusy ? t('textPanel.translationAligning') : t('textPanel.translationImport')}
@@ -880,7 +901,7 @@ const TextPanel = () => {
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{scriptFileName}</span>
                         <span style={{ marginLeft: 'auto', color: 'var(--fg-3)', flexShrink: 0 }}>{scriptAlignment.rows.length}</span>
                     </div>
-                    <div style={{ margin: '6px 0 8px', color: 'var(--fg-3)', fontFamily: 'var(--f-sans)', fontSize: 9.5, lineHeight: 1.4 }}>{t('textPanel.translationReviewHint')}</div>
+                    <div style={{ margin: '6px 0 8px', color: 'var(--fg-3)', fontFamily: 'var(--f-sans)', fontSize: 9.5, lineHeight: 1.4 }}>{t(scriptAlignment.applied ? 'textPanel.translationReviewAppliedHint' : 'textPanel.translationReviewHint')}</div>
                     <div style={{ maxHeight: 180, overflowY: 'auto', display: 'grid', gap: 5 }}>
                         {scriptAlignment.rows.map((row, index) => (
                             <div key={row.clipId} style={{ padding: '6px 7px', borderRadius: 6, background: 'rgba(0,0,0,0.15)', border: '1px solid var(--line-soft)' }}>
@@ -890,6 +911,7 @@ const TextPanel = () => {
                                     value={row.text}
                                     onChange={event => setScriptAlignment(current => current && ({
                                         ...current,
+                                        applied: false,
                                         rows: current.rows.map(item => item.clipId === row.clipId ? { ...item, text: event.target.value } : item),
                                     }))}
                                     rows={Math.min(3, Math.max(1, Math.ceil(row.text.length / 42)))}
@@ -898,9 +920,9 @@ const TextPanel = () => {
                             </div>
                         ))}
                     </div>
-                    <button type="button" onClick={applyImportedScript} disabled={scriptAlignment.rows.some(row => !row.text.trim())} style={{ width: '100%', minHeight: 34, marginTop: 8, border: 'none', borderRadius: 7, background: 'var(--fg)', color: 'var(--bg)', fontFamily: 'var(--f-sans)', fontSize: 11, fontWeight: 700, cursor: scriptAlignment.rows.some(row => !row.text.trim()) ? 'not-allowed' : 'pointer', opacity: scriptAlignment.rows.some(row => !row.text.trim()) ? 0.55 : 1 }}>
+                    {!scriptAlignment.applied && <button type="button" onClick={() => applyImportedScript()} disabled={scriptAlignment.rows.some(row => !row.text.trim())} style={{ width: '100%', minHeight: 34, marginTop: 8, border: 'none', borderRadius: 7, background: 'var(--fg)', color: 'var(--bg)', fontFamily: 'var(--f-sans)', fontSize: 11, fontWeight: 700, cursor: scriptAlignment.rows.some(row => !row.text.trim()) ? 'not-allowed' : 'pointer', opacity: scriptAlignment.rows.some(row => !row.text.trim()) ? 0.55 : 1 }}>
                         {t('textPanel.translationApplyImported')}
-                    </button>
+                    </button>}
                 </div>
             )}
             <div style={{ marginTop: 8, fontFamily: 'var(--f-sans)', fontSize: 10.5, lineHeight: 1.45, color: 'var(--fg-3)' }}>{t('textPanel.translationHint')}</div>

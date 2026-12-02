@@ -112,6 +112,31 @@ const TRANSLATION_BATCH_SIZE = 30;
 const MAX_TRANSLATION_TEXT_CHARS = 600;
 const MAX_SCRIPT_CHARS = 24_000;
 
+/** Preserve every imported word and create a safe timing map when the AI
+ * alignment provider is unavailable. Source caption lengths provide a useful
+ * first-pass weight; the creator can still review the exact text-to-segment
+ * mapping in the editor. */
+function buildProportionalScriptAlignments(script, captions) {
+    const words = [...script.matchAll(/\S+/gu)].map(match => ({ text: match[0], start: match.index }));
+    if (words.length < captions.length) return null;
+    const weights = captions.map(caption => Math.max(1, caption.text.split(/\s+/u).filter(Boolean).length));
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    const ranges = [];
+    let start = 0;
+    let weightBefore = 0;
+    for (let index = 0; index < captions.length; index += 1) {
+        weightBefore += weights[index];
+        const remainingCaptions = captions.length - index - 1;
+        const end = index === captions.length - 1
+            ? words.length
+            : Math.max(start + 1, Math.min(words.length - remainingCaptions, Math.round(words.length * weightBefore / totalWeight)));
+        const endOffset = words[end]?.start ?? script.length;
+        ranges.push({ id: captions[index].id, text: script.slice(words[start].start, endOffset).trim(), sourceText: captions[index].text });
+        start = end;
+    }
+    return ranges;
+}
+
 // Translation is a distinct caption action: it never changes source media,
 // transcript timing, or the language used by transcription.
 router.post('/translate', authenticateUser, translationLimiter, aiGate, async (req, res) => {
@@ -219,14 +244,19 @@ router.post('/align-script', authenticateUser, translationLimiter, aiGate, async
     if (clean.some(item => !item.id || !item.text) || new Set(clean.map(item => item.id)).size !== clean.length) {
         return res.status(400).json({ error: 'Each source caption needs a unique id and text.' });
     }
-    if (!isAIConfigured({ capability: 'chat' })) {
-        return res.status(503).json({ error: 'Caption alignment is temporarily unavailable.' });
-    }
-
     const words = [...script.matchAll(/\S+/gu)].map(match => ({ text: match[0], start: match.index }));
     if (!words.length) return res.status(400).json({ error: 'No readable text was found in the imported file.' });
     if (words.length < clean.length) {
         return res.status(422).json({ error: 'The script has fewer words than the current caption segments. Add captions or use a longer script.' });
+    }
+
+    const useProportionalFallback = () => {
+        const alignments = buildProportionalScriptAlignments(script, clean);
+        return alignments ? res.json({ alignments, targetLanguage, exactSourceText: true, alignmentMethod: 'proportional-fallback' }) : null;
+    };
+    if (!isAIConfigured({ capability: 'chat' })) {
+        useProportionalFallback();
+        return;
     }
 
     try {
@@ -277,9 +307,10 @@ router.post('/align-script', authenticateUser, translationLimiter, aiGate, async
             expectedStart = wordEndExclusive;
         }
         if (expectedStart !== words.length) throw new Error('Caption aligner did not use the full script.');
-        return res.json({ alignments: mapped, targetLanguage, exactSourceText: true });
+        return res.json({ alignments: mapped, targetLanguage, exactSourceText: true, alignmentMethod: 'semantic' });
     } catch (err) {
         console.warn('[captionRoutes] /align-script failed:', err.message);
+        if (useProportionalFallback()) return;
         return res.status(502).json({ error: 'Could not align this script. Your original captions are unchanged.' });
     }
 });

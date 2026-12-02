@@ -301,6 +301,11 @@ export class EditPlanner {
                 ]);
             }
             case 'auto_captions': return this.planAutoCaptions(planId, constraints);
+            case 'translate_captions': return this.buildPlan(planId, 'translate_captions', [{
+                step_id: 'step_1', action: 'translate_captions',
+                args: { targetLanguage: constraints?.target_language || constraints?.targetLanguage, clipId: constraints?.clip_id || null },
+                reason: 'Translate the selected caption or the existing caption track',
+            }]);
             case 'locate_visual_targets': return this.planLocateVisualTargets(planId, constraints);
             case 'apply_target_ranges': return this.planApplyTargetRanges(planId, constraints);
             case 'adjust_volume': return this.planVolumeAdjust(planId, clip, constraints);
