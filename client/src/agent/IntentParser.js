@@ -572,7 +572,8 @@ export class IntentParser {
 
         // Resolve caption translation before CommandRegistry. Its phrase match
         // is intentionally broad, while this path needs the actual target
-        // language and should preserve a selected caption's scope.
+        // language. Selection only helps recognize a terse request; translation
+        // always applies to the complete generated caption track.
         const translationTarget = extractCaptionTargetLanguage(prompt);
         const lowerPrompt = prompt.toLowerCase();
         const state = useTimelineStore.getState();
@@ -589,7 +590,7 @@ export class IntentParser {
         if (translationRequest) {
             return this.validateAndNormalize({
                 intent: 'edit', operation: 'translate_captions',
-                constraints: { target_language: translationTarget, ...(isSelectedCaption ? { clip_id: selected.id } : {}) },
+                constraints: { target_language: translationTarget },
                 confidence: 'HIGH', missingParameters: [],
             }, prompt);
         }
@@ -1002,14 +1003,9 @@ export class IntentParser {
             /\b(?:translate|translation|translated|traduire|traduis|traduction|traduit)\b/i.test(lower) &&
             (/\b(?:captions?|subtitles?|sous[- ]?titres?)\b/i.test(lower) || /\b(?:this|that|selected|current)\s+(?:caption|subtitle)\b/i.test(lower) || /\b(?:ce|cette|ces)\s+(?:sous[- ]?titre|caption)\b/i.test(lower));
         if (asksToTranslateCaptions) {
-            const state = useTimelineStore.getState();
-            const selectedId = state.activeClipId || state.selectedClipIds?.[0] || null;
-            const selectedTrack = state.tracks?.find(track => track.clips?.some(clip => clip.id === selectedId));
-            const selected = selectedTrack?.type === 'text' ? selectedTrack.clips.find(clip => clip.id === selectedId) : null;
-            const isCaption = selected && (Array.isArray(selected.words) || selected.style === 'subtitle' || String(selected.id || '').startsWith('caption-'));
             return {
                 intent: 'edit', operation: 'translate_captions',
-                constraints: { target_language: translationTarget, ...(isCaption ? { clip_id: selected.id } : {}) },
+                constraints: { target_language: translationTarget },
                 confidence: 'HIGH', missingParameters: [], originalPrompt: prompt,
             };
         }
@@ -1394,13 +1390,8 @@ export class IntentParser {
         const translationTarget = extractCaptionTargetLanguage(prompt);
         if (translationTarget && /\b(?:translate|translation|translated|traduire|traduis|traduction|traduit)\b/i.test(lower)
             && (/\b(?:captions?|subtitles?|sous[- ]?titres?)\b/i.test(lower) || /\b(?:this|that|selected|current)\s+(?:caption|subtitle)\b/i.test(lower))) {
-            const state = useTimelineStore.getState();
-            const selectedId = state.activeClipId || state.selectedClipIds?.[0] || null;
-            const selectedTrack = state.tracks?.find(track => track.clips?.some(clip => clip.id === selectedId));
-            const selected = selectedTrack?.type === 'text' ? selectedTrack.clips.find(clip => clip.id === selectedId) : null;
-            const isCaption = selected && (Array.isArray(selected.words) || selected.style === 'subtitle' || String(selected.id || '').startsWith('caption-'));
             return this.createIntent(INTENT_TYPES.EDIT, 'translate_captions', {
-                constraints: { target_language: translationTarget, ...(isCaption ? { clip_id: selected.id } : {}) },
+                constraints: { target_language: translationTarget },
             });
         }
 
@@ -2271,7 +2262,11 @@ export class IntentParser {
      *        server LLM's JSON response, for one, never echoes it back).
      */
     static validateAndNormalize(result, prompt) {
-        const operation = result.operation || null;
+        // The API parser has returned both flat `{ operation }` and nested
+        // `{ intent: { operation } }` shapes over time. Normalize before
+        // extracting caption language so neither response shape can drop an
+        // explicit output-language request.
+        const operation = result.operation || result.intent?.operation || null;
         const constraints = { ...(result.parameters || {}), ...(result.constraints || {}) };
         if (operation === 'auto_captions') {
             const targetLanguage = extractCaptionTargetLanguage(prompt || result.originalPrompt);
@@ -2302,6 +2297,23 @@ export class IntentParser {
             }
         }
 
+        // Compound requests are planned one operation at a time. Preserve a
+        // language named alongside the caption request on the caption
+        // subcommand, even when the planner/API did not attach it there.
+        const commands = Array.isArray(result.commands) ? result.commands.map(command => {
+            if (command?.operation !== 'auto_captions') return command;
+            const targetLanguage = extractCaptionTargetLanguage(command.prompt || prompt || result.originalPrompt);
+            if (!targetLanguage) return command;
+            return {
+                ...command,
+                constraints: {
+                    ...(command.constraints || {}),
+                    targetLanguage,
+                    language: 'auto',
+                },
+            };
+        }) : null;
+
         // R124: a long_form_edit request can be a single short phrase ("edit
         // this for me") or an entire multi-paragraph creative brief. Neither
         // CommandRegistry's phrase matching nor the server LLM's flat
@@ -2327,7 +2339,7 @@ export class IntentParser {
         return {
             intent: result.intent || null,
             operation,
-            ...(Array.isArray(result.commands) ? { commands: result.commands } : {}),
+            ...(commands ? { commands } : {}),
             targets: result.targets || [],
             target_track_id: result.target_track_id || null,
             // Local-first intents put their settings in `parameters` (e.g. the

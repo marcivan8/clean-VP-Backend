@@ -81,7 +81,7 @@ function walk(dir, out = []) {
         const p = join(dir, entry);
         if (SKIP.test(p)) continue;
         if (statSync(p).isDirectory()) walk(p, out);
-        else if (/\.(js|jsx)$/.test(p)) out.push(resolve(p));
+        else if (/\.(js|jsx|tsx)$/.test(p)) out.push(resolve(p));
     }
     return out;
 }
@@ -93,7 +93,7 @@ const rel = (f) => relative(SRC, f);
 // `import x from './y'` can mean ./y.js, ./y.jsx, ./y/index.js or ./y/index.jsx.
 // Bare side-effect imports (`import './i18n.js'`) count too — missing those was
 // how an earlier draft of this file decided main.jsx imported almost nothing.
-const CANDIDATES = ['', '.js', '.jsx', '/index.js', '/index.jsx'];
+const CANDIDATES = ['', '.js', '.jsx', '.tsx', '/index.js', '/index.jsx'];
 const SPEC = /(?:from\s*|import\s*\(\s*|require\s*\(\s*|import\s+)['"`](\.[^'"`]+)['"`]/g;
 // A web worker is loaded by URL, not by import: PlaybackEngine starts
 // engine/VideoWorker.js with `new Worker(new URL('./VideoWorker.js',

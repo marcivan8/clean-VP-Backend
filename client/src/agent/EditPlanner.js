@@ -303,8 +303,8 @@ export class EditPlanner {
             case 'auto_captions': return this.planAutoCaptions(planId, constraints);
             case 'translate_captions': return this.buildPlan(planId, 'translate_captions', [{
                 step_id: 'step_1', action: 'translate_captions',
-                args: { targetLanguage: constraints?.target_language || constraints?.targetLanguage, clipId: constraints?.clip_id || null },
-                reason: 'Translate the selected caption or the existing caption track',
+                args: { targetLanguage: constraints?.target_language || constraints?.targetLanguage },
+                reason: 'Translate every generated caption while preserving its timing and styling',
             }]);
             case 'locate_visual_targets': return this.planLocateVisualTargets(planId, constraints);
             case 'apply_target_ranges': return this.planApplyTargetRanges(planId, constraints);
@@ -611,6 +611,19 @@ export class EditPlanner {
                 const asked = String(intent.originalPrompt || '').toLowerCase();
                 const dryRun = /\b(show|preview|plan(?!\s+to)|what would|suggest|montre|planifie|propose)\b/.test(asked)
                     && !/\b(do it|apply|place|add them|go ahead|fais le|applique)\b/.test(asked);
+                // A request to apply a whole-video storyboard should use the
+                // same AI scene planner and compound compositor as a designed
+                // motion pass. Keep the lightweight deterministic storyboard
+                // for previews, where the user is only asking what would be
+                // placed and has not approved any timeline changes.
+                if (!dryRun) {
+                    return this.buildPlan(planId, 'design_scene', [{
+                        step_id: 'step_1',
+                        action: 'design_scene',
+                        args: { brief: String(intent.originalPrompt || 'Create a contextual motion graphics sequence').trim(), wholeVideo: true, asCompound: false },
+                        reason: 'Design an evidence-led motion sequence and place it across the full edit',
+                    }]);
+                }
                 return this.buildPlan(planId, 'storyboard_video', [
                     {
                         step_id: 'step_1',
@@ -627,9 +640,16 @@ export class EditPlanner {
                 // beats (motion/SceneDirector.js), so nothing is decided here
                 // beyond passing the words through intact.
                 const brief = String(intent.originalPrompt || intent.constraints?.brief || '').trim();
-                return this.buildPlan(planId, 'design_scene', [
-                    { step_id: 'step_1', action: 'design_scene', args: { brief }, reason: 'Design the graphics sequence this brief describes' },
-                ]);
+                const wholeVideo = /\b(?:throughout|across (?:the )?(?:whole|entire) (?:video|edit|timeline)|through (?:the )?(?:whole )?video|whole[- ]video|full[- ]edit|entire video|from beginning to end)\b/i.test(brief);
+                return this.buildPlan(planId, 'design_scene', [{
+                    step_id: 'step_1', action: 'design_scene',
+                    // Not bundled by default: text layers inside a compound clip have no
+                    // export source yet, and the server then drops every overlay.
+                    args: { brief, wholeVideo, asCompound: false },
+                    reason: wholeVideo
+                        ? 'Design an evidence-led motion sequence across the full edit'
+                        : 'Design the requested graphics sequence on the timeline',
+                }]);
             }
             case 'open_design_studio': return this.planSingleStep(planId, 'open_design_studio', 'Open the Figma-class Design Studio');
             case 'add_motion_component': {
@@ -642,12 +662,12 @@ export class EditPlanner {
                 // into one oversized title made from the first caption words.
                 const namesOneComponent = /\b(title(?:\s+sequence)?|kinetic(?:\s+title)?|stat(?:\s+callout)?|metric(?:\s+callout)?|growth(?:\s+callout)?|lower\s+third|quote(?:\s+card)?|cta(?:\s+card)?|data\s+counter)\b/i.test(raw);
                 if (!namesOneComponent) {
-                    return this.buildPlan(planId, 'storyboard_video', [
+                    return this.buildPlan(planId, 'design_scene', [
                         {
                             step_id: 'step_1',
-                            action: 'storyboard_video',
-                            args: { dryRun: false },
-                            reason: 'Plan and place contextual motion graphics across the whole video',
+                            action: 'design_scene',
+                            args: { brief: raw, wholeVideo: true, asCompound: false },
+                            reason: 'Design an evidence-led motion graphics sequence and place it across the full edit',
                         },
                     ]);
                 }
@@ -976,10 +996,11 @@ export class EditPlanner {
         const rangeStart = Number(constraints?.range_start ?? (constraints?.scope === 'range' ? selected?.start : NaN));
         const rangeEnd = Number(constraints?.range_end ?? (constraints?.scope === 'range' ? selected?.end : NaN));
         const clipId = constraints?.clip_id || null;
+        const targetLanguage = constraints?.targetLanguage || constraints?.target_language || null;
         return this.buildPlan(planId, 'auto_captions', [{
             step_id: 'step_1', action: 'auto_captions',
             language: constraints?.language || 'auto', style: constraints?.style || 'default',
-            ...(constraints?.targetLanguage ? { target_language: constraints.targetLanguage } : {}),
+            ...(targetLanguage ? { target_language: targetLanguage } : {}),
             ...(Number.isFinite(rangeStart) && Number.isFinite(rangeEnd) && rangeEnd > rangeStart
                 ? { scope: 'range', range_start: rangeStart, range_end: rangeEnd }
                 : clipId ? { scope: 'clip', clip_id: clipId } : {}),

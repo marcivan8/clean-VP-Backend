@@ -2795,21 +2795,25 @@ const useTimelineStore = create(
                 const st = get();
                 const aspectRatio = st.aspectRatio || '16:9';
                 const at = Math.max(0, Number.isFinite(Number(opts.start)) ? Number(opts.start) : st.currentTime);
+                const timelineVideos = (st.tracks || [])
+                    .filter(t => t.type === 'video')
+                    .flatMap(t => t.clips || []);
                 // Only the clips actually under this point in the edit decide
                 // where the subject is, so a graphic is placed against the
                 // shot it will sit on.
-                const here = (st.tracks || [])
-                    .filter(t => t.type === 'video')
-                    .flatMap(t => t.clips || [])
+                const here = timelineVideos
                     .filter(c => at >= (Number(c.start) || 0) - 0.01 && at < (Number(c.start) || 0) + (Number(c.duration) || 0));
                 let composed;
                 try {
                     composed = composeSceneFromBrief(brief, {
                         aspectRatio,
                         safeZone: safeZoneForAspect(aspectRatio),
-                        clips: here.length ? here : (st.tracks || []).filter(t => t.type === 'video').flatMap(t => t.clips || []),
+                        clips: opts.wholeVideo ? timelineVideos : (here.length ? here : timelineVideos),
+                        start: at,
                         duration: Number(opts.duration) > 0 ? Number(opts.duration) : 0,
+                        timelineAnchored: opts.timelineAnchored === true,
                         plan: opts.plan || null,
+                        referenceStyle: opts.referenceStyle || null,
                         title: opts.title || null,
                         items: Array.isArray(opts.items) ? opts.items : null,
                         tone: opts.tone || null,
@@ -2830,6 +2834,7 @@ const useTimelineStore = create(
                 return {
                     ...placed,
                     plan: { tone: composed.plan.tone.label, pacing: composed.plan.pacing, beats: composed.plan.beats.map(b => b.kind), rationale: composed.scene.meta.rationale },
+                    scenePlan: composed.plan,
                     placeholders: composed.placeholders,
                 };
             },

@@ -2726,10 +2726,160 @@ function hasSelectiveGrade(selective, hueRotate = 0) {
     });
 }
 
+function sampleGradeCurve(points, x) {
+    if (!Array.isArray(points) || points.length < 2) return x;
+    const sorted = points.map(point => ({ x: Number(point?.x), y: Number(point?.y) }))
+        .filter(point => Number.isFinite(point.x) && Number.isFinite(point.y))
+        .map(point => ({ x: Math.max(0, Math.min(1, point.x)), y: Math.max(0, Math.min(1, point.y)) }))
+        .sort((a, b) => a.x - b.x);
+    if (sorted.length < 2) return x;
+    const slopes = sorted.slice(0, -1).map((point, i) => {
+        const next = sorted[i + 1];
+        return next.x <= point.x ? 0 : (next.y - point.y) / (next.x - point.x);
+    });
+    const tangents = new Array(sorted.length).fill(0);
+    tangents[0] = slopes[0] || 0;
+    tangents[sorted.length - 1] = slopes[slopes.length - 1] || 0;
+    for (let i = 1; i < sorted.length - 1; i++) {
+        tangents[i] = slopes[i - 1] * slopes[i] <= 0 ? 0 : (slopes[i - 1] + slopes[i]) / 2;
+    }
+    let segment = 0;
+    while (segment < sorted.length - 2 && sorted[segment + 1].x < x) segment++;
+    const p0 = sorted[segment], p1 = sorted[segment + 1], width = p1.x - p0.x;
+    if (width <= 0) return p0.y;
+    const t = Math.max(0, Math.min(1, (x - p0.x) / width)), t2 = t * t, t3 = t2 * t;
+    return Math.max(0, Math.min(1,
+        (2 * t3 - 3 * t2 + 1) * p0.y
+        + (t3 - 2 * t2 + t) * width * tangents[segment]
+        + (-2 * t3 + 3 * t2) * p1.y
+        + (t3 - t2) * width * tangents[segment + 1]));
+}
+
+function hasColorGrade(grading = {}) {
+    const neutral = Number(grading.brightness ?? 100) === 100
+        && Number(grading.contrast ?? 100) === 100
+        && Number(grading.saturate ?? grading.saturation ?? 100) === 100
+        && Number(grading.hueRotate ?? 0) === 0
+        && ['temperature', 'tint', 'exposure', 'highlights', 'shadows', 'vibrance'].every(key => Number(grading[key] ?? 0) === 0);
+    if (!neutral || hasSelectiveGrade(grading.selective, grading.hueRotate)) return true;
+    const wheelKeys = ['lift', 'gamma', 'gain', 'offset'];
+    if (wheelKeys.some(key => ['x', 'y', 'level'].some(axis => Number(grading.wheels?.[key]?.[axis] ?? 0) !== 0))) return true;
+    return ['master', 'red', 'green', 'blue'].some(key => {
+        const points = grading.curves?.[key];
+        return Array.isArray(points) && (points.length !== 2
+            || Number(points[0]?.x) !== 0 || Number(points[0]?.y) !== 0
+            || Number(points[1]?.x) !== 1 || Number(points[1]?.y) !== 1);
+    });
+}
+
+/** Bake the same per-clip grading controls used by PlaybackEngine into a 3D LUT. */
+function buildColorGradeCube(grading = {}, size = 33) {
+    const ranges = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'];
+    const centers = [0, 0.166, 0.333, 0.5, 0.666, 0.833];
+    const selective = ranges.map(key => {
+        const value = grading.selective?.[key] || {};
+        return { hue: Number(value.hue ?? value.h) / 360 || 0, sat: Number(value.sat ?? value.s) / 100 || 0, lum: Number(value.lum ?? value.l) / 100 || 0 };
+    });
+    const curve = {
+        master: grading.curves?.master,
+        red: grading.curves?.red,
+        green: grading.curves?.green,
+        blue: grading.curves?.blue,
+    };
+    const read = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+    const wheel = key => {
+        const value = grading.wheels?.[key] || {};
+        const x = read(value.x) / 46, y = read(value.y) / 46, level = Math.max(-1, Math.min(1, read(value.level) / 100));
+        const distance = Math.min(1, Math.hypot(x, y));
+        if (distance < 1e-4) return [0, 0, 0, level];
+        const angle = Math.atan2(y, x);
+        return [Math.cos(angle) * distance, Math.cos(angle - 2 * Math.PI / 3) * distance, Math.cos(angle - 4 * Math.PI / 3) * distance, level];
+    };
+    const lift = wheel('lift'), gamma = wheel('gamma'), gain = wheel('gain'), offset = wheel('offset');
+    const rgbToHsl = (r, g, b) => {
+        const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min, light = (max + min) / 2;
+        let hue = 0, saturation = 0;
+        if (delta > 1e-10) {
+            saturation = delta / (1 - Math.abs(2 * light - 1) + 1e-10);
+            if (max === r) hue = ((g - b) / delta + (g < b ? 6 : 0)) / 6;
+            else if (max === g) hue = ((b - r) / delta + 2) / 6;
+            else hue = ((r - g) / delta + 4) / 6;
+        }
+        return [hue, saturation, light];
+    };
+    const hslToRgb = (h, s, l) => {
+        const channel = n => {
+            const k = ((n + h * 12) % 12 + 12) % 12;
+            const a = s * Math.min(l, 1 - l);
+            return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+        };
+        return [channel(0), channel(8), channel(4)];
+    };
+    const clamp01 = value => Math.max(0, Math.min(1, value));
+    const smoothstep = (edge0, edge1, value) => {
+        const t = clamp01((value - edge0) / (edge1 - edge0));
+        return t * t * (3 - 2 * t);
+    };
+    const lines = [`TITLE "Vibed color grade"`, `LUT_3D_SIZE ${size}`, 'DOMAIN_MIN 0 0 0', 'DOMAIN_MAX 1 1 1'];
+    for (let bz = 0; bz < size; bz++) for (let gy = 0; gy < size; gy++) for (let rx = 0; rx < size; rx++) {
+        let [r, g, b] = [rx, gy, bz].map(value => value / (size - 1));
+        let [h, s, l] = rgbToHsl(r, g, b);
+        let dh = 0, ds = 0, dl = 0;
+        ranges.forEach((_, i) => {
+            const weight = Math.max(0, 1 - Math.abs(h - centers[i]) * 6) + (i === 0 ? Math.max(0, 1 - Math.abs(h - 1) * 6) : 0);
+            dh += weight * selective[i].hue; ds += weight * selective[i].sat; dl += weight * selective[i].lum;
+        });
+        h = ((h + dh + Math.max(-180, Math.min(180, read(grading.hueRotate))) / 360) % 1 + 1) % 1;
+        [r, g, b] = hslToRgb(h, clamp01(s + ds), clamp01(l + dl));
+
+        const temperature = Math.max(-100, Math.min(100, read(grading.temperature))) / 100;
+        const tint = Math.max(-100, Math.min(100, read(grading.tint))) / 100;
+        r += temperature * 0.12 - tint * 0.06;
+        g += tint * 0.12;
+        b -= temperature * 0.12 + tint * 0.06;
+        const exposure = Math.max(-100, Math.min(100, read(grading.exposure))) / 100;
+        [r, g, b] = [r, g, b].map(value => value * (2 ** (exposure * 2)));
+        const luminance = r * 0.2126 + g * 0.7152 + b * 0.0722;
+        const highlightWeight = smoothstep(0.5, 1, luminance);
+        const shadowWeight = 1 - smoothstep(0, 0.5, luminance);
+        const highlights = Math.max(-1, Math.min(1, read(grading.highlights))) * 0.5 * highlightWeight;
+        const shadows = Math.max(-1, Math.min(1, read(grading.shadows))) * 0.5 * shadowWeight;
+        [r, g, b] = [r, g, b].map(value => value + value * highlights + (1 - value) * shadows);
+
+        const liftVec = [lift[0] + lift[3], lift[1] + lift[3], lift[2] + lift[3]];
+        [r, g, b] = [r, g, b].map((value, i) => value + liftVec[i] * (1 - value) * 0.5);
+        const gainVec = [gain[0] + gain[3], gain[1] + gain[3], gain[2] + gain[3]];
+        [r, g, b] = [r, g, b].map((value, i) => value * Math.max(0, 1 + gainVec[i] * 0.5));
+        const gammaVec = [gamma[0] + gamma[3], gamma[1] + gamma[3], gamma[2] + gamma[3]].map(value => Math.max(0.1, 1 - value * 0.5));
+        [r, g, b] = [r, g, b].map((value, i) => clamp01(value) ** gammaVec[i]);
+        const offsetVec = [offset[0] + offset[3], offset[1] + offset[3], offset[2] + offset[3]];
+        [r, g, b] = [r, g, b].map((value, i) => value + offsetVec[i] * 0.5);
+
+        const max = Math.max(r, g, b), min = Math.min(r, g, b), saturation = max - min;
+        const vibrance = Math.max(-1, Math.min(1, read(grading.vibrance))) * (1 - saturation);
+        const gray = r * 0.299 + g * 0.587 + b * 0.114;
+        [r, g, b] = [r, g, b].map(value => gray + (value - gray) * (1 + vibrance));
+        const brightness = Math.max(0, Math.min(200, read(grading.brightness, 100))) / 100;
+        const contrast = Math.max(0, Math.min(200, read(grading.contrast, 100))) / 100;
+        [r, g, b] = [r, g, b].map(value => clamp01(value * brightness));
+        [r, g, b] = [r, g, b].map(value => clamp01((value - 0.5) * contrast + 0.5));
+        const saturationControl = Math.max(0, Math.min(200, read(grading.saturate ?? grading.saturation, 100))) / 100;
+        const luma = r * 0.299 + g * 0.587 + b * 0.114;
+        [r, g, b] = [r, g, b].map(value => luma + (value - luma) * saturationControl);
+        r = sampleGradeCurve(curve.master, clamp01(r));
+        g = sampleGradeCurve(curve.master, clamp01(g));
+        b = sampleGradeCurve(curve.master, clamp01(b));
+        r = sampleGradeCurve(curve.red, r); g = sampleGradeCurve(curve.green, g); b = sampleGradeCurve(curve.blue, b);
+        lines.push([r, g, b].map(value => clamp01(value).toFixed(6)).join(' '));
+    }
+    return lines.join('\n') + '\n';
+}
+
 /** Build one clip's complete grade chain in preview order: selective/HSL
  * remapping first, then global brightness, contrast, saturation and temperature. */
-function compileClipColorGradeFilters(grading, { selectiveFilter = null, ...options } = {}) {
+function compileClipColorGradeFilters(grading, { gradeFilter = null, selectiveFilter = null, ...options } = {}) {
     if (!grading || typeof grading !== 'object') return [];
+    if (gradeFilter) return [gradeFilter];
     const filters = selectiveFilter ? [selectiveFilter] : [];
     const globalGrade = { ...grading, selective: undefined, hueRotate: 0 };
     filters.push(...compileTimelineVisualEffects([{
@@ -3414,23 +3564,26 @@ module.exports = async function processExportJob(job) {
         }
     }
 
-    // Resolve selective per-clip grades once, before segment rendering. A
-    // 17³ cube is a good export-quality/performance tradeoff and identical
-    // grades share the same generated file within this job.
-    const selectiveGradeFilters = new Map();
+    // Bake every per-clip grade control into a single LUT before segment
+    // rendering. This keeps preview-only controls (wheels, curves, exposure,
+    // highlights, shadows and vibrance) from silently disappearing in export.
+    const colorGradeFilters = new Map();
     for (const clip of allClips) {
         const grading = clip.grading;
-        if (!grading || !hasSelectiveGrade(grading.selective, grading.hueRotate)) continue;
-        const signature = JSON.stringify({ selective: grading.selective || {}, hueRotate: Number(grading.hueRotate) || 0 });
-        let filter = selectiveGradeFilters.get(signature);
+        if (!grading || !hasColorGrade(grading)) continue;
+        const gradeValues = Object.fromEntries(['brightness', 'contrast', 'saturate', 'saturation', 'hueRotate', 'temperature', 'tint', 'exposure', 'highlights', 'shadows', 'vibrance', 'selective', 'wheels', 'curves']
+            .filter(key => grading[key] !== undefined)
+            .map(key => [key, grading[key]]));
+        const signature = JSON.stringify(gradeValues);
+        let filter = colorGradeFilters.get(signature);
         if (!filter) {
-            const cubePath = path.join(tmpDir, `selective-grade-${selectiveGradeFilters.size}.cube`);
-            fs.writeFileSync(cubePath, buildSelectiveGradeCube(grading.selective, grading.hueRotate), 'utf8');
+            const cubePath = path.join(tmpDir, `color-grade-${colorGradeFilters.size}.cube`);
+            fs.writeFileSync(cubePath, buildColorGradeCube(grading), 'utf8');
             const escapedPath = cubePath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
             filter = `lut3d='${escapedPath}'`;
-            selectiveGradeFilters.set(signature, filter);
+            colorGradeFilters.set(signature, filter);
         }
-        clip._selectiveGradeFilter = filter;
+        clip._colorGradeFilter = filter;
     }
 
     await job.updateProgress(5);
@@ -3755,7 +3908,7 @@ module.exports = async function processExportJob(job) {
             // double-grade the footage.
             if (clip.grading) {
                 vFilters.push(...compileClipColorGradeFilters(clip.grading, {
-                    selectiveFilter: clip._selectiveGradeFilter,
+                    gradeFilter: clip._colorGradeFilter,
                     width: targetWidth, height: targetHeight, duration: dur,
                     clipStart: Number(clip.start) || 0, complexGlow: true, clipLutFilters,
                 }));
@@ -4902,12 +5055,30 @@ module.exports = async function processExportJob(job) {
                     const strokePart  = strokeWidth > 0
                         ? `:borderw=${strokeWidth}:bordercolor=${strokeColor}`
                         : '';
+                    // Keep the user-authored text panel when the caption
+                    // program/raster renderer is unavailable. FFmpeg's box is
+                    // rectangular (the primary raster path retains rounded
+                    // corners and independent X/Y padding), but dropping the
+                    // background entirely made fallback exports diverge from
+                    // the preview.
+                    const legacyPadding = Number(clip.backgroundPadding);
+                    const padX = Math.max(0, Number.isFinite(Number(clip.backgroundPaddingX))
+                        ? Number(clip.backgroundPaddingX)
+                        : (legacyPadding > 0 ? legacyPadding : 0.16));
+                    const padY = Math.max(0, Number.isFinite(Number(clip.backgroundPaddingY))
+                        ? Number(clip.backgroundPaddingY)
+                        : (legacyPadding > 0 ? legacyPadding * 0.55 : 0.08));
+                    const boxPadding = Math.max(0, Math.round(Math.max(padX, padY) * size));
+                    const boxOpacity = Math.max(0, Math.min(100, Number(clip.backgroundOpacity ?? 100))) / 100;
+                    const boxPart = clip.backgroundColor
+                        ? `:box=1:boxcolor=${toFfmpegColor(clip.backgroundColor)}@${boxOpacity.toFixed(3)}:boxborderw=${boxPadding}`
+                        : '';
 
                     captionFilterGroups.push({ clipId: clip.id, filters: [
                         `drawtext=fontfile='${escapedFont}'` +
                         `:textfile='${escapedTextFile}'` +
                         `:fontsize=${size}:fontcolor=${color}` +
-                        `:x=${x}:y=${y}` +
+                        `:x=${x}:y=${y}` + boxPart +
                         strokePart +
                         `:enable='gte(t,${startSec})*lte(t,${endSec})'`
                     ] });
@@ -5349,6 +5520,8 @@ module.exports.buildAudioMixGraph = buildAudioMixGraph;
 module.exports.compileTimelineVisualEffects = compileTimelineVisualEffects;
 module.exports.buildSelectiveGradeCube = buildSelectiveGradeCube;
 module.exports.hasSelectiveGrade = hasSelectiveGrade;
+module.exports.buildColorGradeCube = buildColorGradeCube;
+module.exports.hasColorGrade = hasColorGrade;
 module.exports.compileClipColorGradeFilters = compileClipColorGradeFilters;
 module.exports.compileTimelineVisualEffectGraph = compileTimelineVisualEffectGraph;
 module.exports.compileTimelineVisualEffectDag = compileTimelineVisualEffectDag;

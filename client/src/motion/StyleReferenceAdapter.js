@@ -34,8 +34,9 @@ const textStyle = raw => {
     const x = bounded(raw.x, 8, 92);
     const y = bounded(raw.y, 8, 92);
     const animationIn = validIdentifier(raw.animationIn, ANIMATIONS);
-    if (![fontFamily, fontWeight, color, accentColor, x, y, animationIn].some(Boolean)) return null;
-    return { ...(fontFamily ? { fontFamily } : {}), ...(fontWeight ? { fontWeight } : {}), ...(color ? { color } : {}), ...(accentColor ? { accentColor } : {}), ...(x !== null ? { x } : {}), ...(y !== null ? { y } : {}), ...(animationIn ? { animationIn } : {}) };
+    const animationOut = validIdentifier(raw.animationOut, ANIMATIONS);
+    if (![fontFamily, fontWeight, color, accentColor, x, y, animationIn, animationOut].some(Boolean)) return null;
+    return { ...(fontFamily ? { fontFamily } : {}), ...(fontWeight ? { fontWeight } : {}), ...(color ? { color } : {}), ...(accentColor ? { accentColor } : {}), ...(x !== null ? { x } : {}), ...(y !== null ? { y } : {}), ...(animationIn ? { animationIn } : {}), ...(animationOut ? { animationOut } : {}) };
 };
 const luminance = color => {
     const channels = String(color || '').slice(1).match(/.{2}/g)?.map(value => parseInt(value, 16) / 255) || [];
@@ -65,7 +66,7 @@ export function buildStyleReferencePlan(raw) {
     const withoutMotion = style => {
         const value = textStyle(style);
         if (!value || hasTemporalEvidence) return value;
-        const { animationIn, ...staticStyle } = value;
+        const { animationIn, animationOut, ...staticStyle } = value;
         return Object.keys(staticStyle).length ? staticStyle : null;
     };
     const titleStyle = withoutMotion(raw.titleStyle);
@@ -77,9 +78,10 @@ export function buildStyleReferencePlan(raw) {
         const directionStyle = textStyle({ ...item, color: item.textColor });
         const role = validEnum(item.role, new Set(['hook', 'title', 'caption', 'graphic', 'transition', 'unknown']));
         const transitionAfter = validIdentifier(item.transitionAfter, TRANSITIONS);
+        const animationOut = validIdentifier(item.animationOut, ANIMATIONS);
         const time = bounded(item.time, 0, 24 * 60 * 60);
         const confidence = bounded(item.confidence, 0, 1);
-        return { ...(time !== null ? { time } : {}), ...(role ? { role } : {}), ...(directionStyle || {}), ...(transitionAfter ? { transitionAfter } : {}), ...(confidence !== null ? { confidence } : {}) };
+        return { ...(time !== null ? { time } : {}), ...(role ? { role } : {}), ...(directionStyle || {}), ...(animationOut ? { animationOut } : {}), ...(transitionAfter ? { transitionAfter } : {}), ...(confidence !== null ? { confidence } : {}) };
     }).filter(item => item && (item.confidence === undefined || item.confidence >= 0.45));
     const referenceDuration = bounded(raw.durationSec, 0.1, 24 * 60 * 60);
     const motionCues = (hasTemporalEvidence && Array.isArray(raw.motionCues) ? raw.motionCues : []).slice(0, 12).map(item => {
@@ -170,6 +172,8 @@ export function buildStyleReferencePlan(raw) {
         transitionPacing,
         recipe,
         visualTone,
+        durationSec: referenceDuration,
+        colorPalette: colors,
         accent: colors[0] || null,
         textColor,
         captionTextColor,

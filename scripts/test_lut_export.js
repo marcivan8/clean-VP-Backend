@@ -264,9 +264,9 @@ section('8 · Selective HSL grading reaches the export');
     check('the generated cube has valid dimensions and all entries',
         cubeText.includes('LUT_3D_SIZE 17') && cubeText.trim().split('\n').length === 17 ** 3 + 4,
         `line count: ${cubeText.trim().split('\n').length}`);
-    check('the exporter attaches the generated selective LUT before global clip grading',
-        /clip\._selectiveGradeFilter = filter/.test(exportSrc)
-            && /compileClipColorGradeFilters\(clip\.grading,\s*\{[\s\S]*?selectiveFilter:\s*clip\._selectiveGradeFilter/.test(exportSrc));
+    check('the exporter bakes the whole clip grade into one LUT and applies it',
+        /clip\._colorGradeFilter = filter/.test(exportSrc)
+            && /compileClipColorGradeFilters\(clip\.grading,\s*\{[\s\S]*?gradeFilter:\s*clip\._colorGradeFilter/.test(exportSrc));
 
     const cubePathMarker = "/tmp/selective-grade.cube";
     const compiledChain = compileClipColorGradeFilters({

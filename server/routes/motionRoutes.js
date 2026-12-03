@@ -147,10 +147,12 @@ function cleanLayers(layers) {
     if (!Array.isArray(layers)) return [];
     return layers.slice(0, MAX_LAYERS).map(l => ({
         id: String(l?.id || '').slice(0, 80),
-        kind: ['text', 'caption', 'image', 'sticker', 'video', 'shape'].includes(l?.kind) ? l.kind : 'text',
+        kind: ['text', 'caption', 'image', 'sticker', 'video', 'shape'].includes(l?.kind || l?.type) ? (l.kind || l.type) : 'text',
         role: typeof l?.role === 'string' ? l.role.slice(0, 40) : '',
         name: typeof l?.name === 'string' ? l.name.slice(0, 80) : '',
-        content: String(l?.content || '').slice(0, 120),
+        content: String(l?.content || l?.text || '').slice(0, 120),
+        x: Number.isFinite(Number(l?.x)) ? Math.max(0, Math.min(100, Number(l.x))) : null,
+        y: Number.isFinite(Number(l?.y)) ? Math.max(0, Math.min(100, Number(l.y))) : null,
         duration: Math.max(0.2, Math.min(600, Number(l?.duration) || 3)),
     })).filter(l => l.id);
 }
@@ -311,7 +313,7 @@ const EXIT_VERBS = ['fade-out', 'sink-out', 'fly-out', 'shrink-out', 'blur-out',
  * placeholders, so the feature degrades to "structure only" rather than
  * breaking.
  */
-function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {} }) {
+function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, referenceStyle = null, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {}, timelineAnchored = false }) {
     // R103 — the shortlist retrieved from the knowledge base for THIS brief.
     // Absent (an older caller, or nothing scored) means the block is simply
     // not in the prompt and the model free-forms verbs exactly as before.
@@ -337,6 +339,12 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         ]
         : [];
     const craftSkill = buildMotionCraftSkill({ brief, transcript, platform, tone });
+    const referenceBlock = referenceStyle ? [
+        '',
+        'REFERENCE-DERIVED ART DIRECTION (style guidance only; never use the reference as footage or copy its exact artwork, wording, layout, or sequence):',
+        JSON.stringify(referenceStyle),
+        'Translate the measured palette, type character, hierarchy, composition, graphic motifs, and motion cadence into an original sequence for this brief and source footage. Use the profile as a consistent visual system across beats; do not make a generic title card the entire answer. Match motion cues only where the reference profile contains temporal evidence. Preserve negative space for the speaker and keep every beat frame-safe.',
+    ] : [];
 
     const hasStructure = Array.isArray(beats) && beats.length > 0;
     const visualLines = Object.entries(visualCatalog).map(([kind, options]) =>
@@ -375,6 +383,7 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
             'You write on-screen text for motion graphics in a video. Short, concrete, no hype.',
             '',
             `The brief: "${brief}"`,
+            ...referenceBlock,
             skillGuidance ? `ACTIVE EDITING SKILLS (guidance only; explicit user requests and source evidence take priority):\n${String(skillGuidance).slice(0, 4000)}` : '',
             craftSkill,
             tone ? `The tone: ${tone}.` : '',
@@ -405,6 +414,7 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         'You are a motion-graphics director for short social videos. Decide the tone, the ordered sequence of on-screen beats, and write the words for them - all from the brief. Short, concrete, no hype.',
         '',
         `The brief: "${brief}"`,
+        ...referenceBlock,
         skillGuidance ? `ACTIVE EDITING SKILLS (guidance only; explicit user requests and source evidence take priority):\n${String(skillGuidance).slice(0, 4000)}` : '',
         craftSkill,
         platform ? `It will be posted on ${platform}.` : '',
@@ -413,6 +423,11 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         `Pick ONE tone from: ${TONE_KEYS.join(', ')}.`,
         `Each beat has a "kind", one of: ${BEAT_KINDS.join(', ')}. Typical sequences open with "intro", use "point" for benefits, features or steps, "stat" for one figure worth a callout, "quote" for a testimonial, and close with "cta" when the brief implies a call to action.`,
         'Decide how many beats and which kinds actually fit the brief - do not force a shape it does not ask for.',
+        ...(timelineAnchored ? [
+            'This is a full-edit motion pass. Plan 4–8 short, distinct graphics beats across the source video, not one long title or one continuous overlay.',
+            'Use 2–7 word on-screen phrases grounded in the transcript. Give each beat a short exact evidence excerpt. Keep the evidence excerpts in spoken order so each graphic can be timed to the words that support it.',
+            'Build a considered visual progression: opening hook, a few varied explanatory/emphasis compositions where the dialogue supports them, and a restrained close. Vary composition and motion purposefully while preserving one coherent art direction. Do not invent a CTA or factual claims.',
+        ] : []),
         ...visualDirection,
         'Optionally add one restrained full-frame background motion only when it improves the scene: {"kind":"gradient-wash"|"particles"|"light-sweep","color":"#RRGGBB","color2":"#RRGGBB","opacity":0.08..0.28,"count":6..24,"size":2..6}. Prefer a low-opacity gradient wash; particles or a light sweep should be sparse. Keep the speaker and readable text clear.',
         '',
@@ -858,7 +873,25 @@ function cleanSceneGraphic(raw, beatKind, graphicCatalog = {}, templateDefaults 
     return { kind, params };
 }
 
-function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}, templateDefaults = {}, evidenceSource = transcript) {
+function timelineWindowForEvidence(evidence, timelineWords = []) {
+    const wanted = normalizedEvidenceTokens(evidence);
+    if (wanted.length < 2 || !Array.isArray(timelineWords) || timelineWords.length < wanted.length) return null;
+    const tokens = [];
+    timelineWords.forEach((item, wordIndex) => {
+        normalizedEvidenceTokens(item.word || item.text || '').forEach(token => tokens.push({ token, wordIndex }));
+    });
+    for (let i = 0; i <= tokens.length - wanted.length; i++) {
+        if (!wanted.every((token, offset) => tokens[i + offset].token === token)) continue;
+        const firstIndex = tokens[i].wordIndex;
+        const lastIndex = tokens[i + wanted.length - 1].wordIndex;
+        const start = Number(timelineWords[firstIndex]?.start);
+        const end = Number(timelineWords[lastIndex]?.end);
+        if (Number.isFinite(start) && Number.isFinite(end) && end >= start) return { start, end };
+    }
+    return null;
+}
+
+function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}, templateDefaults = {}, evidenceSource = transcript, timelineWords = []) {
     if (!raw || typeof raw !== 'object') return null;
     const kind = BEAT_KINDS.includes(raw.kind) ? raw.kind : null;
     if (!kind) return null;
@@ -879,6 +912,7 @@ function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}
         : null;
     const direction = cleanLine(raw.direction, { maxWords: 24, maxChars: 180 });
     const evidence = cleanTranscriptEvidence(raw.evidence, transcript);
+    const evidenceWindow = evidence ? timelineWindowForEvidence(evidence, timelineWords) : null;
     const graphic = cleanSceneGraphic(raw.graphic, kind, graphicCatalog, templateDefaults, evidenceSource);
     const expressions = cleanExpressions(raw.expressions);
     const trackMatte = cleanTrackMatte(raw.trackMatte);
@@ -914,6 +948,7 @@ function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}
         ...(visual ? { visual } : {}),
         ...(direction ? { direction } : {}),
         ...(evidence ? { evidence } : {}),
+        ...(evidenceWindow ? { timelineStart: evidenceWindow.start, timelineEnd: evidenceWindow.end } : {}),
         ...(graphic ? { graphic } : {}),
         ...(expressions ? { expressions } : {}),
         ...(trackMatte ? { trackMatte } : {}),
@@ -940,7 +975,7 @@ function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}
     };
 }
 
-function cleanScenePlan(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}, templateDefaults = {}, evidenceSource = transcript) {
+function cleanScenePlan(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}, templateDefaults = {}, evidenceSource = transcript, timelineWords = []) {
     if (!raw || typeof raw !== 'object') return null;
     const title = cleanLine(raw.title, { maxWords: 7, maxChars: 70 });
     const cta = cleanLine(raw.cta, { maxWords: 5, maxChars: 40 });
@@ -956,7 +991,7 @@ function cleanScenePlan(raw, visualCatalog = {}, transcript = '', graphicCatalog
     // R101 PHASE 1 — when the model also decided the structure: an ordered
     // beat list and a tone word, both validated against the same vocabulary
     // SceneDirector.js itself uses.
-    const beats = Array.isArray(raw.beats) ? raw.beats.slice(0, 8).map(beat => cleanBeat(beat, visualCatalog, transcript, graphicCatalog, templateDefaults, evidenceSource)).filter(Boolean) : [];
+    const beats = Array.isArray(raw.beats) ? raw.beats.slice(0, 8).map(beat => cleanBeat(beat, visualCatalog, transcript, graphicCatalog, templateDefaults, evidenceSource, timelineWords)).filter(Boolean) : [];
     const toneRaw = typeof raw.tone === 'string' ? raw.tone.trim().toLowerCase() : '';
     const tone = TONE_KEYS.includes(toneRaw) ? toneRaw : '';
     const background = cleanSceneBackground(raw.background);
@@ -1033,6 +1068,82 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
     const cleanBrief = String(brief || '').trim().slice(0, 600);
     if (!cleanBrief) return res.status(400).json({ error: 'brief is required' });
     const cleanTranscript = String(transcript || '').trim().slice(0, 3000);
+    const timelineWords = (Array.isArray(req.body?.timelineWords) ? req.body.timelineWords : []).slice(0, 800).map(item => ({
+        word: String(item?.word ?? item?.text ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 80),
+        start: Number(item?.start),
+        end: Number(item?.end),
+    })).filter(item => item.word && Number.isFinite(item.start) && Number.isFinite(item.end) && item.end >= item.start);
+    const timelineAnchored = req.body?.timelineAnchored === true && timelineWords.length > 0;
+    const rawReferenceStyle = req.body?.referenceStyle && typeof req.body.referenceStyle === 'object' ? req.body.referenceStyle : null;
+    const cleanHex = value => /^#[\da-f]{6}$/i.test(String(value || '')) ? String(value).toUpperCase() : null;
+    const cleanTextStyle = raw => {
+        if (!raw || typeof raw !== 'object') return null;
+        const fonts = new Set(['Inter', 'Anton', 'Montserrat', 'Poppins', 'DM Sans', 'Playfair Display', 'Cormorant Garamond', 'Rajdhani', 'JetBrains Mono', 'Oswald', 'Bebas Neue']);
+        const animations = new Set(['fade', 'slide-up', 'slide-down', 'pop', 'scale-reveal', 'blur-reveal', 'glow-reveal', 'typewriter']);
+        const out = {};
+        if (fonts.has(raw.fontFamily)) out.fontFamily = raw.fontFamily;
+        if ([400, 500, 600, 700, 800, 900].includes(Number(raw.fontWeight))) out.fontWeight = Number(raw.fontWeight);
+        if (cleanHex(raw.color)) out.color = cleanHex(raw.color);
+        for (const key of ['x', 'y']) if (Number.isFinite(Number(raw[key]))) out[key] = Math.max(8, Math.min(92, Number(raw[key])));
+        if (animations.has(raw.animationIn)) out.animationIn = raw.animationIn;
+        if (animations.has(raw.animationOut)) out.animationOut = raw.animationOut;
+        return Object.keys(out).length ? out : null;
+    };
+    const allowedReferenceTransitions = new Set(['flash', 'dip', 'whip-left', 'whip-right', 'zoom-punch', 'glitch', 'speed-lines', 'circle-wipe', 'bar-wipe', 'blinds', 'diagonal-wipe', 'soft-blur', 'push-left', 'push-right', 'color-flash']);
+    const cleanSceneDirection = direction => {
+        const style = cleanTextStyle(direction);
+        const transitionAfter = String(direction?.transitionAfter || '').trim().toLowerCase().replace(/[ _]+/g, '-');
+        const color = cleanHex(direction?.color || direction?.textColor);
+        const accentColor = cleanHex(direction?.accentColor);
+        return {
+            time: Number.isFinite(Number(direction?.time)) ? Math.max(0, Math.min(24 * 60 * 60, Number(direction.time))) : null,
+            role: ['hook', 'title', 'caption', 'graphic', 'transition', 'unknown'].includes(direction?.role) ? direction.role : 'unknown',
+            ...(style?.fontFamily ? { fontFamily: style.fontFamily } : {}),
+            ...(style?.fontWeight ? { fontWeight: style.fontWeight } : {}),
+            ...(color ? { color } : {}),
+            ...(accentColor ? { accentColor } : {}),
+            ...(style?.x != null ? { x: style.x } : {}),
+            ...(style?.y != null ? { y: style.y } : {}),
+            ...(style?.animationIn ? { animationIn: style.animationIn } : {}),
+            ...(['fade', 'slide-up', 'slide-down', 'pop', 'scale-reveal', 'blur-reveal', 'glow-reveal', 'typewriter'].includes(direction?.animationOut) ? { animationOut: direction.animationOut } : {}),
+            ...(allowedReferenceTransitions.has(transitionAfter) ? { transitionAfter } : {}),
+            confidence: Math.max(0, Math.min(1, Number(direction?.confidence) || 0)),
+        };
+    };
+    const cleanReferenceStyle = rawReferenceStyle ? {
+        confidence: Math.max(0, Math.min(1, Number(rawReferenceStyle.confidence) || 0)),
+        visualTone: ['cinematic', 'editorial', 'warm', 'viral', 'technology'].includes(rawReferenceStyle.visualTone) ? rawReferenceStyle.visualTone : null,
+        motionEnergy: ['low', 'medium', 'high'].includes(rawReferenceStyle.motionEnergy) ? rawReferenceStyle.motionEnergy : null,
+        colorPalette: (Array.isArray(rawReferenceStyle.colorPalette) ? rawReferenceStyle.colorPalette : []).map(cleanHex).filter(Boolean).slice(0, 3),
+        accent: cleanHex(rawReferenceStyle.accent),
+        textColor: cleanHex(rawReferenceStyle.textColor),
+        titleTreatment: ['none', 'minimal', 'top_card', 'centered', 'large_kinetic', 'lower_third', 'editorial_serif'].includes(rawReferenceStyle.titleTreatment) ? rawReferenceStyle.titleTreatment : null,
+        captionTreatment: ['none', 'minimal', 'clean', 'bold', 'word_highlight', 'boxed', 'kinetic'].includes(rawReferenceStyle.captionTreatment) ? rawReferenceStyle.captionTreatment : null,
+        durationSec: Number.isFinite(Number(rawReferenceStyle.durationSec)) ? Math.max(0.1, Math.min(24 * 60 * 60, Number(rawReferenceStyle.durationSec))) : null,
+        titleComponent: ['TitleSequence', 'KineticTitle'].includes(rawReferenceStyle.titleComponent) ? rawReferenceStyle.titleComponent : null,
+        titlePreset: ({
+            TitleSequence: ['cinematic', 'modern-bold', 'minimal', 'editorial-serif'],
+            KineticTitle: ['creator', 'punchy', 'futurist'],
+        })[rawReferenceStyle.titleComponent]?.includes(rawReferenceStyle.titlePreset) ? rawReferenceStyle.titlePreset : null,
+        graphicsDensity: ['sparse', 'balanced', 'dense'].includes(rawReferenceStyle.graphicsDensity) ? rawReferenceStyle.graphicsDensity : null,
+        transitionPacing: ['slow', 'medium', 'fast'].includes(rawReferenceStyle.transitionPacing) ? rawReferenceStyle.transitionPacing : null,
+        titleStyle: cleanTextStyle(rawReferenceStyle.titleStyle),
+        captionStyle: cleanTextStyle(rawReferenceStyle.captionStyle),
+        motifs: (Array.isArray(rawReferenceStyle.motifs) ? rawReferenceStyle.motifs : []).map(value => String(value || '').trim().slice(0, 60)).filter(Boolean).slice(0, 4),
+        sceneDirections: (Array.isArray(rawReferenceStyle.sceneDirections) ? rawReferenceStyle.sceneDirections : [])
+            .slice(0, 12).map(cleanSceneDirection).filter(direction => direction.confidence >= 0.45),
+        motionCues: (Array.isArray(rawReferenceStyle.motionCues) ? rawReferenceStyle.motionCues : []).slice(0, 8).map(cue => ({
+            role: ['hook', 'title', 'caption', 'graphic', 'background', 'transition'].includes(cue?.role) ? cue.role : 'graphic',
+            startProgress: Math.max(0, Math.min(1, Number(cue?.startProgress) || 0)),
+            endProgress: Math.max(0, Math.min(1, Number(cue?.endProgress) || 0)),
+            from: cue?.from && typeof cue.from === 'object' ? { x: Number.isFinite(Number(cue.from.x)) ? Math.max(8, Math.min(92, Number(cue.from.x))) : null, y: Number.isFinite(Number(cue.from.y)) ? Math.max(8, Math.min(92, Number(cue.from.y))) : null, scale: Number.isFinite(Number(cue.from.scale)) ? Math.max(0.5, Math.min(1.8, Number(cue.from.scale))) : null } : null,
+            to: cue?.to && typeof cue.to === 'object' ? { x: Number.isFinite(Number(cue.to.x)) ? Math.max(8, Math.min(92, Number(cue.to.x))) : null, y: Number.isFinite(Number(cue.to.y)) ? Math.max(8, Math.min(92, Number(cue.to.y))) : null, scale: Number.isFinite(Number(cue.to.scale)) ? Math.max(0.5, Math.min(1.8, Number(cue.to.scale))) : null } : null,
+            animationIn: String(cue?.animationIn || '').slice(0, 24),
+            animationOut: String(cue?.animationOut || '').slice(0, 24),
+            transitionAfter: String(cue?.transitionAfter || '').slice(0, 24),
+            confidence: Math.max(0, Math.min(1, Number(cue?.confidence) || 0)),
+        })).filter(cue => cue.endProgress >= cue.startProgress && cue.confidence >= 0.45),
+    } : null;
     const beatList = (Array.isArray(beats) ? beats : []).map(b => String(b || '').slice(0, 20)).filter(Boolean).slice(0, 8);
 
     const cleanTone = tone ? String(tone).slice(0, 40) : '';
@@ -1118,12 +1229,13 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
             tone: cleanTone,
             platform: cleanPlatform,
             timeoutMs: sceneTimeoutMs,
-            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, useVibedStandards: true }),
-            cleanPlan: (raw) => cleanScenePlan(raw, visualCatalog, cleanTranscript, graphicCatalog, templateDefaults, `${cleanTranscript}\n${cleanBrief}`),
+            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, referenceStyle: cleanReferenceStyle, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, useVibedStandards: true, timelineAnchored }),
+            cleanPlan: (raw) => cleanScenePlan(raw, visualCatalog, cleanTranscript, graphicCatalog, templateDefaults, `${cleanTranscript}\n${cleanBrief}`, timelineWords),
         });
         return res.json({
             source: result.source,
             plan: result.plan,
+            referenceStyleApplied: Boolean(cleanReferenceStyle),
             // What the KB offered, so the client (and the tests) can see the
             // library was consulted even when the model ignored it.
             techniques: techniques.map(t => t.technique.name),
@@ -1146,6 +1258,7 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
         return res.json({
             source: 'rules',
             plan: null,
+            referenceStyleApplied: Boolean(cleanReferenceStyle),
             techniques: techniques.map(t => t.technique.name),
             motionTechniques,
             failureCategory: 'route_error',
@@ -1183,8 +1296,16 @@ router.post('/scene-review', authenticateUser, async (req, res) => {
         referenceStyle: scene?.referenceStyle && typeof scene.referenceStyle === 'object' ? {
             confidence: Math.max(0, Math.min(1, Number(scene.referenceStyle.confidence) || 0)),
             visualTone: String(scene.referenceStyle.visualTone || '').slice(0, 40),
+            motionEnergy: ['low', 'medium', 'high'].includes(scene.referenceStyle.motionEnergy) ? scene.referenceStyle.motionEnergy : null,
+            captionTreatment: ['none', 'minimal', 'clean', 'bold', 'word_highlight', 'boxed', 'kinetic'].includes(scene.referenceStyle.captionTreatment) ? scene.referenceStyle.captionTreatment : null,
+            graphicsDensity: ['sparse', 'balanced', 'dense'].includes(scene.referenceStyle.graphicsDensity) ? scene.referenceStyle.graphicsDensity : null,
+            transitionPacing: ['slow', 'medium', 'fast'].includes(scene.referenceStyle.transitionPacing) ? scene.referenceStyle.transitionPacing : null,
+            durationSec: boundedSceneNumber(scene.referenceStyle.durationSec, 0.1, 24 * 60 * 60),
             colorPalette: (Array.isArray(scene.referenceStyle.colorPalette) ? scene.referenceStyle.colorPalette : [])
                 .filter(value => /^#[\da-f]{6}$/i.test(String(value || ''))).slice(0, 5),
+            titleTreatment: String(scene.referenceStyle.titleTreatment || '').slice(0, 40),
+            titleComponent: ['TitleSequence', 'KineticTitle'].includes(scene.referenceStyle.titleComponent) ? scene.referenceStyle.titleComponent : null,
+            titlePreset: String(scene.referenceStyle.titlePreset || '').slice(0, 40),
             motifs: (Array.isArray(scene.referenceStyle.motifs) ? scene.referenceStyle.motifs : []).map(value => String(value || '').slice(0, 80)).slice(0, 5),
             titleStyle: scene.referenceStyle.titleStyle && typeof scene.referenceStyle.titleStyle === 'object' ? {
                 fontFamily: String(scene.referenceStyle.titleStyle.fontFamily || '').slice(0, 40),
@@ -1204,6 +1325,20 @@ router.post('/scene-review', authenticateUser, async (req, res) => {
             } : null,
             transitionTypes: (Array.isArray(scene.referenceStyle.transitionTypes) ? scene.referenceStyle.transitionTypes : [])
                 .map(value => String(value || '').slice(0, 30)).slice(0, 5),
+            sceneDirections: (Array.isArray(scene.referenceStyle.sceneDirections) ? scene.referenceStyle.sceneDirections : []).slice(0, 12).map(direction => ({
+                time: boundedSceneNumber(direction?.time, 0, 24 * 60 * 60),
+                role: ['hook', 'title', 'caption', 'graphic', 'transition', 'unknown'].includes(direction?.role) ? direction.role : 'unknown',
+                fontFamily: String(direction?.fontFamily || '').slice(0, 40),
+                fontWeight: [400, 500, 600, 700, 800, 900].includes(Number(direction?.fontWeight)) ? Number(direction.fontWeight) : null,
+                color: /^#[\da-f]{6}$/i.test(String(direction?.color || '')) ? direction.color : null,
+                accentColor: /^#[\da-f]{6}$/i.test(String(direction?.accentColor || '')) ? direction.accentColor : null,
+                x: boundedSceneNumber(direction?.x, 8, 92),
+                y: boundedSceneNumber(direction?.y, 8, 92),
+                animationIn: String(direction?.animationIn || '').slice(0, 30),
+                animationOut: String(direction?.animationOut || '').slice(0, 30),
+                transitionAfter: String(direction?.transitionAfter || '').slice(0, 30),
+                confidence: Math.max(0, Math.min(1, Number(direction?.confidence) || 0)),
+            })),
             motionCues: (Array.isArray(scene.referenceStyle.motionCues) ? scene.referenceStyle.motionCues : []).slice(0, 8).map(cue => ({
                 role: String(cue?.role || '').slice(0, 20),
                 startProgress: boundedSceneNumber(cue?.startProgress, 0, 1),

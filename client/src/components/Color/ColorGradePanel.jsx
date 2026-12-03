@@ -319,17 +319,16 @@ export default function ColorGradePanel({
         });
     };
 
-    // Apply grade to all video clips in project
+    // Apply grade to every visual clip in project
     const handleApplyToAllClips = () => {
         if (!activeClip?.grading) return;
         const gradeToApply = { ...activeClip.grading, _manuallyAdjusted: true };
 
         tracks.forEach(track => {
-            if (track.type !== 'video') return;
             (track.clips || []).forEach(clip => {
+                if (!['video', 'image'].includes(clip.type)) return;
                 updateClip?.(track.id, clip.id, {
                     grading: { ...gradeToApply },
-                    filter: `brightness(${gradeToApply.brightness || 100}%) contrast(${gradeToApply.contrast || 100}%) saturate(${gradeToApply.saturate || 100}%) hue-rotate(${gradeToApply.hueRotate || 0}deg)`,
                 });
             });
         });
@@ -419,19 +418,24 @@ export default function ColorGradePanel({
 
     const isNonDefault = useMemo(() => {
         const g = currentGrading;
-        return (g.brightness != null && g.brightness !== 100) ||
-            (g.contrast != null && g.contrast !== 100) ||
-            (g.saturate != null && g.saturate !== 100) ||
-            (g.hueRotate != null && g.hueRotate !== 0) ||
-            (g.temperature != null && g.temperature !== 0) ||
-            (g.tint != null && g.tint !== 0) ||
-            (g.exposure != null && g.exposure !== 0) ||
-            (g.highlights != null && g.highlights !== 0) ||
-            (g.shadows != null && g.shadows !== 0) ||
-            (g.vibrance != null && g.vibrance !== 0) ||
-            Boolean(g.wheels) ||
-            Boolean(g.curves) ||
-            Boolean(g.selective);
+        const neutral = { brightness: 100, contrast: 100, saturate: 100, hueRotate: 0, temperature: 0, tint: 0, exposure: 0, highlights: 0, shadows: 0, vibrance: 0 };
+        const scalarChanged = Object.entries(neutral).some(([key, value]) => Number(g[key] ?? value) !== value)
+            || (g.saturate == null && g.saturation != null && Number(g.saturation) !== 100);
+        const selectiveChanged = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'].some(range =>
+            [
+                ['hue', 'h'],
+                ['sat', 's'],
+                ['lum', 'l'],
+            ].some(([key, alias]) => Number(g.selective?.[range]?.[key] ?? g.selective?.[range]?.[alias] ?? 0) !== 0));
+        const wheelsChanged = ['lift', 'gamma', 'gain', 'offset'].some(wheel =>
+            ['x', 'y', 'level'].some(axis => Number(g.wheels?.[wheel]?.[axis] ?? 0) !== 0));
+        const curvesChanged = ['master', 'red', 'green', 'blue'].some(channel => {
+            const points = g.curves?.[channel];
+            return Array.isArray(points) && !(points.length === 2
+                && Number(points[0]?.x) === 0 && Number(points[0]?.y) === 0
+                && Number(points[1]?.x) === 1 && Number(points[1]?.y) === 1);
+        });
+        return scalarChanged || selectiveChanged || wheelsChanged || curvesChanged;
     }, [currentGrading]);
 
     return (
@@ -502,7 +506,7 @@ export default function ColorGradePanel({
                                     type="button"
                                     onClick={handleApplyToAllClips}
                                     className="p-1.5 rounded-md text-[#94a3b8] hover:text-white hover:bg-white/5 transition-colors"
-                                    title="Apply grade to all video clips"
+                                    title="Apply grade to all video and image clips"
                                 >
                                     <CheckCheck size={13} className={appliedAllFeedback ? "text-primary" : ""} />
                                 </button>

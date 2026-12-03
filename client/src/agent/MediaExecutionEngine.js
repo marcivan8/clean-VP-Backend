@@ -69,7 +69,7 @@ import { PLATFORM_PROFILES, MAX_SHORT_COUNT, assignPlatforms, platformsFromText 
 // per-platform constant. See agent/shortLength.js.
 import { planShortLength, fitShortCount, MIN_SHORT_SECONDS } from './shortLength.js';
 import { applyReferenceMotionToTimeline, buildHybridScenePlan, fallbackShortScenePlan, polishShort } from './shortPolish.js'; // R92 round C
-import { reviewAutoFinishVisuals } from './autoFinishVisualReview.js';
+import { reviewAutoFinishVisuals, reviewDesignedScene } from './autoFinishVisualReview.js';
 import { buildStyleReferencePlan } from '../motion/StyleReferenceAdapter.js';
 import { getReferenceStyleProfile } from './referenceStyleService.js';
 import { packSegments } from './segmentPacking.js';
@@ -330,6 +330,60 @@ function deriveTimelineTranscript(tracks, originalWords) {
     }
     const mapped = mapTranscriptToTimeline({ tracks, assets, transcripts: verified, fallbackWords: originalWords || null });
     return mapped.length > 0 ? mapped : null;
+}
+
+/**
+ * Keep a whole-edit motion request useful when the scene-plan provider is
+ * unavailable: build a few restrained, editable beats from exact timed speech
+ * instead of letting the brief fallback collapse into one oversized title.
+ */
+function buildTranscriptMotionFallback(words, referenceStyle = null) {
+    const tokens = [];
+    for (const row of Array.isArray(words) ? words : []) {
+        const text = String(row?.word ?? row?.text ?? '').trim();
+        const parts = text.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) || [];
+        if (!parts.length) continue;
+        const start = Number(row.start);
+        const end = Number(row.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+        parts.forEach((word, index) => {
+            const span = (end - start) / parts.length;
+            tokens.push({ word, start: start + span * index, end: start + span * (index + 1) });
+        });
+    }
+    if (tokens.length < 4) return null;
+
+    const duration = Math.max(0, tokens[tokens.length - 1].end - tokens[0].start);
+    const count = Math.min(6, Math.max(2, Math.floor(duration / 12) + 1), Math.ceil(tokens.length / 5));
+    const beats = [];
+    const used = new Set();
+    for (let index = 0; index < count; index++) {
+        const fraction = count === 1 ? 0.5 : index / (count - 1);
+        const target = tokens[0].start + duration * (0.06 + fraction * 0.88);
+        let center = 0;
+        for (let i = 1; i < tokens.length; i++) {
+            if (Math.abs(tokens[i].start - target) < Math.abs(tokens[center].start - target)) center = i;
+        }
+        const left = Math.max(0, Math.min(tokens.length - 4, center - 2));
+        const excerpt = tokens.slice(left, Math.min(tokens.length, left + 5));
+        const evidence = excerpt.map(item => item.word).join(' ');
+        const key = evidence.toLocaleLowerCase();
+        if (excerpt.length < 3 || used.has(key)) continue;
+        used.add(key);
+        beats.push({
+            kind: beats.length === 0 ? 'intro' : 'point',
+            text: evidence,
+            evidence,
+            timelineStart: excerpt[0].start,
+            timelineEnd: excerpt[excerpt.length - 1].end,
+            ...(beats.length > 0 ? { kicker: String(beats.length).padStart(2, '0') } : {}),
+            motion: { enter: beats.length === 0 ? 'fade-in' : 'rise-in', hold: 'breathe', exit: 'fade-out', energy: 0.34 },
+        });
+    }
+
+    if (beats.length < 2) return null;
+    const tone = ({ cinematic: 'premium', technology: 'technology', editorial: 'editorial', warm: 'warm', viral: 'viral' })[referenceStyle?.visualTone] || 'editorial';
+    return { tone, beats };
 }
 
 // ─── MediaExecutionEngine ────────────────────────────────────────────────────
@@ -1293,8 +1347,9 @@ export class MediaExecutionEngine {
                 const textTrack = fresh.tracks.find(track => track.type === 'text');
                 if (!textTrack) return { action, success: false, message: 'There are no timed captions on the timeline yet.' };
                 const isCaption = clip => Array.isArray(clip.words) || clip.style === 'subtitle' || String(clip.clipId || clip.id || '').startsWith('caption-');
-                const selected = args.clipId && textTrack.clips.find(clip => clip.id === args.clipId);
-                const clips = (selected && isCaption(selected) ? [selected] : textTrack.clips.filter(isCaption)).sort((a, b) => a.start - b.start);
+                // This operation always targets the full generated caption track;
+                // a selected segment is only the user's point of entry to the panel.
+                const clips = textTrack.clips.filter(isCaption).sort((a, b) => a.start - b.start);
                 if (!clips.length) return { action, success: false, message: 'There are no timed captions to translate. Generate captions first.' };
                 const rows = clips.map((clip, index) => {
                     const source = clip.captionTranslation?.source;
@@ -1693,6 +1748,22 @@ export class MediaExecutionEngine {
                 const brief = String(args.brief || '').trim();
                 if (!brief) return { action, success: false, message: 'Tell me what the graphics should say or feel like, and I will design the sequence.' };
 
+                // A reference asset is art direction, never source footage.
+                // Resolve and validate its profile once, then give the same
+                // bounded choices to the AI plan, deterministic composer,
+                // and rendered-result critic.
+                let referenceStyle = null;
+                const hasReference = (st.assets || []).some(isReferenceAsset);
+                if (hasReference) {
+                    try {
+                        const rawProfile = await styleReferenceProfileFor(st, [], job?.signal);
+                        referenceStyle = buildStyleReferencePlan(rawProfile);
+                    } catch (err) {
+                        if (job?.signal?.aborted) throw err;
+                        console.warn('[design_scene] reference style unavailable; continuing with brief-led direction:', err.message);
+                    }
+                }
+
                 // R101 PHASE 1 — the AI decides the structure too (tone, which
                 // beats, how many, in what order), not just the words for a
                 // shape SceneDirector's regex already fixed. It is tried on
@@ -1700,19 +1771,58 @@ export class MediaExecutionEngine {
                 // regex-based reading is the fallback when it is unconfigured
                 // or fails, never a hard dependency.
                 const words = Array.isArray(st.captions) ? st.captions : [];
-                const transcript = words.slice(0, 600).map(w => String(w.word ?? w.text ?? '')).join(' ');
+                const wholeVideo = args.wholeVideo === true || args.whole_video === true;
+                const timelineWords = wholeVideo
+                    ? (deriveTimelineTranscript(st.tracks || [], words) || words)
+                        .filter(w => w && Number.isFinite(Number(w.start)) && Number.isFinite(Number(w.end)) && Number(w.end) >= Number(w.start))
+                        .slice(0, 800)
+                        .map(w => ({ word: String(w.word ?? w.text ?? '').slice(0, 80), start: Number(w.start), end: Number(w.end) }))
+                        .filter(w => w.word)
+                    : [];
+                const transcriptWords = timelineWords.length ? timelineWords : words;
+                const transcript = transcriptWords.slice(0, 600).map(w => String(w.word ?? w.text ?? '')).join(' ').slice(0, 3000);
+                const timelineEnd = Math.max(
+                    Number(st.duration) || 0,
+                    ...((st.tracks || []).filter(t => t.type === 'video').flatMap(t => t.clips || [])
+                        .map(clip => (Number(clip.start) || 0) + (Number(clip.duration) || 0)))
+                );
                 let plan = null;
+                let usedAiPlan = false;
                 try {
                     const res = await authFetch('/api/motion/scene-plan', {
                         method: 'POST',
-                        body: JSON.stringify({ brief: String(args.brief || '').trim(), skillGuidance: String(args.skillGuidance || '').slice(0, 4000), transcript }),
+                        signal: job?.signal,
+                        body: JSON.stringify({
+                            brief,
+                            skillGuidance: String(args.skillGuidance || '').slice(0, 4000),
+                            transcript,
+                            timelineWords: timelineWords.length ? timelineWords : undefined,
+                            timelineAnchored: wholeVideo && timelineWords.length > 0,
+                            referenceStyle,
+                        }),
                     });
                     const data = await res.json().catch(() => ({}));
-                    if (res.ok) plan = data.plan || null;
+                    if (res.ok) {
+                        plan = data.plan || null;
+                        usedAiPlan = Boolean(plan);
+                    }
                 } catch (err) {
                     // No AI decision is not a failure: the rule-based director
                     // decides tone and structure from the brief instead.
                     console.warn('[design_scene] AI structure/words unavailable, using the rule-based director:', err.message);
+                }
+
+                if (wholeVideo && timelineWords.length) {
+                    const anchoredBeats = Array.isArray(plan?.beats)
+                        ? plan.beats.filter(beat => Number.isFinite(Number(beat.timelineStart)) && Number.isFinite(Number(beat.timelineEnd)))
+                        : [];
+                    if (anchoredBeats.length < 2) {
+                        plan = buildTranscriptMotionFallback(timelineWords, referenceStyle);
+                        usedAiPlan = false;
+                    }
+                    if (!plan || !Array.isArray(plan.beats) || plan.beats.length < 2) {
+                        return { action, success: false, message: 'I could not find enough timed speech to build a multi-beat motion sequence, so I left the timeline unchanged.' };
+                    }
                 }
 
                 // R101 PHASE 2 & 3 — "adapt to footage": read the palette and,
@@ -1727,7 +1837,7 @@ export class MediaExecutionEngine {
                 let footageSubject = null;
                 const videoTracks = (st.tracks || []).filter(t => t.type === 'video');
                 const allVideoClips = videoTracks.flatMap(t => t.clips || []);
-                const playheadT = Number(st.currentTime) || 0;
+                const playheadT = wholeVideo ? 0 : (Number(st.currentTime) || 0);
                 const underPlayhead = allVideoClips.find(c => playheadT >= (Number(c.start) || 0) && playheadT < (Number(c.start) || 0) + (Number(c.duration) || 0));
                 const footageClip = underPlayhead || allVideoClips[0] || null;
                 if (footageClip) {
@@ -1748,13 +1858,37 @@ export class MediaExecutionEngine {
                     }
                 }
 
+                const asCompound = args.asCompound ?? args.as_compound ?? false;
                 const result = this._callStore(store, 'designScene', brief, {
                     plan,
+                    ...(wholeVideo ? { start: 0, duration: timelineEnd, wholeVideo: true, timelineAnchored: timelineWords.length > 0 } : {}),
                     palette: footagePalette,
                     subject: footageSubject,
-                    asCompound: !!(args.asCompound ?? args.as_compound),
+                    referenceStyle,
+                    asCompound,
                 });
                 if (!result?.success) return { action, success: false, error: result?.error, message: result?.error };
+
+                // A successful store response is not enough: ROKA promises a
+                // single editable composition for this operation. Confirm the
+                // actual compound clip was committed to the timeline before
+                // returning success, and roll back the just-created history
+                // group if the store ever reports success without placing it.
+                if (asCompound) {
+                    const placedState = useTimelineStore.getState();
+                    const compoundClip = result.compoundClipId
+                        ? (placedState.tracks || []).flatMap(track => track.clips || [])// Placed clips get a placement id; the compound's own id is clipId.
+                            .find(clip => (clip.id === result.compoundClipId || clip.clipId === result.compoundClipId) && clip.isCompound)
+                        : null;
+                    if (!compoundClip || !Array.isArray(compoundClip.compoundLayers) || compoundClip.compoundLayers.length === 0) {
+                        try { placedState.undo?.(); } catch { /* report the failed placement below */ }
+                        return {
+                            action, success: false,
+                            error: 'The motion sequence was composed but did not reach the timeline as an editable compound clip.',
+                            message: 'I built the motion sequence, but could not confirm it on the timeline. I reverted the incomplete placement; nothing was reported as done.',
+                        };
+                    }
+                }
 
                 // Do not leave obvious template copy or a scene that still
                 // fails hard validation on the timeline. `_placeScene` is a
@@ -1770,17 +1904,37 @@ export class MediaExecutionEngine {
                 const beats = result.plan?.beats || [];
                 const left = (Array.isArray(result.issues) ? result.issues : []).filter(i => i.severity !== 'info');
                 let message = `Designed a ${result.plan?.tone || ''} sequence: ${beats.join(', ')}. ${result.plan?.rationale?.slice(0, 2).join(' ') || ''}`.replace(/\s+/g, ' ').trim();
+                if (referenceStyle) message += ' I used the attached reference as a visual guide while keeping the graphics original.';
+                else if (hasReference) message += ' I could not read a reliable style profile from the reference, so I followed your brief and the footage.';
                 if (result.placeholders?.length) {
                     message += ` ${result.placeholders.length} of the layers are placeholders for you to fill in: ${result.placeholders.slice(0, 3).join(', ')}${result.placeholders.length > 3 ? ' and more' : ''}.`;
                 }
                 if (result.fixes?.length) message += ` Adjusted to fit the frame: ${result.fixes[0].message}`;
                 if (left.length) message += ` Worth a look: ${left[0].message}`;
-                message += ' One undo reverts the whole sequence.';
                 const fresh = useTimelineStore.getState();
                 const clipIds = (fresh.tracks || []).flatMap(track => (track.clips || []).map(clip => clip.id)).filter(id => !clipsBefore.has(id));
+                // Critique the rendered composition at representative beat
+                // moments, then apply only bounded geometry/type adjustments
+                // inside the compound clip. Reviewer/network failure never
+                // invalidates the placed scene and is made visible to ROKA.
+                const review = result.compoundClipId ? await reviewDesignedScene({
+                    compoundClipId: result.compoundClipId,
+                    scenePlan: result.scenePlan || plan,
+                    tone: result.plan?.tone,
+                    referenceStyleProfile: referenceStyle,
+                    signal: job?.signal,
+                }) : { status: 'not_reviewed', reason: 'compound_clip_unavailable' };
+                if (review.status === 'reviewed') {
+                    message += ` Visual review: ${review.summary || `score ${review.score}/100`}.`;
+                    if (review.applied?.length) message += ` I made ${review.applied.length} safe layout adjustment(s).`;
+                    else if (review.findings?.length) message += ` Worth reviewing: ${review.findings[0].issue}.`;
+                } else if (result.compoundClipId) {
+                    message += ' Visual review was unavailable in this preview, so check the placed result.';
+                }
+                message += ' One undo reverts the whole sequence.';
                 return {
                     action, success: true, message,
-                    details: { sceneId: result.sceneId, groupId: result.groupId || null, clipCount: result.clipCount, clipIds, beats, tone: result.plan?.tone, placeholders: result.placeholders?.length || 0, usedAiWords: !!plan },
+                    details: { sceneId: result.sceneId, groupId: result.groupId || null, compoundClipId: result.compoundClipId || null, clipCount: result.clipCount, clipIds, beats, tone: result.plan?.tone, placeholders: result.placeholders?.length || 0, usedAiWords: usedAiPlan, usedTranscriptTiming: timelineWords.length > 0, wholeVideo, usedReferenceStyle: !!referenceStyle, visualReview: review },
                 };
             }
 

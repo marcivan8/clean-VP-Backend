@@ -528,8 +528,8 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: 'design_scene',
-        description: 'Design and place an editable multi-layer motion graphics sequence from the user brief. The scene designer chooses the sequence beats, adapts colors and placement to footage when available, and checks layout before placement.',
-        parameters: { type: 'object', properties: { brief: { type: 'string', description: 'What the sequence should communicate and its intended tone.' } }, required: ['brief'] },
+        description: 'Design and place a complete editable motion-graphics sequence from the user brief. Use attached reference media as style guidance only, preserve source footage, adapt composition to the footage, and place the result as editable timeline clips.',
+        parameters: { type: 'object', properties: { brief: { type: 'string', description: 'What the sequence should communicate and its intended tone.' }, as_compound: { type: 'boolean', description: 'Bundle the designed sequence into one draggable compound clip. Defaults to false; bundled text does not export yet.' } }, required: ['brief'] },
     },
     {
         name: 'add_motion_component',

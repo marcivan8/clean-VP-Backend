@@ -80,6 +80,12 @@ export function resolveCaptionArtDirection(cap, context = {}) {
     const emotion = emotionOf(cap, context.visualTone);
     const token = hash(`${context.seed || ''}|${cap?.start || 0}|${cap?.text || cap?.content || ''}`);
     const fonts = FONT_SETS[family] || FONT_SETS.default;
+    // Typography is a project-level voice: do not hash each caption's text or
+    // timestamp into the font choice. That made one generated caption command
+    // switch typefaces from segment to segment. Keep expressive variation in
+    // size, color, placement and motion while selecting one stable font for
+    // the whole project/style combination.
+    const fontToken = hash(`${context.seed || ''}|${family}|caption-font`);
     const colors = PALETTES[family] || PALETTES.default;
     const accent = colors[emotion === 'high' ? 0 : emotion === 'focus' ? 1 : (token % colors.length)];
     const placement = placementFor({ subject: context.subject, emotion, index: context.index || 0, aspectRatio: context.aspectRatio });
@@ -112,7 +118,7 @@ export function resolveCaptionArtDirection(cap, context = {}) {
         ],
     }] : [];
     return {
-        fontFamily: fonts[token % fonts.length],
+        fontFamily: fonts[fontToken % fonts.length],
         fontWeight: emotion === 'high' ? 800 : (family === 'editorial' || family === 'luxury' ? 500 : 650),
         fontSize: emotion === 'high' ? 54 : 48,
         color: family === 'punchy' && emotion === 'neutral' ? '#FFFFFF' : accent,

@@ -117,7 +117,8 @@ function normalizeVisualStyleProfile(raw, { mediaKind, frames, duration }) {
         const weight = [400, 500, 600, 700, 800, 900].includes(Number(value.fontWeight)) ? Number(value.fontWeight) : null;
         const fontFamily = STYLE_FONTS.has(value.fontFamily) ? value.fontFamily : 'unknown';
         const animationIn = STYLE_ANIMATIONS.has(value.animationIn) ? value.animationIn : 'unknown';
-        return { fontFamily, fontWeight: weight, color, accentColor, x, y, animationIn };
+        const animationOut = STYLE_ANIMATIONS.has(value.animationOut) ? value.animationOut : 'unknown';
+        return { fontFamily, fontWeight: weight, color, accentColor, x, y, animationIn, animationOut };
     };
     const sampleTimes = (frames || []).map(frame => Number(frame.timestamp)).filter(Number.isFinite);
     const validSampleTime = time => {
@@ -510,6 +511,7 @@ Also return "visualStyleProfile" describing only the visible editing/design gram
     "fontWeight": 400|500|600|700|800|900|null,
     "textColor": "#RRGGBB or null", "accentColor": "#RRGGBB or null",
     "animationIn": "supported animation id or unknown",
+    "animationOut": "supported animation id or unknown",
     "transitionAfter": "supported transition id or unknown",
     "confidence": 0-1
   }],

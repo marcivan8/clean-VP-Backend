@@ -37,7 +37,7 @@ import { createScene, createGroup, createNode, normalizeScene, sceneContentDurat
 import { auditMotionCraft } from './MotionCraftQA.js';
 import { TEMPLATE_DEFAULTS, TEMPLATE_KINDS, templateSize } from './TemplateGraphics.js';
 import { composeMotion, VERBS } from './MotionComposer.js';
-import { LAYER_KINDS } from './MotionSchema.js';
+import { ANIMATION_TYPES, createAnimation, createKeyframe, LAYER_KINDS } from './MotionSchema.js';
 
 /** The kinds of beat a graphic sequence is built from. */
 export const BEAT_KINDS = ['intro', 'point', 'stat', 'quote', 'cta', 'outro'];
@@ -136,6 +136,121 @@ function graphicMotion(beat, duration) {
         beats.push({ verb: exit, at: Math.max(0, duration - exitDuration), duration: exitDuration, energy: energy * 0.58 });
     }
     return composeMotion({ beats }, { duration, kind: LAYER_KINDS.SHAPE }).animations;
+}
+
+const REFERENCE_MOTION_VERBS = Object.freeze({
+    fade: 'fade-in', 'slide-up': 'rise-in', 'slide-down': 'drop-in',
+    pop: 'pop-in', 'scale-reveal': 'zoom-in', 'blur-reveal': 'blur-in',
+    'glow-reveal': 'fade-in', typewriter: 'typewriter',
+});
+const REFERENCE_EXIT_VERBS = Object.freeze({
+    fade: 'fade-out', 'slide-up': 'fly-out', 'slide-down': 'sink-out',
+    pop: 'shrink-out', 'scale-reveal': 'shrink-out', 'blur-reveal': 'blur-out',
+    'glow-reveal': 'fade-out', typewriter: 'fade-out',
+});
+
+function referenceCueFor(beat, progress, referenceStyle) {
+    const roles = beat.kind === 'intro' ? ['hook', 'title', 'graphic']
+        : ['cta', 'outro'].includes(beat.kind) ? ['title', 'graphic', 'transition']
+            : ['stat', 'quote'].includes(beat.kind) ? ['graphic', 'title', 'caption']
+                : ['graphic', 'title', 'caption'];
+    const motionCue = (Array.isArray(referenceStyle?.motionCues) ? referenceStyle.motionCues : [])
+        .filter(cue => roles.includes(cue.role) && Number(cue.confidence) >= 0.55
+            && progress >= Number(cue.startProgress || 0) - 0.08
+            && progress <= Number(cue.endProgress ?? 1) + 0.08)
+        .sort((a, b) => roles.indexOf(a.role) - roles.indexOf(b.role)
+            || Math.abs((Number(a.startProgress) + Number(a.endProgress)) / 2 - progress)
+                - Math.abs((Number(b.startProgress) + Number(b.endProgress)) / 2 - progress))[0];
+    if (motionCue) return motionCue;
+
+    // The analyzer also returns frame-level directions when it cannot infer
+    // a continuous motion interval. Convert their observed timestamps into
+    // narrow progress windows so a detected early title does not style every
+    // beat in the new edit.
+    const durationSec = Number(referenceStyle?.durationSec);
+    if (!Number.isFinite(durationSec) || durationSec <= 0) return null;
+    return (Array.isArray(referenceStyle?.sceneDirections) ? referenceStyle.sceneDirections : [])
+        .filter(direction => roles.includes(direction.role) && Number(direction.confidence) >= 0.45
+            && Number.isFinite(Number(direction.time)))
+        .map(direction => ({
+            ...direction,
+            startProgress: Math.max(0, Number(direction.time) / durationSec - 0.06),
+            endProgress: Math.min(1, Number(direction.time) / durationSec + 0.06),
+            to: {
+                ...(Number.isFinite(Number(direction.x)) ? { x: Number(direction.x) } : {}),
+                ...(Number.isFinite(Number(direction.y)) ? { y: Number(direction.y) } : {}),
+            },
+        }))
+        .filter(cue => progress >= cue.startProgress && progress <= cue.endProgress)
+        .sort((a, b) => roles.indexOf(a.role) - roles.indexOf(b.role)
+            || Math.abs((a.startProgress + a.endProgress) / 2 - progress)
+                - Math.abs((b.startProgress + b.endProgress) / 2 - progress))[0] || null;
+}
+
+function referenceMotionFor(beat, cue, referenceStyle) {
+    const textStyle = beat?.kind === 'intro' ? referenceStyle?.titleStyle : referenceStyle?.captionStyle;
+    const animationIn = cue?.animationIn || textStyle?.animationIn;
+    const enter = REFERENCE_MOTION_VERBS[animationIn];
+    const exit = REFERENCE_EXIT_VERBS[cue?.animationOut || textStyle?.animationOut];
+    const authored = beat?.motion && typeof beat.motion === 'object' ? beat.motion : {};
+    if (!enter && !exit && !Object.keys(authored).length) return null;
+    const energy = ({ low: 0.28, medium: 0.42, high: 0.56 })[referenceStyle?.motionEnergy] || num(authored.energy, 0.42);
+    // The scene plan provides narrative emphasis/hold choices; the reference
+    // supplies the observed entrance/exit language. Combine them so either
+    // source can contribute without the AI plan accidentally masking the
+    // reference's motion evidence.
+    return {
+        ...authored,
+        ...(enter ? { enter } : {}),
+        ...(exit ? { exit } : {}),
+        energy: Math.max(0.18, Math.min(0.68, energy)),
+    };
+}
+
+function referencePositionAnimation(cue, duration) {
+    if (!cue || Number(cue.confidence) < 0.55 || !(duration > 0)) return null;
+    const from = cue.from && typeof cue.from === 'object' ? cue.from : null;
+    const to = cue.to && typeof cue.to === 'object' ? cue.to : null;
+    if (!from || !to) return null;
+    const clampDelta = (a, b) => {
+        const start = Number(a);
+        const end = Number(b);
+        return Number.isFinite(start) && Number.isFinite(end)
+            ? Math.max(-60, Math.min(60, start - end)) : null;
+    };
+    const dx = clampDelta(from.x, to.x);
+    const dy = clampDelta(from.y, to.y);
+    if ((dx == null || Math.abs(dx) < 2) && (dy == null || Math.abs(dy) < 2)) return null;
+    const offset = {};
+    if (dx != null && Math.abs(dx) >= 2) offset.x = dx;
+    if (dy != null && Math.abs(dy) >= 2) offset.y = dy;
+    const fromScale = Number(from.scale);
+    const toScale = Number(to.scale);
+    if (Number.isFinite(fromScale) && Number.isFinite(toScale) && toScale > 0) {
+        const ratio = Math.max(0.75, Math.min(1.25, fromScale / toScale));
+        if (Math.abs(ratio - 1) >= 0.03) offset.scale = ratio;
+    }
+    if (Object.keys(offset).length === 0) return null;
+    const moveDuration = Math.max(0.18, Math.min(duration * 0.72, duration - 0.04));
+    if (!(moveDuration > 0)) return null;
+    const settle = Math.min(moveDuration, Math.max(0.12, moveDuration * 0.18));
+    return createAnimation({
+        type: ANIMATION_TYPES.TRANSLATE,
+        startTime: 0,
+        duration: moveDuration,
+        easing: 'easeInOutCubic',
+        presetId: 'reference-position-travel',
+        keyframes: [
+            createKeyframe(0, offset),
+            createKeyframe(settle, offset),
+            createKeyframe(moveDuration, { x: 0, y: 0, scale: 1 }),
+        ],
+    });
+}
+
+function referenceAnchor(cue, fallback) {
+    const y = Number(cue?.to?.y);
+    return Number.isFinite(y) ? (y < 38 ? 'top' : y > 62 ? 'bottom' : 'centre') : fallback;
 }
 
 function cleanBackground(raw, palette) {
@@ -294,8 +409,11 @@ export function planFromBrief(brief, opts = {}) {
     // Tone resolution, most specific wins: an explicit opts.tone (the editor
     // picked one), then the AI's own read of the brief (plan.tone, cleaned
     // server-side against this same TONES table), then the regex fallback.
+    const explicitTone = TONE_KEYS.some(key => TONES[key].match.test(text));
+    const referenceToneKey = ({ cinematic: 'premium', technology: 'technology', editorial: 'editorial', warm: 'warm', viral: 'viral' })[opts.referenceStyle?.visualTone];
     const tone = (opts.tone && TONES[opts.tone]) ? TONES[opts.tone]
         : (plan?.tone && TONES[plan.tone]) ? TONES[plan.tone]
+        : (!explicitTone && referenceToneKey && TONES[referenceToneKey]) ? TONES[referenceToneKey]
         : toneFromBrief(text);
     const rationale = [];
     const beats = [];
@@ -346,6 +464,9 @@ export function planFromBrief(brief, opts = {}) {
                 // `visual` is a checked component/preset choice consumed by
                 // the composer below.
                 direction: typeof b?.direction === 'string' ? b.direction.trim().slice(0, 180) || null : null,
+                evidence: typeof b?.evidence === 'string' ? b.evidence.trim().slice(0, 180) || null : null,
+                timelineStart: Number.isFinite(Number(b?.timelineStart)) ? Number(b.timelineStart) : null,
+                timelineEnd: Number.isFinite(Number(b?.timelineEnd)) ? Number(b.timelineEnd) : null,
                 visual: visualForBeat({ kind, visual: b?.visual }),
                 // R101 — an AI-suggested motion for this one beat (verbs from
                 // MotionComposer's vocabulary), validated field-by-field
@@ -578,6 +699,16 @@ export function composeSceneFromBrief(brief, opts = {}) {
 
     const subject = opts.subject || subjectFromClips(opts.clips);
     const placement = placementAvoiding(subject, frame, opts.safeZone || null);
+    const referenceTitleStyle = opts.referenceStyle?.titleStyle || null;
+    const referenceTitleComponent = opts.titleComponent || opts.referenceStyle?.titleComponent;
+    const referenceTitlePreset = opts.titlePreset || opts.referenceStyle?.titlePreset;
+    // Reference placement is a useful default only when footage analysis has
+    // not found a subject to protect. A tracked face always wins.
+    if (!subject && Number.isFinite(Number(referenceTitleStyle?.x))) placement.x = Math.max(12, Math.min(88, Number(referenceTitleStyle.x)));
+    if (!subject && Number.isFinite(Number(referenceTitleStyle?.y))) {
+        const refY = Number(referenceTitleStyle.y);
+        placement.anchor = refY < 38 ? 'top' : refY > 62 ? 'bottom' : 'centre';
+    }
 
     // Share the time out by beat weight, inside the pacing's comfortable range.
     const [minBeat, maxBeat] = PACING_SECONDS[plan.pacing] || PACING_SECONDS.measured;
@@ -593,14 +724,21 @@ export function composeSceneFromBrief(brief, opts = {}) {
     // it belongs to the footage it sits on — while the tone's palette wins
     // wherever the suggestion would be illegible, or so close to the text
     // colour that the accent stops reading as an accent.
-    const suggested = opts.palette
-        ? { text: opts.palette.text, sub: opts.palette.sub, accent: opts.palette.accent || opts.palette.primary }
-        : null;
+    const referenceStyle = opts.referenceStyle || null;
+    const suggested = {
+        ...(opts.palette || {}),
+        ...(referenceStyle?.textColor ? { text: referenceStyle.textColor } : {}),
+        ...(referenceStyle?.titleStyle?.color ? { text: referenceStyle.titleStyle.color } : {}),
+        ...(referenceStyle?.colorPalette?.[1] ? { sub: referenceStyle.colorPalette[1] } : {}),
+        ...(referenceStyle?.accent ? { accent: referenceStyle.accent } : {}),
+    };
     const palette = harmonisePalette(suggested, plan.tone.palette);
 
     const placeholders = [];
     const groups = [];
     let cursor = 0;
+    const timelineAnchored = opts.timelineAnchored === true && asked > 0;
+    const timelineOrigin = Math.max(0, num(opts.start, 0));
     // R101 — a beat kind that repeats within one sequence (several "point"
     // beats, say) cycles through whatever presets its tone names for that
     // kind, so three benefits do not paste the same look three times. A
@@ -609,37 +747,67 @@ export function composeSceneFromBrief(brief, opts = {}) {
     const kindOccurrence = {};
     plan.beats.forEach((beat, i) => {
         const share = (weights[i] / totalWeight) * total;
-        const duration = round(asked > 0 ? share : Math.min(maxBeat * 1.6, Math.max(minBeat * 0.8, share)));
+        const remaining = Math.max(0.5, total - cursor);
+        const evidenceStart = Number(beat.timelineStart) - timelineOrigin;
+        const evidenceEnd = Number(beat.timelineEnd) - timelineOrigin;
+        const hasEvidenceTiming = timelineAnchored && beat.timelineStart != null && beat.timelineEnd != null
+            && Number.isFinite(evidenceStart) && Number.isFinite(evidenceEnd) && evidenceEnd >= evidenceStart;
+        const distributedStart = timelineAnchored ? (total * i / plan.beats.length) : cursor;
+        const beatStart = round(Math.min(Math.max(cursor, hasEvidenceTiming ? Math.max(0, evidenceStart - 0.35) : distributedStart), Math.max(0, total - 0.5)));
+        const nextBeat = plan.beats[i + 1];
+        const nextEvidenceStart = Number(nextBeat?.timelineStart) - timelineOrigin;
+        const nextDistributedStart = total * (i + 1) / plan.beats.length;
+        const nextStart = timelineAnchored
+            ? Math.max(beatStart + 0.5, nextBeat?.timelineStart != null && Number.isFinite(nextEvidenceStart) ? Math.max(0, nextEvidenceStart - 0.35) : nextDistributedStart)
+            : total;
+        const evidenceSpan = hasEvidenceTiming ? Math.max(0, evidenceEnd - evidenceStart) : 0;
+        const desiredDuration = timelineAnchored
+            ? Math.min(6.5, Math.max(2.6, evidenceSpan + 1.25))
+            : round(asked > 0 ? share : Math.min(maxBeat * 1.6, Math.max(minBeat * 0.8, share)));
+        const duration = round(Math.max(0.5, Math.min(desiredDuration, remaining, total - beatStart, nextStart - beatStart - (timelineAnchored ? 0.2 : 0))));
         const defaultSpec = BEAT_COMPONENT[beat.kind] || BEAT_COMPONENT.point;
+        const roleTextStyle = beat.kind === 'intro' ? opts.referenceStyle?.titleStyle : opts.referenceStyle?.captionStyle;
         const directedVisual = visualForBeat(beat);
         const referenceTitle = beat.kind === 'intro'
-            && opts.titleComponent && opts.titlePreset
-            && LOOKS[opts.titleComponent]?.[opts.titlePreset];
+            && referenceTitleComponent && referenceTitlePreset
+            && LOOKS[referenceTitleComponent]?.[referenceTitlePreset];
         const spec = directedVisual
             ? { ...defaultSpec, component: directedVisual.component }
-            : referenceTitle ? { ...defaultSpec, component: opts.titleComponent } : defaultSpec;
-        const presetSpec = directedVisual?.preset || (referenceTitle ? opts.titlePreset : plan.tone.presets[beat.kind]);
+            : referenceTitle ? { ...defaultSpec, component: referenceTitleComponent } : defaultSpec;
+        const presetSpec = directedVisual?.preset || (referenceTitle ? referenceTitlePreset : plan.tone.presets[beat.kind]);
         const occurrence = kindOccurrence[beat.kind] || 0;
         kindOccurrence[beat.kind] = occurrence + 1;
         const preset = Array.isArray(presetSpec) && presetSpec.length
             ? presetSpec[occurrence % presetSpec.length]
             : (presetSpec || Object.keys(LOOKS[spec.component] || {})[0]);
         const text = beat.text || placeholderFor(beat, i + 1);
+        const progress = total > 0 ? (beatStart + duration / 2) / total : 0;
+        const referenceCue = referenceCueFor(beat, progress, opts.referenceStyle);
+        const referenceMotion = referenceMotionFor(beat, referenceCue, opts.referenceStyle);
+        const referenceX = referenceCue?.to?.x ?? roleTextStyle?.x;
+        const referenceY = referenceCue?.to?.y ?? roleTextStyle?.y;
+        const beatX = !subject && Number.isFinite(Number(referenceX))
+            ? Math.max(12, Math.min(88, Number(referenceX))) : placement.x;
+        const beatAnchor = !subject ? referenceAnchor({ to: { y: referenceY } }, placement.anchor) : placement.anchor;
         if (!beat.text && !beat.graphic && beat.kind !== 'stat') placeholders.push(text);
 
         const params = {
             duration,
-            x: placement.x,
-            anchor: placement.anchor,
+            x: beatX,
+            anchor: beatAnchor,
             backdrop: wantsBackdrop && beat.kind === 'intro',
             color: palette.text,
             subColor: palette.sub,
             accentColor: palette.accent,
+            ...((referenceCue?.fontFamily || roleTextStyle?.fontFamily || referenceTitleStyle?.fontFamily) ? { fontFamily: referenceCue?.fontFamily || roleTextStyle?.fontFamily || referenceTitleStyle.fontFamily } : {}),
+            ...((referenceCue?.fontWeight || roleTextStyle?.fontWeight || referenceTitleStyle?.fontWeight) ? { fontWeight: referenceCue?.fontWeight || roleTextStyle?.fontWeight || referenceTitleStyle.fontWeight } : {}),
+            ...((referenceCue?.color || roleTextStyle?.color) ? { color: referenceCue?.color || roleTextStyle.color } : {}),
+            ...((referenceCue?.accentColor || roleTextStyle?.accentColor) ? { accentColor: referenceCue?.accentColor || roleTextStyle.accentColor } : {}),
             // R101 — a per-beat motion suggestion (from an AI-decided plan)
             // overrides the look's own verbs; resolveLook validates it and
             // falls back field-by-field, so an absent or invalid value never
             // loses the look's own motion.
-            ...(beat.motion ? { motion: beat.motion } : {}),
+            ...(referenceMotion ? { motion: referenceMotion } : {}),
         };
         if (beat.kind === 'stat') {
             params.value = beat.value || '+00%';
@@ -657,20 +825,22 @@ export function composeSceneFromBrief(brief, opts = {}) {
             // own text hierarchy replaces the generic title treatment so we
             // do not stack a second oversized headline over the graphic.
             const naturalSize = templateSize(beat.graphic.kind, beat.graphic.params);
-            const horizontalRoom = Math.max(0, Math.min(placement.x - 8, 92 - placement.x)) * 2;
+            const horizontalRoom = Math.max(0, Math.min(beatX - 8, 92 - beatX)) * 2;
             const maxWidth = frame.w * Math.min(0.84, horizontalRoom / 100);
             const maxHeight = frame.h * 0.42;
             const scale = Math.max(0.18, Math.min(2.4, maxWidth / naturalSize.w, maxHeight / naturalSize.h));
             const size = { w: naturalSize.w, h: naturalSize.h };
-            const y = placement.anchor === 'top' ? 34 : placement.anchor === 'bottom' ? 66 : 50;
+            const cueY = Number(referenceY);
+            const y = Number.isFinite(cueY) && !subject ? Math.max(12, Math.min(88, cueY))
+                : beatAnchor === 'top' ? 34 : beatAnchor === 'bottom' ? 66 : 50;
             const graphicNode = createNode(NODE_TYPES.SHAPE, {
                 name: `${beat.kind} · ${beat.graphic.kind}`,
                 start: 0,
                 duration,
-                transform: { x: placement.x, y, scale },
+                transform: { x: beatX, y, scale: Number.isFinite(Number(referenceCue?.to?.scale)) && !subject ? Number(referenceCue.to.scale) : scale },
                 size,
                 template: { kind: beat.graphic.kind, params: { ...beat.graphic.params } },
-                animations: graphicMotion(beat, duration),
+                animations: graphicMotion(referenceMotion ? { ...beat, motion: referenceMotion } : beat, duration),
                 origin: { role: 'planned-graphic', beat: beat.kind, template: beat.graphic.kind },
             });
             innerChildren = [graphicNode];
@@ -750,7 +920,7 @@ export function composeSceneFromBrief(brief, opts = {}) {
                 name: `${beat.kind} Vector Accent`,
                 start: 0.1,
                 duration: Math.max(0.4, duration - 0.2),
-                transform: { x: placement.x, y: placement.anchor === 'top' ? 26 : 74, scale: 1 },
+                transform: { x: beatX, y: beatAnchor === 'top' ? 26 : 74, scale: 1 },
                 template: {
                     kind: String(beat.vector.kind || 'circle-callout'),
                     params: {
@@ -916,8 +1086,11 @@ export function composeSceneFromBrief(brief, opts = {}) {
         groups.push(createGroup({
             name: `${i + 1}. ${beat.kind}`,
             transform: { x: 0, y: 0 },
-            start: round(cursor),
+            start: beatStart,
             duration,
+            // Apply one reference-derived move to the beat group so its title,
+            // supporting copy and graphics travel together as one composition.
+            animations: [referencePositionAnimation(referenceCue, duration)].filter(Boolean),
             children: innerChildren,
             // A beat arrives as one move: its layers stagger inside it.
             motion: { stagger: plan.pacing === 'rapid' ? 0.08 : 0.12, order: 'forward' },
@@ -928,14 +1101,14 @@ export function composeSceneFromBrief(brief, opts = {}) {
                 preset: beat.graphic ? beat.graphic.kind : preset,
             },
         }));
-        cursor = round(cursor + duration);
+        cursor = round(Math.max(cursor, beatStart + duration));
     });
 
     if (groups.length === 0) return null;
     const background = plan.background ? createNode(NODE_TYPES.SHAPE, {
         name: 'Animated background',
         start: 0,
-        duration: cursor,
+        duration: timelineAnchored ? total : cursor,
         transform: { x: 50, y: 50, scale: 4 },
         size: { w: frame.w, h: frame.h },
         template: { kind: plan.background.kind, params: { ...plan.background.params, w: frame.w, h: frame.h } },
@@ -962,7 +1135,7 @@ export function composeSceneFromBrief(brief, opts = {}) {
     const scene = normalizeScene(createScene({
         name: `Sequence (${plan.tone.label})`,
         frame,
-        duration: sceneContentDuration(groups),
+        duration: timelineAnchored ? total : sceneContentDuration(groups),
         nodes: [...(background ? [background] : []), ...(atmosphereNode ? [atmosphereNode] : []), ...groups],
         meta: {
             director: true,

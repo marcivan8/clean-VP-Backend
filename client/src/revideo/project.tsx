@@ -1,11 +1,12 @@
 /** @jsxImportSource @revideo/2d/lib */
 import { makeProject, DependencyContext } from '@revideo/core';
-import { makeScene2D, Video, Audio, Img, Txt, Node, brightness, contrast, saturate, hue } from '@revideo/2d';
+import { makeScene2D, Video, Audio, Img, Txt, Node } from '@revideo/2d';
 import { waitFor, useScene, all, any, createRef } from '@revideo/core';
 import { clipToMotionLayer } from '../motion/ClipAdapter.js';
 import { resolveMotionAt, sampleKeyframeTrack } from '../motion/MotionResolver.js';
 import { composeAnimatedCrop } from '../motion/CameraMotionCompiler.js';
 import { createRevideoEffectFilters, resolveRevideoPreviewEffects } from './EffectAdapter.js';
+import { createColorGradeShader } from './colorGradeShader.js';
 
 /**
  * PATCH: DependencyContext.collectPromise uses Promise.all in consumePromises(),
@@ -308,7 +309,7 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                     };
 
                     layerRefs[track.id]().add(
-                        <Node ref={wrapperRef}>
+                        <Node ref={wrapperRef} shaders={g ? createColorGradeShader(g) : undefined}>
                             <Video
                                 ref={mediaRef}
                             src={resolvedUrl}
@@ -333,15 +334,7 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                                 ? motionOffsets(motionLayer, playback.time, canvasWidth, canvasHeight).opacity
                                     + evaluateKF(kf.opacity, clipLocalTime(playback.time, clip.start), clip.opacity ?? 1) - (clip.opacity ?? 1)
                                 : evaluateKF(kf.opacity, clipLocalTime(playback.time, clip.start), clip.opacity ?? 1)}
-                            filters={[
-                                ...(g ? [
-                                    brightness((g.brightness ?? 100) / 100),
-                                    contrast((g.contrast ?? 100) / 100),
-                                    saturate((g.saturate ?? 100) / 100),
-                                    hue(g.hueRotate ?? 0),
-                                ] : []),
-                                ...effectFilters,
-                            ]}
+                            filters={effectFilters}
                         />
                         </Node>
                     );
@@ -422,7 +415,7 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                     };
 
                     layerRefs[track.id]().add(
-                        <Node ref={wrapperRef}>
+                        <Node ref={wrapperRef} shaders={g ? createColorGradeShader(g) : undefined}>
                             <Img
                                 ref={mediaRef}
                             src={resolvedUrl}
@@ -448,15 +441,7 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                             scaleY={imageScaleY}
                             rotation={() => motionLayer ? motionOffsets(motionLayer, playback.time, canvasWidth, canvasHeight).rotation : evaluateKF(kf.rotation, clipLocalTime(playback.time, clip.start), clip.rotation || 0)}
                             opacity={() => motionLayer ? motionOffsets(motionLayer, playback.time, canvasWidth, canvasHeight).opacity : evaluateKF(kf.opacity, clipLocalTime(playback.time, clip.start), clip.opacity ?? 1)}
-                            filters={[
-                                ...(g ? [
-                                    brightness((g.brightness ?? 100) / 100),
-                                    contrast((g.contrast ?? 100) / 100),
-                                    saturate((g.saturate ?? 100) / 100),
-                                    hue(g.hueRotate ?? 0),
-                                ] : []),
-                                ...effectFilters,
-                            ]}
+                            filters={effectFilters}
                         />
                         </Node>
                     );
@@ -530,4 +515,8 @@ const timelineScene = makeScene2D('timeline', function* (view) {
 
 export default makeProject({
     scenes: [timelineScene],
+    // Node shaders are gated behind Revideo's experimental feature flag.
+    // Without this, `shaders` props are silently discarded and clip grading
+    // vanishes whenever the Revideo preview replaces the normal player.
+    experimentalFeatures: true,
 });

@@ -64,6 +64,48 @@ export function computeContainFit({
     return IDENTITY; // exact match — fills the frame, no bars
 }
 
+const COLOR_CURVE_SAMPLES = 64;
+const IDENTITY_COLOR_CURVE = Float32Array.from({ length: COLOR_CURVE_SAMPLES }, (_, i) => i / (COLOR_CURVE_SAMPLES - 1));
+
+function sampleColorCurve(points) {
+    if (!Array.isArray(points) || points.length < 2) return new Float32Array(IDENTITY_COLOR_CURVE);
+    const sorted = points
+        .map(point => ({ x: Number(point?.x), y: Number(point?.y) }))
+        .filter(point => Number.isFinite(point.x) && Number.isFinite(point.y))
+        .map(point => ({ x: Math.max(0, Math.min(1, point.x)), y: Math.max(0, Math.min(1, point.y)) }))
+        .sort((a, b) => a.x - b.x);
+    if (sorted.length < 2) return new Float32Array(IDENTITY_COLOR_CURVE);
+
+    const slopes = sorted.slice(0, -1).map((point, i) => {
+        const next = sorted[i + 1];
+        return next.x <= point.x ? 0 : (next.y - point.y) / (next.x - point.x);
+    });
+    const tangents = new Array(sorted.length).fill(0);
+    tangents[0] = slopes[0] || 0;
+    tangents[sorted.length - 1] = slopes[slopes.length - 1] || 0;
+    for (let i = 1; i < sorted.length - 1; i++) {
+        tangents[i] = slopes[i - 1] * slopes[i] <= 0 ? 0 : (slopes[i - 1] + slopes[i]) / 2;
+    }
+
+    const samples = new Float32Array(COLOR_CURVE_SAMPLES);
+    for (let i = 0; i < COLOR_CURVE_SAMPLES; i++) {
+        const x = i / (COLOR_CURVE_SAMPLES - 1);
+        let segment = 0;
+        while (segment < sorted.length - 2 && sorted[segment + 1].x < x) segment++;
+        const p0 = sorted[segment], p1 = sorted[segment + 1];
+        const width = p1.x - p0.x;
+        if (width <= 0) { samples[i] = p0.y; continue; }
+        const t = Math.max(0, Math.min(1, (x - p0.x) / width));
+        const t2 = t * t, t3 = t2 * t;
+        const value = (2 * t3 - 3 * t2 + 1) * p0.y
+            + (t3 - 2 * t2 + t) * width * tangents[segment]
+            + (-2 * t3 + 3 * t2) * p1.y
+            + (t3 - t2) * width * tangents[segment + 1];
+        samples[i] = Math.max(0, Math.min(1, value));
+    }
+    return samples;
+}
+
 const PlaybackState = {
     IDLE: 'IDLE',
     PRELOADING: 'PRELOADING',
@@ -177,7 +219,11 @@ class PlaybackEngine {
             // u_selectiveLum: float[6]
             selectiveHue: new Float32Array(6).fill(0),
             selectiveSat: new Float32Array(6).fill(0),
-            selectiveLum: new Float32Array(6).fill(0)
+            selectiveLum: new Float32Array(6).fill(0),
+            curveMaster: new Float32Array(IDENTITY_COLOR_CURVE),
+            curveRed: new Float32Array(IDENTITY_COLOR_CURVE),
+            curveGreen: new Float32Array(IDENTITY_COLOR_CURVE),
+            curveBlue: new Float32Array(IDENTITY_COLOR_CURVE)
         };
 
         // Initialize Worker
@@ -349,6 +395,10 @@ class PlaybackEngine {
         uniform float u_selHue[6]; // Hue shift per range
         uniform float u_selSat[6]; // Saturation shift per range
         uniform float u_selLum[6]; // Lightness shift per range
+        uniform vec4 u_curveMaster[16];
+        uniform vec4 u_curveRed[16];
+        uniform vec4 u_curveGreen[16];
+        uniform vec4 u_curveBlue[16];
 
         out vec4 outColor;
 
@@ -372,6 +422,13 @@ class PlaybackEngine {
         vec3 hsl2rgb(vec3 c) {
             vec3 rgb = clamp(abs(mod(c.x * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
             return c.z + c.y * (rgb - 0.5) * (1.0 - abs(2.0 * c.z - 1.0));
+        }
+
+        float sampleCurve(float value, vec4 curve[16]) {
+            float position = clamp(value, 0.0, 1.0) * 63.0;
+            int low = int(floor(position));
+            int high = min(low + 1, 63);
+            return mix(curve[low / 4][low % 4], curve[high / 4][high % 4], fract(position));
         }
 
         // --- Main ---
@@ -460,6 +517,12 @@ class PlaybackEngine {
             float gray = dot(rgb, vec3(0.299, 0.587, 0.114));
             rgb = mix(vec3(gray), rgb, u_saturation);
 
+            rgb = vec3(
+                sampleCurve(sampleCurve(rgb.r, u_curveMaster), u_curveRed),
+                sampleCurve(sampleCurve(rgb.g, u_curveMaster), u_curveGreen),
+                sampleCurve(sampleCurve(rgb.b, u_curveMaster), u_curveBlue)
+            );
+
             outColor = vec4(clamp(rgb, 0.0, 1.0), color.a);
         }`;
 
@@ -490,6 +553,10 @@ class PlaybackEngine {
             selHue:     gl.getUniformLocation(this.program, "u_selHue"),
             selSat:     gl.getUniformLocation(this.program, "u_selSat"),
             selLum:     gl.getUniformLocation(this.program, "u_selLum"),
+            curveMaster: gl.getUniformLocation(this.program, "u_curveMaster"),
+            curveRed: gl.getUniformLocation(this.program, "u_curveRed"),
+            curveGreen: gl.getUniformLocation(this.program, "u_curveGreen"),
+            curveBlue: gl.getUniformLocation(this.program, "u_curveBlue"),
             // Virtual-multicam crop uniforms
             cropOffset: gl.getUniformLocation(this.program, "u_cropOffset"),
             cropSize:   gl.getUniformLocation(this.program, "u_cropSize"),
@@ -859,6 +926,12 @@ class PlaybackEngine {
         this.gradingParams.selectiveHue = selHue;
         this.gradingParams.selectiveSat = selSat;
         this.gradingParams.selectiveLum = selLum;
+
+        const curves = params.curves || {};
+        this.gradingParams.curveMaster = sampleColorCurve(curves.master);
+        this.gradingParams.curveRed = sampleColorCurve(curves.red);
+        this.gradingParams.curveGreen = sampleColorCurve(curves.green);
+        this.gradingParams.curveBlue = sampleColorCurve(curves.blue);
 
         // Extended Tone & Balance
         const readClamp = (value, min, max, fallback = 0) => {
@@ -1755,6 +1828,10 @@ class PlaybackEngine {
         gl.uniform1fv(this.loc.selHue, this.gradingParams.selectiveHue);
         gl.uniform1fv(this.loc.selSat, this.gradingParams.selectiveSat);
         gl.uniform1fv(this.loc.selLum, this.gradingParams.selectiveLum);
+        gl.uniform4fv(this.loc.curveMaster, this.gradingParams.curveMaster);
+        gl.uniform4fv(this.loc.curveRed, this.gradingParams.curveRed);
+        gl.uniform4fv(this.loc.curveGreen, this.gradingParams.curveGreen);
+        gl.uniform4fv(this.loc.curveBlue, this.gradingParams.curveBlue);
 
         // Virtual-multicam crop (full frame when cropW=1 cropH=1)
         gl.uniform2f(this.loc.cropOffset, this.cropParams.x, this.cropParams.y);

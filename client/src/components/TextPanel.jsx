@@ -665,8 +665,9 @@ const TextPanel = () => {
         try {
             const freshTrack = useTimelineStore.getState().tracks.find(track => track.type === 'text');
             const freshClips = (freshTrack?.clips || []).filter(isCaptionClip).slice().sort((a, b) => a.start - b.start);
-            const selectedFresh = selectedCaption && freshClips.find(clip => clip.id === selectedCaption.id);
-            const clips = selectedFresh ? [selectedFresh] : freshClips;
+            // Translation is a caption-track operation. Selecting a segment
+            // to open this panel must never narrow the operation to one clip.
+            const clips = freshClips;
             if (!clips.length) return;
             const pending = [];
             const requestIds = new Map();
@@ -682,14 +683,17 @@ const TextPanel = () => {
 
             let received = new Map();
             if (pending.length) {
-                const response = await authFetch('/api/captions/translate', {
-                    method: 'POST',
-                    body: JSON.stringify({ targetLanguage: translationLanguage, captions: pending }),
-                });
-                const data = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(data.message || data.error || t('textPanel.translationFailed'));
-                received = new Map((data.translations || []).map(row => [row.id, row.text]));
-                if (pending.some(row => !String(received.get(row.id) || '').trim())) throw new Error(t('textPanel.translationFailed'));
+                for (let offset = 0; offset < pending.length; offset += 200) {
+                    const batch = pending.slice(offset, offset + 200);
+                    const response = await authFetch('/api/captions/translate', {
+                        method: 'POST',
+                        body: JSON.stringify({ targetLanguage: translationLanguage, captions: batch }),
+                    });
+                    const data = await response.json().catch(() => ({}));
+                    if (!response.ok) throw new Error(data.message || data.error || t('textPanel.translationFailed'));
+                    for (const row of data.translations || []) received.set(row.id, row.text);
+                    if (batch.some(row => !String(received.get(row.id) || '').trim())) throw new Error(t('textPanel.translationFailed'));
+                }
             }
 
             const updates = [];
@@ -723,7 +727,8 @@ const TextPanel = () => {
             if (!updates.length) throw new Error(t('textPanel.translationFailed'));
             const applied = useTimelineStore.getState().applyCaptionTranslations(updates);
             if (!applied) throw new Error(t('textPanel.translationFailed'));
-            setTranslationMessage(t(selectedFresh ? 'textPanel.translationSelectedDone' : 'textPanel.translationDone', {
+            setTranslationMessage(t('textPanel.translationDone', {
+                count: updates.length,
                 language: CAPTION_LANGUAGES.find(([code]) => code === translationLanguage)?.[1] || translationLanguage,
             }));
         } catch (err) {
@@ -873,7 +878,7 @@ const TextPanel = () => {
                 </select>
                 <button type="button" onClick={translateCaptions} disabled={!translationLanguage || timedCaptionClips.length === 0 || translationBusy || scriptImportBusy}
                     style={{ border: 'none', borderRadius: 7, minHeight: 36, padding: '0 13px', background: 'var(--fg)', color: 'var(--bg)', fontFamily: 'var(--f-sans)', fontSize: 11, fontWeight: 700, cursor: translationLanguage && timedCaptionClips.length > 0 && !translationBusy && !scriptImportBusy ? 'pointer' : 'not-allowed', opacity: translationLanguage && timedCaptionClips.length > 0 && !translationBusy && !scriptImportBusy ? 1 : 0.55, whiteSpace: 'nowrap' }}>
-                    {translationBusy ? t('textPanel.translationWorking') : t(selectedCaption ? 'textPanel.translationSelectedAction' : 'textPanel.translationAction')}
+                    {translationBusy ? t('textPanel.translationWorking') : t('textPanel.translationAction')}
                 </button>
                 {hasTranslation && <button type="button" onClick={restoreOriginalCaptions} disabled={translationBusy || scriptImportBusy} title={t('textPanel.translationRestore')}
                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--line)', borderRadius: 7, padding: '0 9px', background: 'transparent', color: 'var(--fg-2)', cursor: 'pointer' }}>

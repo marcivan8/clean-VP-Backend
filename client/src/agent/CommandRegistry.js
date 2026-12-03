@@ -382,7 +382,7 @@ export const COMMANDS = [
         id: 'translate_captions',
         category: 'text',
         label: 'Translate captions',
-        summary: 'Translates the selected caption, or the caption track, while keeping its timing and styling.',
+        summary: 'Translates the whole caption track while keeping its timing and styling.',
         phrases: ['translate captions to', 'translate subtitles to', 'translate this caption to', 'translate selected caption to', 'traduis les sous-titres en', 'traduire les sous-titres en'],
         destructive: false,
         params: [{ name: 'targetLanguage', type: 'text', required: true }],

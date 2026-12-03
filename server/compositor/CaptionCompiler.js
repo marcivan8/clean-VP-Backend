@@ -75,6 +75,26 @@ function parseColor(value) {
     return { hex: '0x000000', alpha: 1 };
 }
 
+/** FFmpeg drawtext's rectangular background equivalent for fallback renders. */
+function captionBoxOptions(style, fontSize) {
+    const raw = String(style?.backgroundColor || '').trim();
+    if (!raw) return '';
+    const color = parseColor(raw);
+    const opacity = Math.max(0, Math.min(100, Number(style.backgroundOpacity ?? 100))) / 100;
+    const alpha = Math.max(0, Math.min(1, color.alpha * opacity));
+    const legacy = Number(style.backgroundPadding);
+    const paddingX = Math.max(0, Number.isFinite(Number(style.backgroundPaddingX))
+        ? Number(style.backgroundPaddingX)
+        : (Number.isFinite(legacy) && legacy > 0 ? legacy : 0.16));
+    const paddingY = Math.max(0, Number.isFinite(Number(style.backgroundPaddingY))
+        ? Number(style.backgroundPaddingY)
+        : (Number.isFinite(legacy) && legacy > 0 ? legacy * 0.55 : 0.08));
+    // drawtext exposes one box border width rather than the independently
+    // adjustable horizontal/vertical padding used by the raster renderer.
+    const padding = Math.max(0, Math.round(Math.max(paddingX, paddingY) * fontSize));
+    return `:box=1:boxcolor=${color.hex}@${alpha.toFixed(3)}:boxborderw=${padding}`;
+}
+
 /** Text file path for one (clip, segment) pair — collisions would silently swap captions. */
 function segmentTextPath(tmpDir, clipId, segIdx) {
     return path.join(tmpDir, `capprog-${clipId}-${segIdx}.txt`);
@@ -188,10 +208,11 @@ function compileCaptionEntry(entry, ctx) {
         // 3. Main text, with the REAL stroke (borderw is static — style packs
         //    don't animate stroke width — matching how STEP 4 already renders it).
         const strokePart = strokeColor ? `:borderw=${strokeWidth}:bordercolor=${strokeColor.hex}` : '';
+        const boxPart = captionBoxOptions(entry.style, Number(entry.style.fontSize) || 48);
         filters.push(
             `drawtext=fontfile='${escapedFont}':textfile='${escapedText}'` +
             `:fontsize='${scaleExpr}':fontcolor=${mainColor.hex}` +
-            `:x='${xExpr}':y='${yExpr}'` + strokePart +
+            `:x='${xExpr}':y='${yExpr}'` + boxPart + strokePart +
             `:alpha='${alphaExpr}':enable='${enable}'`
         );
     });

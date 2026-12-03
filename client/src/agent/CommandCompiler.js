@@ -22,6 +22,7 @@
 // that turns one into clip-field updates); no store, no async, consistent
 // with this file's own "Pure & Synchronous" constraint above.
 import { packById, captionPackUpdates } from '../components/Assistant/captionStylePacks.js';
+import { extractCaptionTargetLanguage } from './captionTargetLanguage.js';
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // §1  TYPES & CONSTANTS
@@ -558,13 +559,22 @@ function compileColorGrade(step, ctx) {
 }
 
 function compileAutoCaptions(step, ctx) {
+    // Keep the requested output language attached even when a planner emits
+    // camelCase constraints, or omits the normalized step field altogether.
+    // The original prompt is the last-resort source of truth for direct chat
+    // commands such as "add captions in English".
+    const targetLanguage = step.target_language
+        || step.targetLanguage
+        || ctx.intent?.constraints?.targetLanguage
+        || ctx.intent?.constraints?.target_language
+        || extractCaptionTargetLanguage(ctx.intent?.originalPrompt);
     return ok(step.step_id, [
         cmd(ENGINE.API, 'autoCaptions', {
             endpoint: '/api/captions/generate',
             method: 'POST',
             payload: {
                 filename: '$uploaded_file', language: step.language || 'auto', style: step.style || 'default',
-                ...(step.target_language ? { targetLanguage: step.target_language } : {}),
+                ...(targetLanguage ? { targetLanguage } : {}),
                 ...(step.scope === 'range' ? { scope: 'range', rangeStart: step.range_start, rangeEnd: step.range_end } : {}),
                 ...(step.scope === 'clip' && step.clip_id ? { scope: 'clip', clipId: step.clip_id } : {}),
             },
@@ -1344,6 +1354,7 @@ export class CommandCompiler {
         const ctx = Object.freeze({
             state: stateSnapshot,
             mediaMetadata,
+            intent: plan.intent || null,
             computedValues: {},
         });
 

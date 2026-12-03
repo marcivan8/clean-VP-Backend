@@ -1044,7 +1044,7 @@
       "category": "text",
       "registryDeclared": true,
       "label": "Translate captions",
-      "summary": "Translates the selected caption, or the caption track, while keeping its timing and styling.",
+      "summary": "Translates the whole caption track while keeping its timing and styling.",
       "requires": [
         "captionClips"
       ],

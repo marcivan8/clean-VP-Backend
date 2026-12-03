@@ -102,7 +102,9 @@ const source = fs.readFileSync(new URL('../client/src/engine/PlaybackEngine.js',
 const gradingMethodStart = source.indexOf('    setGrading(params) {');
 const gradingMethodEnd = source.indexOf('    // Deprecated but compatible', gradingMethodStart);
 const gradingMethodSource = source.slice(gradingMethodStart, gradingMethodEnd).trim();
-const setGrading = new Function(`return ({ ${gradingMethodSource} }).setGrading`)();
+// setGrading samples curves through a module-level helper, so load both.
+const curveHelperSource = source.slice(source.indexOf('const COLOR_CURVE_SAMPLES'), source.indexOf('const PlaybackState'));
+const setGrading = new Function(`${curveHelperSource}\nreturn ({ ${gradingMethodSource} }).setGrading`)();
 const gradingProbe = { gradingParams: { selectiveHue: [], selectiveSat: [], selectiveLum: [] } };
 setGrading.call(gradingProbe, { brightness: 0, contrast: 0, saturate: 0, hueRotate: 0,
   selective: { reds: { hue: 0, sat: 0, lum: 0 }, blues: { hue: 180, sat: -50, lum: 25 } } });

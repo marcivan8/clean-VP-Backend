@@ -370,7 +370,8 @@ function resolveLook(componentId, presetId, params = {}) {
         ? { ...look.motion, anticipate: (Number(look.motion.energy) || 0) >= 0.7 }
         : look.motion;
     const motion = params.motion ? cleanMotionOverride(params.motion, base) : base;
-    return { ...look, palette, fonts, accent: params.accent || look.accent, motion };
+    const fontWeight = [400, 500, 600, 700, 800, 900].includes(Number(params.fontWeight)) ? Number(params.fontWeight) : null;
+    return { ...look, palette, fonts, ...(fontWeight ? { fontWeight } : {}), accent: params.accent || look.accent, motion };
 }
 
 /**
@@ -467,7 +468,7 @@ function textNode(item, { role, look, colour, duration, index, align, origin, x 
         style: {
             fontFamily: item.fontFamily,
             fontSize: item.fontSize,
-            fontWeight: item.fontWeight ?? roleStyle.fontWeight ?? 700,
+            fontWeight: item.fontWeight ?? (role === 'display' && look.fontWeight) ?? roleStyle.fontWeight ?? 700,
             // Carried explicitly: the validator measures this text again, and
             // without the same line height it computes a taller box than the
             // layout did and reports a safe-area breach that is not real.
@@ -555,7 +556,7 @@ function composeTitleSequence(params, ctx) {
     const title = String(params.title || params.headline || params.text || 'THE HEADLINE');
     const items = [];
     if (params.kicker) items.push({ key: 'kicker', role: 'kicker', text: String(params.kicker), fontFamily: look.fonts.kicker, maxWidthFrac: measureFor('kicker', frame), maxLines: 1 });
-    items.push({ key: 'title', role: 'display', text: title, fontFamily: look.fonts.display, fontWeight: 800, fontSize: params.fontSize, maxWidthFrac: measureFor('display', frame), maxLines: MAX_LINES.display });
+    items.push({ key: 'title', role: 'display', text: title, fontFamily: look.fonts.display, fontWeight: params.fontWeight ?? 800, fontSize: params.fontSize, maxWidthFrac: measureFor('display', frame), maxLines: MAX_LINES.display });
     if (params.subtitle || params.sub) items.push({ key: 'subtitle', role: 'subtitle', text: String(params.subtitle || params.sub), fontFamily: look.fonts.subtitle, maxWidthFrac: measureFor('subtitle', frame), maxLines: MAX_LINES.subtitle });
 
     const block = layoutStack({ frame, rect, items, anchor: params.anchor || 'centre', maxWidthFrac: measureFor('display', frame) });
@@ -599,7 +600,7 @@ function composeKineticTitle(params, ctx) {
     const kicker = params.kicker || params.lead || (userHeadline ? null : 'HOW TO');
     const items = [];
     if (kicker) items.push({ key: 'kicker', role: 'kicker', text: String(kicker), fontFamily: look.fonts.kicker, maxWidthFrac: measureFor('kicker', frame), maxLines: 1 });
-    items.push({ key: 'headline', role: 'display', text: headline, fontFamily: look.fonts.display, fontWeight: 900, fontSize: params.fontSize, maxWidthFrac: measureFor('display', frame), maxLines: MAX_LINES.display });
+    items.push({ key: 'headline', role: 'display', text: headline, fontFamily: look.fonts.display, fontWeight: params.fontWeight ?? 900, fontSize: params.fontSize, maxWidthFrac: measureFor('display', frame), maxLines: MAX_LINES.display });
 
     const block = layoutStack({ frame, rect, items, anchor: params.anchor || 'centre', maxWidthFrac: measureFor('display', frame), gapRatio: 0.3 });
     const placed = Object.fromEntries(block.items.map(i => [i.key, i]));

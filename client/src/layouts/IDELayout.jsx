@@ -581,14 +581,37 @@ const IDELayout = ({ mode = 'editor' }) => {
     // `_lutId`/`_lutName`/`_manuallyAdjusted` are bookkeeping, not grade, so
     // they are not part of the comparison — otherwise a clip a LUT merely
     // TOUCHED would read as adjusted forever.
-    const GRADING_NEUTRAL = { brightness: 100, contrast: 100, saturate: 100, hueRotate: 0 };
-    const gradingIsDefault = Object.entries(GRADING_NEUTRAL)
-        .every(([k, v]) => (activeClip?.grading?.[k] ?? v) === v);
+    const GRADING_NEUTRAL = {
+        brightness: 100, contrast: 100, saturate: 100, hueRotate: 0,
+        temperature: 0, tint: 0, exposure: 0, highlights: 0, shadows: 0, vibrance: 0,
+    };
+    const GRADING_RESET = {
+        ...GRADING_NEUTRAL,
+        selective: Object.fromEntries(['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas']
+            .map(range => [range, { hue: 0, sat: 0, lum: 0 }])),
+        wheels: Object.fromEntries(['lift', 'gamma', 'gain', 'offset']
+            .map(wheel => [wheel, { x: 0, y: 0, level: 0 }])),
+        curves: Object.fromEntries(['master', 'red', 'green', 'blue']
+            .map(channel => [channel, [{ x: 0, y: 0 }, { x: 1, y: 1 }]])),
+    };
+    const activeGrade = activeClip?.grading || {};
+    const isIdentityCurve = points => !Array.isArray(points) || (points.length === 2
+        && Number(points[0]?.x) === 0 && Number(points[0]?.y) === 0
+        && Number(points[1]?.x) === 1 && Number(points[1]?.y) === 1);
+    const isNeutralWheel = wheel => !wheel || ['x', 'y', 'level'].every(key => Number(wheel[key] || 0) === 0);
+    const gradingIsDefault = Object.entries(GRADING_NEUTRAL).every(([key, value]) => Number(
+        key === 'saturate' ? (activeGrade.saturate ?? activeGrade.saturation ?? value) : (activeGrade[key] ?? value)
+    ) === value)
+        && ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'].every(range =>
+            [['hue', 'h'], ['sat', 's'], ['lum', 'l']].every(([key, alias]) =>
+                Number(activeGrade.selective?.[range]?.[key] ?? activeGrade.selective?.[range]?.[alias] ?? 0) === 0))
+        && ['lift', 'gamma', 'gain', 'offset'].every(key => isNeutralWheel(activeGrade.wheels?.[key]))
+        && ['master', 'red', 'green', 'blue'].every(key => isIdentityCurve(activeGrade.curves?.[key]));
 
     const handleGradingReset = () => {
         if (!activeClip || !activeTrackId) return;
         updateClip(activeTrackId, activeClip.id, {
-            grading: { ...GRADING_NEUTRAL },
+            grading: GRADING_RESET,
             filter: 'none',
         });
     };
@@ -1087,14 +1110,8 @@ const IDELayout = ({ mode = 'editor' }) => {
         }
     };
 
-    // Writes grading.selective for the active clip. Nothing in this component
-    // calls it yet: the per-range colour picker was never wired up. It is kept
-    // because the RENDER half is live (Player/VideoPlayer.jsx forwards
-    // activeClip.grading.selective, and PlaybackEngine holds selectiveHue/Sat/Lum
-    // uniforms for it), so this is the missing writer for a real feature rather
-    // than dead code, and scripts/test_lut_export.js pins the _manuallyAdjusted
-    // protection it applies.
-    // eslint-disable-next-line no-unused-vars
+    // Per-range selective grading writes through the same clip grading state
+    // consumed by the realtime player and the export compiler.
     const handleSelectiveGradingChange = (range, key, value) => {
         if (!activeClip || !activeTrackId) return;
         const currentGrading = activeClip.grading || {};
