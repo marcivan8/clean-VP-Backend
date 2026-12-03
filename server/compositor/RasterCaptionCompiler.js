@@ -47,6 +47,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const {
     buildPiecewiseExpr, decimate, isAnimated, MAX_GEOMETRY_SAMPLES,
 } = require('./CompositorCompiler.js');
@@ -703,7 +704,10 @@ function prepareRasterCaptions(entries, opts) {
     const aliasByPath = new Map();
     const aliasFor = (fontPath) => {
         if (aliasByPath.has(fontPath)) return aliasByPath.get(fontPath);
-        const alias = `VibedRaster${aliasByPath.size}`;
+        // GlobalFonts lasts as long as the worker process, so the alias must
+        // belong to this file: a per-call counter handed a later export (or a
+        // second call in this one) whichever font first took the name.
+        const alias = `VibedRaster_${crypto.createHash('sha1').update(fontPath).digest('hex').slice(0, 12)}`;
         if (!Canvas.GlobalFonts.registerFromPath(fontPath, alias)) {
             throw new Error(`font could not be loaded: ${path.basename(fontPath)}`);
         }

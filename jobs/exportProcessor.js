@@ -4956,6 +4956,120 @@ module.exports = async function processExportJob(job) {
                 }
             }
 
+            // Text background controls (independent X/Y padding and rounded
+            // corners) cannot be represented by FFmpeg drawtext's `box`.
+            // Captions normally arrive through captionProgram and are already
+            // rasterized, but that program can be unavailable/disabled on a
+            // worker. Keep the saved background settings in that static path
+            // by rasterizing those clips with the same renderer before the
+            // plain drawtext loop. Only claim a clip when its image was
+            // actually prepared; failed entries still take the visible text
+            // fallback below.
+            if (process.env.RASTER_CAPTIONS_DISABLED !== '1') {
+                try {
+                    const fallbackBackgroundEntries = [];
+                    for (const track of textTracks) {
+                        for (const clip of track.clips) {
+                            if (!clip?.backgroundColor || programClipIds.has(clip.id)
+                                || sandwichRenderedClipIds.has(clip.id)) continue;
+                            const text = String(clip.content || clip.name || '');
+                            if (!text.trim()) continue;
+                            const vibedStart = typeof clip.start === 'number' ? clip.start : 0;
+                            const vibedDuration = typeof clip.duration === 'number' ? clip.duration : 3;
+                            const outputStart = Math.max(0, vibedToOutputTime(vibedStart));
+                            const outputEnd = vibedToOutputTime(vibedStart + vibedDuration);
+                            if (!(outputEnd > outputStart)) continue;
+
+                            const displayedText = clip.captionStyle?.uppercase ? text.toUpperCase() : text;
+                            const x = typeof clip.x === 'number' && Number.isFinite(clip.x) ? clip.x : 50;
+                            const y = typeof clip.y === 'number' && Number.isFinite(clip.y)
+                                ? Number(clip.y)
+                                : (clip.position === 'bottom' ? 85 : clip.position === 'top' ? 12 : 50);
+                            const scale = Number(clip.scale) > 0 ? Number(clip.scale) : 1;
+                            fallbackBackgroundEntries.push({
+                                clipId: clip.id,
+                                sceneId: clip.sceneId ?? null,
+                                compositionStack: Array.isArray(clip.compositionStack) ? clip.compositionStack : [],
+                                text: displayedText,
+                                tokens: displayedText.split(/\s+/).filter(Boolean),
+                                outputStart,
+                                outputEnd,
+                                style: {
+                                    fontFamily: clip.fontFamily || 'Inter',
+                                    fontSize: (Number(clip.fontSize) || 48) * captionScaleFactor,
+                                    color: clip.color || '#ffffff',
+                                    stroke: clip.stroke
+                                        ? { ...clip.stroke, width: (Number(clip.stroke.width) || 0) * captionScaleFactor }
+                                        : null,
+                                    backgroundColor: clip.backgroundColor,
+                                    backgroundOpacity: Number.isFinite(Number(clip.backgroundOpacity))
+                                        ? Number(clip.backgroundOpacity) : 100,
+                                    backgroundPadding: Number(clip.backgroundPadding) || 0,
+                                    backgroundPaddingX: Number.isFinite(Number(clip.backgroundPaddingX))
+                                        ? Number(clip.backgroundPaddingX) : undefined,
+                                    backgroundPaddingY: Number.isFinite(Number(clip.backgroundPaddingY))
+                                        ? Number(clip.backgroundPaddingY) : undefined,
+                                    backgroundRadius: Number.isFinite(Number(clip.backgroundRadius))
+                                        ? Number(clip.backgroundRadius) : undefined,
+                                },
+                                geometry: [{
+                                    t: outputStart, x, y, scale,
+                                    opacity: Math.max(0, Math.min(1, Number(clip.opacity ?? 1))),
+                                    glow: 0,
+                                    rotation: Number(clip.rotation) || 0,
+                                }],
+                                revealSteps: null,
+                                raster: {
+                                    layout: {
+                                        widthFrac: Math.max(0.2, Math.min(1, (Number(clip.textWidth) || 80) / 100)),
+                                        align: clip.textAlign || 'center',
+                                        lineHeight: Number(clip.lineHeight) || 1.2,
+                                        wordGap: 'space',
+                                    },
+                                    font: {
+                                        weight: clip.fontWeight || 'normal',
+                                        style: clip.fontStyle || 'normal',
+                                    },
+                                    textShadow: clip.textShadow || null,
+                                    effects: [],
+                                },
+                            });
+                        }
+                    }
+
+                    if (fallbackBackgroundEntries.length > 0) {
+                        const { prepareRasterCaptions } = require('../server/compositor/RasterCaptionCompiler.js');
+                        const prepared = prepareRasterCaptions(fallbackBackgroundEntries, {
+                            tmpDir,
+                            frameWidth: targetWidth,
+                            frameHeight: targetHeight,
+                            pxScale: captionScaleFactor,
+                            fallbackFontPath,
+                            resolveFont: (family) => (family && FAMILY_PATHS[family]) ? FAMILY_PATHS[family] : null,
+                        });
+                        if (!rasterPrepared) rasterPrepared = { items: [], tempFiles: [], skipped: [] };
+                        rasterPrepared.items.push(...prepared.items);
+                        rasterPrepared.tempFiles.push(...prepared.tempFiles);
+                        rasterPrepared.skipped.push(...prepared.skipped);
+                        const preparedIds = new Set(prepared.items.map(item => item.clipId));
+                        for (const clipId of preparedIds) programClipIds.add(clipId);
+                        rasterProgramEntries.push(...fallbackBackgroundEntries.filter(entry => preparedIds.has(entry.clipId)));
+                        if (prepared.skipped.length > 0) {
+                            console.warn(`  ⚠️  ${prepared.skipped.length} text background(s) could not be rasterized and will use the plain text fallback`);
+                        }
+                        if (prepared.items.length > 0) {
+                            console.log(`🖼️  [ExportJob ${job.id}] raster text backgrounds: ${prepared.items.length}/${fallbackBackgroundEntries.length} prepared`);
+                        }
+                    }
+                } catch (backgroundRasterErr) {
+                    // Fail open to the drawtext path. It still paints a
+                    // rectangular background, while a warning tells us that
+                    // rounded corners/independent padding were unavailable.
+                    captionProgramWarning = `Some text background settings could not be rendered exactly: ${backgroundRasterErr.message}`;
+                    console.warn(`[ExportJob ${job.id}] text background raster preparation failed:`, backgroundRasterErr.message);
+                }
+            }
+
             for (const track of textTracks) {
                 for (const clip of track.clips) {
                     if (programClipIds.has(clip.id) || sandwichRenderedClipIds.has(clip.id)) continue; // rendered by the compiled program or sandwich layer instead
@@ -5223,7 +5337,7 @@ module.exports = async function processExportJob(job) {
                         + `${firstFfmpegError(rasterErr.message)}`;
                     try {
                         const { compileCaptionProgram } = require('../server/compositor/CaptionCompiler.js');
-                        const fallback = compileCaptionProgram({ version: rawCaptionProgram.version, entries: rasterProgramEntries }, {
+                        const fallback = compileCaptionProgram({ version: rawCaptionProgram?.version || 1, entries: rasterProgramEntries }, {
                             tmpDir,
                             escapePath: (p) => p.replace(/\\/g, '/').replace(/:/g, '\\:'),
                             fallbackFontPath,
