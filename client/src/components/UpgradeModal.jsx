@@ -22,6 +22,7 @@ import PlanSheet from './PlanSheet.jsx';
 import UpgradeFeatureDetails from './UpgradeFeatureDetails.jsx';
 import { featureFromPayload, planForFeature } from '../lib/upgradeFeatures.js';
 import { useUserPlan } from '../hooks/useUserPlan.js';
+import { TRIAL_DAYS } from '../lib/planLimits.js';
 
 async function startCheckout(plan) {
     try {
@@ -111,11 +112,13 @@ const UpgradeModal = ({ message, upgradeRequired = 'creator', reason = 'ai_ops',
                         </div>
                         <div>
                             <h2 style={{ fontFamily: 'var(--f-sans)', fontSize: 15, fontWeight: 700, color: 'var(--fg)', lineHeight: 1.3 }}>
-                                {feature && feature !== 'aiOps' ? tc(`upgradeFeatures.${feature}.title`)
+                                {code === 'TRIAL_ENDED' ? tc('planSheet.trialEndedTitle')
+                                    : feature && feature !== 'aiOps' ? tc(`upgradeFeatures.${feature}.title`)
                                     : reason === 'paid_feature' ? (t('editingStyles.featureUpgradeHeading', 'Upgrade to unlock')) : t('quotaModal.heading')}
                             </h2>
                             <p className="mt-1" style={{ fontFamily: 'var(--f-sans)', fontSize: isMobile ? 14 : 12, color: 'var(--fg-3)', lineHeight: 1.6 }}>
-                                {feature && !['aiOps', 'autoTrial', 'projects'].includes(feature)
+                                {code === 'TRIAL_ENDED' ? tc('planSheet.trialEndedBody', { days: TRIAL_DAYS })
+                                    : feature && !['aiOps', 'autoTrial', 'projects'].includes(feature)
                                     ? tc(`upgradeFeatures.${feature}.body`)
                                     : (message || t('quotaModal.bodyFallback'))}
                             </p>
@@ -127,7 +130,7 @@ const UpgradeModal = ({ message, upgradeRequired = 'creator', reason = 'ai_ops',
                         </div>
                     </div>
 
-                    {feature && (
+                    {feature && code !== 'TRIAL_ENDED' && (
                         <div className="mb-5">
                             <UpgradeFeatureDetails feature={feature} plan={targetPlan} compact showBody={false} />
                         </div>

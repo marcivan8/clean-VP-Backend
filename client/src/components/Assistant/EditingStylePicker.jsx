@@ -21,9 +21,9 @@ import EventBus, { EVENT_TYPES } from '../../agent/EventBus.js';
  * Each style shows its name AND what it does: "Interview" means nothing on
  * its own, and the hint is the difference between picking one and guessing.
  *
- * Paid gating: editing styles and "auto" mode are accessible only in paid
- * subscriptions (Creator and Pro). Free tier defaults to no style and only
- * manual ("normal") mode.
+ * Paid gating: editing styles and "auto" mode are accessible on Creator/Pro,
+ * and during the new-account seven-day trial. Other free accounts default to
+ * no style and manual ("normal") mode.
  */
 
 /** A face per style. The menu is scanned, not read, and five words of hint
@@ -39,8 +39,9 @@ const STYLE_ICONS = {
 
 const EditingStylePicker = ({ disabled = false }) => {
     const { t } = useTranslation('editor');
-    const { plan, loading: planLoading } = useUserPlan();
+    const { plan, loading: planLoading, trialActive, trialEnded } = useUserPlan();
     const isPaid = plan === 'creator' || plan === 'pro';
+    const hasStyleAccess = isPaid || trialActive;
 
     const { editingStyle, editingMode, setEditingStyle, setEditingMode } = useTimelineStore(useShallow(s => ({
         editingStyle: s.editingStyle, editingMode: s.editingMode,
@@ -50,18 +51,6 @@ const EditingStylePicker = ({ disabled = false }) => {
     const rootRef = useRef(null);
     const buttonRef = useRef(null);
     const itemRefs = useRef([]);
-
-    // Free tier defaults to no style and only manual ("normal") mode
-    useEffect(() => {
-        if (!planLoading && !isPaid) {
-            if (editingStyle !== null) {
-                try { setEditingStyle(null); } catch (err) { console.error('[EditingStylePicker] reset style failed:', err); }
-            }
-            if (editingMode !== 'normal') {
-                try { setEditingMode('normal'); } catch (err) { console.error('[EditingStylePicker] reset mode failed:', err); }
-            }
-        }
-    }, [planLoading, isPaid, editingStyle, editingMode, setEditingStyle, setEditingMode]);
 
     useEffect(() => {
         if (!open) return undefined;
@@ -94,13 +83,14 @@ const EditingStylePicker = ({ disabled = false }) => {
     };
 
     const choose = (id) => {
-        if (!isPaid && id !== null) {
+        if (!hasStyleAccess && id !== null) {
             close(false);
             EventBus.emit(EVENT_TYPES.QUOTA_EXCEEDED, {
-                reason: 'paid_feature',
+                reason: trialEnded ? 'auto_trial' : 'paid_feature',
+                ...(trialEnded ? { code: 'TRIAL_ENDED' } : {}),
                 upgradeRequired: 'creator',
                 feature: 'editingStyles',
-                message: t('editingStyles.styleUpgradeRequired'),
+                ...(!trialEnded ? { message: t('editingStyles.styleUpgradeRequired') } : {}),
             });
             return;
         }
@@ -109,12 +99,13 @@ const EditingStylePicker = ({ disabled = false }) => {
     };
 
     const switchMode = (m) => {
-        if (!isPaid && m === 'auto') {
+        if (!hasStyleAccess && m === 'auto') {
             EventBus.emit(EVENT_TYPES.QUOTA_EXCEEDED, {
-                reason: 'paid_feature',
+                reason: trialEnded ? 'auto_trial' : 'paid_feature',
+                ...(trialEnded ? { code: 'TRIAL_ENDED' } : {}),
                 upgradeRequired: 'creator',
                 feature: 'autoMode',
-                message: t('editingStyles.autoUpgradeRequired'),
+                ...(!trialEnded ? { message: t('editingStyles.autoUpgradeRequired') } : {}),
             });
             return;
         }
@@ -143,7 +134,7 @@ const EditingStylePicker = ({ disabled = false }) => {
                 >
                     <ButtonIcon className="w-3.5 h-3.5" />
                     <span>{label}</span>
-                    {!isPaid && <Lock className="w-2.5 h-2.5 text-amber-400/80" />}
+                    {!hasStyleAccess && <Lock className="w-2.5 h-2.5 text-amber-400/80" />}
                 </button>
                 {open && (
                     <div
@@ -156,7 +147,7 @@ const EditingStylePicker = ({ disabled = false }) => {
                         {options.map((id, i) => {
                             const selected = (editingStyle || null) === id;
                             const key = id || 'none';
-                            const isLocked = id !== null && !isPaid;
+                            const isLocked = id !== null && !hasStyleAccess;
                             const Icon = STYLE_ICONS[key] || Sparkles;
                             return (
                                 <button
@@ -192,7 +183,7 @@ const EditingStylePicker = ({ disabled = false }) => {
             <div className="chat-composer__mode" role="radiogroup" aria-label={t('editingStyles.modeLabel')}>
                 {['normal', 'auto'].map(m => {
                     const active = editingMode === m;
-                    const isLocked = m === 'auto' && !isPaid;
+                    const isLocked = m === 'auto' && !hasStyleAccess;
                     return (
                         <button key={m} type="button" role="radio" aria-checked={active} disabled={disabled}
                             onClick={() => switchMode(m)}

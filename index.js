@@ -608,6 +608,14 @@ if (require.main === module) {
       console.error('[retention] schedule unavailable:', err.message);
     }
 
+    // One reminder email two days before a free trial ends (R188). Production
+    // only; TRIAL_REMINDER_JOB=off disables it.
+    try {
+      require('./services/trialReminderScheduler').startTrialReminderSchedule();
+    } catch (err) {
+      console.error('[trial-reminder] schedule unavailable:', err.message);
+    }
+
     // Report whether the tables our features read from actually contain data.
     // Four separate CLAUDE.md rules (R12/R21/R37/R38) describe the same bug
     // class — a silently empty table looking exactly like a working feature —

@@ -10,13 +10,16 @@
 
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient.js';
+import { trialInfo } from '../lib/trial.js';
 
 /**
- * @returns {{ plan: 'free'|'creator'|'pro', loading: boolean }}
+ * @returns {{ plan: 'free'|'creator'|'pro', loading: boolean, trialActive: boolean }}
  */
 export function useUserPlan() {
     const [plan,    setPlan]    = useState('free');
     const [loading, setLoading] = useState(true);
+    const [trialActive, setTrialActive] = useState(false);
+    const [trialEnded, setTrialEnded] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
@@ -24,16 +27,23 @@ export function useUserPlan() {
         async function fetchPlan() {
             try {
                 const { data: { user } } = await supabase.auth.getUser();
-                if (!user) { setLoading(false); return; }
+                if (!user) { if (!cancelled) setLoading(false); return; }
 
                 const { data, error } = await supabase
                     .from('profiles')
-                    .select('plan')
+                    .select('plan, created_at')
                     .eq('id', user.id)
                     .single();
 
                 if (!cancelled) {
-                    if (!error && data?.plan) setPlan(data.plan);
+                    // Use the same profile timestamp as the server usage gate,
+                    // so the picker and API agree exactly at the trial boundary.
+                    const trial = trialInfo(data?.created_at, data?.plan || 'free');
+                    setTrialActive(trial.active);
+                    setTrialEnded(trial.ended);
+                    if (!error && data?.plan) {
+                        setPlan(data.plan);
+                    }
                     setLoading(false);
                 }
             } catch (e) {
@@ -46,7 +56,7 @@ export function useUserPlan() {
         return () => { cancelled = true; };
     }, []);
 
-    return { plan, loading, isPro: plan === 'pro' };
+    return { plan, loading, isPro: plan === 'pro', trialActive, trialEnded };
 }
 
 /**

@@ -15,7 +15,7 @@
  * See middleware/usageGate.js (AUTO_TRIAL_SPENT / AI_OPS_LIMIT). R148.
  */
 export function quotaReason(body) {
-    return body?.error === 'AUTO_TRIAL_SPENT' ? 'auto_trial' : 'ai_ops';
+    return body?.error === 'AUTO_TRIAL_SPENT' || body?.error === 'TRIAL_ENDED' ? 'auto_trial' : 'ai_ops';
 }
 
 export default quotaReason;

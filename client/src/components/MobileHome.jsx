@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Logo } from './Logo.jsx';
 import MobileSheet, { SheetRow } from './MobileSheet.jsx';
 import { aiOpsMeter } from '../lib/planLimits.js';
+import TrialBanner from './TrialBanner.jsx';
 
 /**
  * MobileHome — the dashboard on phones (< 768 px), from the redesign's Home
@@ -92,7 +93,7 @@ function ProjectRow({ project, onOpen, onMore, t, formatWhen }) {
 }
 
 export default function MobileHome({
-    projects, loading, user, plan, aiOpsUsed, formatWhen,
+    projects, loading, user, plan, aiOpsUsed, trial, formatWhen,
     creating, createError, newVideoOpen, onNewVideoOpenChange, onPickVideo, onEmptyProject,
     onOpen, onRename, onDuplicate, onDelete, onStyle, onBilling, onSignOut, onSeePlans,
     onMarketplace, onDesign, onPlanner,
@@ -119,7 +120,9 @@ export default function MobileHome({
 
     const query = search.trim().toLowerCase();
     const list = query ? projects.filter(p => p.name.toLowerCase().includes(query)) : projects;
-    const meter = aiOpsMeter(aiOpsUsed, plan);
+    // During the 7 day trial the server's operations cap is Creator's, so the
+    // meter must not show the free 3 (R188).
+    const meter = aiOpsMeter(aiOpsUsed, trial?.active ? 'creator' : plan);
 
     if (newVideoOpen) {
         return (
@@ -247,6 +250,8 @@ export default function MobileHome({
                     </ul>
                 )}
             </main>
+
+            {trial?.active && <TrialBanner compact daysLeft={trial.daysLeft} onSeePlans={onSeePlans} />}
 
             {/* ── AI operations meter ── */}
             {aiOpsUsed !== null && (

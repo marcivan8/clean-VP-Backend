@@ -47,6 +47,8 @@ import { isCloudId } from '../lib/designProjects.js';
 import { atLimit, planLimitLabel, getProjectLimit } from '../lib/planLimits.js';
 import MobileHome from '../components/MobileHome.jsx';
 import PlanSheet from '../components/PlanSheet.jsx';
+import TrialBanner from '../components/TrialBanner.jsx';
+import { trialInfo } from '../lib/trial.js';
 import { useAiOpsUsage } from '../hooks/useAiOpsUsage.js';
 import { setPendingNewVideo } from '../utils/pendingNewVideo.js';
 
@@ -680,6 +682,9 @@ export default function DashboardPage() {
     const [projects,    setProjects]  = useState([]);
     const [loading,     setLoading]   = useState(true);
     const [user,        setUser]      = useState(null);
+    // R188: the 7 day free trial a new account gets. The server is the gate;
+    // this only drives the "N days left" line.
+    const trial = trialInfo(user?.created_at, plan);
 
     const [showNew,       setShowNew]       = useState(false);
     const [showLimitModal, setShowLimitModal] = useState(false);
@@ -713,8 +718,14 @@ export default function DashboardPage() {
         supabase.auth.getUser().then(({ data: { user } }) => {
             if (!user) { navigate('/auth', { replace: true }); return; }
             setUser(user);
+            // R188: remember the app language on the account, so server-sent
+            // emails (the trial reminder) follow it. Best effort.
+            const lang = String(i18n.language || '').slice(0, 2).toLowerCase();
+            if ((lang === 'fr' || lang === 'en') && user.user_metadata?.locale !== lang) {
+                supabase.auth.updateUser({ data: { locale: lang } }).catch(() => {});
+            }
         });
-    }, [navigate]);
+    }, [navigate, i18n.language]);
 
     // ── load projects (both video and design projects) ─────────────────────────
     const load = useCallback(async () => {
@@ -1008,6 +1019,7 @@ export default function DashboardPage() {
                     user={user}
                     plan={plan}
                     aiOpsUsed={aiOpsUsed}
+                    trial={trial}
                     formatWhen={(iso) => {
                         const when = formatDate(iso, t, i18n.language);
                         // Relative phrases follow "edited": "edited 2 hours ago", not "edited 2 Hours"/"Il y a".
@@ -1451,6 +1463,8 @@ export default function DashboardPage() {
                         </div>
                     )}
                 </div>
+
+                {trial.active && <TrialBanner daysLeft={trial.daysLeft} onSeePlans={() => navigate('/account')} />}
 
                 {/* Loading skeleton */}
                 {loading && (

@@ -5,7 +5,7 @@ import MobileSheet from './MobileSheet.jsx';
 import { startCheckout } from '../lib/checkout.js';
 import {
     PLAN_LABELS, planPrice, nextPlan, nextUsageReset, getProjectLimit, aiOpsMeter,
-    FREE_TRIAL_AUTO_RUNS,
+    FREE_TRIAL_AUTO_RUNS, TRIAL_DAYS,
 } from '../lib/planLimits.js';
 import { featureFromPayload, planForFeature } from '../lib/upgradeFeatures.js';
 import UpgradeFeatureDetails from './UpgradeFeatureDetails.jsx';
@@ -45,6 +45,9 @@ export default function PlanSheet({ open, reason = 'ai_ops', plan = 'free', upgr
         body = meter.unlimited
             ? t('planSheet.plansBodyUnlimited', { plan: planLabel })
             : t('planSheet.plansBody', { plan: planLabel, date: resetDate });
+    } else if (reason === 'auto_trial' && code === 'TRIAL_ENDED') {
+        title = t('planSheet.trialEndedTitle');
+        body = t('planSheet.trialEndedBody', { days: TRIAL_DAYS });
     } else if (reason === 'auto_trial') {
         title = t('planSheet.autoTrialTitle');
         body = t('planSheet.autoTrialBody', { total: FREE_TRIAL_AUTO_RUNS });

@@ -109,10 +109,11 @@ console.log('── 4. EditingStylePicker UI gating & defaults ──');
 const picker = read('../client/src/components/Assistant/EditingStylePicker.jsx');
 assert.match(picker, /useUserPlan/, 'EditingStylePicker imports and uses useUserPlan');
 assert.match(picker, /plan === 'creator' \|\| plan === 'pro'/, 'EditingStylePicker checks paid plan status');
-assert.match(picker, /!isPaid && id !== null/, 'EditingStylePicker blocks selecting non-null styles for free users');
-assert.match(picker, /!isPaid && m === 'auto'/, 'EditingStylePicker blocks selecting auto mode for free users');
+assert.match(picker, /!hasStyleAccess && id !== null/, 'EditingStylePicker blocks non-null styles outside paid plans and the trial');
+assert.match(picker, /!hasStyleAccess && m === 'auto'/, 'EditingStylePicker blocks auto mode outside paid plans and the trial');
+assert.match(picker, /!hasStyleAccess && <Lock/, 'EditingStylePicker shows the lock only when access is actually unavailable');
 assert.match(picker, /EVENT_TYPES\.QUOTA_EXCEEDED/, 'EditingStylePicker fires QUOTA_EXCEEDED event on blocked clicks');
-assert.match(picker, /reason:\s*'paid_feature'/, 'EditingStylePicker uses paid_feature reason');
+assert.match(picker, /trialEnded \? 'auto_trial' : 'paid_feature'/, 'EditingStylePicker distinguishes expired trial from the standard free-plan gate');
 assert.match(picker, /Lock/, 'EditingStylePicker imports and renders Lock indicator');
 
 console.log('  ok  EditingStylePicker enforces paid-only access to styles and auto mode');

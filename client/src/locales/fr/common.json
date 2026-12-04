@@ -53,6 +53,8 @@
   "planSheet": {
     "aiOpsTitle": "Vous avez utilisé toutes vos opérations IA",
     "aiOpsBody": "Roka ne peut pas lancer de nouvelles modifications avant le {{date}}. Vos projets, le montage manuel et l'export continuent de fonctionner.",
+    "trialEndedTitle": "Votre essai gratuit est terminé",
+    "trialEndedBody": "Vos {{days}} jours d'essai sont terminés. Vos projets, le montage manuel, la suppression des silences et l'export continuent de fonctionner. Passez à un plan supérieur pour garder les styles de montage et le mode Auto.",
     "autoTrialTitle": "Vous avez utilisé vos montages Auto gratuits",
     "autoTrialBody": "Vos {{total}} montages Auto gratuits sont utilisés. Vos projets, le montage manuel, la suppression des silences et l'export continuent de fonctionner.",
     "projectsTitle": "Vous avez atteint votre limite de projets",

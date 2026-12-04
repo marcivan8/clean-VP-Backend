@@ -55,6 +55,11 @@
     "maybeLater": "Peut-être plus tard",
     "upgradeTo": "Passer à {{plan}}"
   },
+  "trialBanner": {
+    "days": "Plus que {{days}} jours d'essai gratuit",
+    "lastDay": "Dernier jour de votre essai gratuit",
+    "seePlans": "Voir les offres"
+  },
   "mobileHome": {
     "newVideo": "Créer un projet",
     "newVideoSub": "Nommez votre projet et commencez le montage",

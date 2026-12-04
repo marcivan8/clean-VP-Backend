@@ -31,7 +31,7 @@
 //                          service-role bearer token.
 //
 // Invocation body:
-//   { "type": "welcome" | "plan" | "renewal" | "feature" | "weekly" | "deletion_warning",
+//   { "type": "welcome" | "plan" | "renewal" | "feature" | "weekly" | "deletion_warning" | "trial_ending",
 //     "to": "user@email.com", "data": { ... } }
 //
 // Caller authentication (added 2026-10, RGPD round):
@@ -57,12 +57,15 @@
 //   weekly   — send-weekly-digest function calls this per user (pg_cron, Mondays 08:00 UTC)
 //   deletion_warning — backend retention job (services/retentionJob.js), at
 //              least 24 hours before inactive projects are deleted.
+//   trial_ending — backend job (services/trialReminderJob.js), once, two days
+//              before a new account's 7 day free trial ends. Honours the opt-out.
 
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {
   welcomeEmail, planEmail, featureEmail, weeklyEmail,
   deletionWarningEmail, deletionWarningSubject,
+  trialEndingEmail, trialEndingSubject,
 } from './templates.ts';
 
 const HOSTINGER_MAIL_TOKEN  = Deno.env.get('HOSTINGER_MAIL_TOKEN') ?? '';
@@ -75,7 +78,7 @@ const PUBLIC_URL            = Deno.env.get('PUBLIC_URL') ?? 'https://www.viralpi
 
 const WELCOME_WINDOW_MS = 30 * 60 * 1000;
 
-type EmailType = 'welcome' | 'plan' | 'renewal' | 'feature' | 'weekly' | 'deletion_warning';
+type EmailType = 'welcome' | 'plan' | 'renewal' | 'feature' | 'weekly' | 'deletion_warning' | 'trial_ending';
 
 // Server-to-server only: no browser calls this function, so no CORS grant.
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
@@ -171,7 +174,7 @@ serve(async (req: Request) => {
     // Digest and announcements: honour the opt-out and sign the unsubscribe
     // link. Service emails (welcome, plan, renewal, deletion_warning) are not
     // affected.
-    if (type === 'weekly' || type === 'feature' || type === 'welcome') {
+    if (type === 'weekly' || type === 'feature' || type === 'welcome' || type === 'trial_ending') {
       const uid = typeof data.user_id === 'string' ? data.user_id : '';
       if (uid) {
         if (type !== 'welcome' && await hasOptedOut(uid)) {
@@ -214,6 +217,11 @@ serve(async (req: Request) => {
         const weekDate = (data.week_date as string) ?? '';
         subject = `Your Vibed week in numbers, ${weekDate}`;
         html    = weeklyEmail(data as Parameters<typeof weeklyEmail>[0]);
+        break;
+      }
+      case 'trial_ending': {
+        subject = trialEndingSubject(data as { days_left?: number; locale?: string });
+        html    = trialEndingEmail(data as Parameters<typeof trialEndingEmail>[0]);
         break;
       }
       case 'deletion_warning': {

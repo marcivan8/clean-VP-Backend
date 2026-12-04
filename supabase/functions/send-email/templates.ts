@@ -352,3 +352,87 @@ export function deletionWarningEmail(data: {
     </td></tr>
   `);
 }
+
+// ── 6. FREE TRIAL ENDING ──────────────────────────────────────────────────────
+// Sent once, two days before a new account's 7 day free trial ends (backend
+// job services/trialReminderJob.js). Factual: what ends, when, and what stays.
+// Honours the opt-out and carries a signed unsubscribe link. Bilingual when
+// the app language is unknown, as the deletion notice is.
+type TrialLocale = 'fr' | 'en';
+
+const TRIAL_COPY: Record<TrialLocale, {
+  subject: (days: number) => string;
+  eyebrow: string;
+  title: (days: number) => string;
+  greeting: (name: string) => string;
+  intro: (date: string) => string;
+  after: string;
+  cta: string;
+  plans: string;
+}> = {
+  en: {
+    subject: (d) => d <= 1 ? 'Your Vibed free trial ends tomorrow' : `Your Vibed free trial ends in ${d} days`,
+    eyebrow: 'Free trial',
+    title: (d) => d <= 1 ? 'Your trial ends tomorrow' : `${d} days left in your trial`,
+    greeting: (name) => name ? `Hello ${name},` : 'Hello,',
+    intro: (date) => `Your 7-day free trial ends on <strong>${date}</strong>. Until then you have every editing style and Auto mode, so it is a good moment to run a full edit on a real recording.`,
+    after: 'After that your account stays open on the free plan: your projects, manual editing, silence removal and export keep working, with 3 AI operations a month. Editing styles and Auto mode need a Creator or Pro plan.',
+    cta: 'Use my last days',
+    plans: 'See plans',
+  },
+  fr: {
+    subject: (d) => d <= 1 ? 'Votre essai gratuit Vibed se termine demain' : `Votre essai gratuit Vibed se termine dans ${d} jours`,
+    eyebrow: 'Essai gratuit',
+    title: (d) => d <= 1 ? 'Votre essai se termine demain' : `Plus que ${d} jours d'essai`,
+    greeting: (name) => name ? `Bonjour ${name},` : 'Bonjour,',
+    intro: (date) => `Votre essai gratuit de 7 jours se termine le <strong>${date}</strong>. D'ici là, tous les styles de montage et le mode Auto sont disponibles : c'est le bon moment pour monter une vraie vidéo de bout en bout.`,
+    after: "Ensuite, votre compte reste ouvert avec l'offre gratuite : vos projets, le montage manuel, la suppression des silences et l'export continuent de fonctionner, avec 3 opérations IA par mois. Les styles de montage et le mode Auto nécessitent une offre Creator ou Pro.",
+    cta: 'Profiter de mes derniers jours',
+    plans: 'Voir les offres',
+  },
+};
+
+export function trialEndingSubject(data: { days_left?: number; locale?: string }) {
+  const d = Math.max(1, Number(data.days_left) || 2);
+  if (data.locale === 'en' || data.locale === 'fr') return TRIAL_COPY[data.locale].subject(d);
+  return `${TRIAL_COPY.fr.subject(d)} / ${TRIAL_COPY.en.subject(d)}`;
+}
+
+export function trialEndingEmail(data: {
+  first_name?: string;
+  days_left?: number;
+  trial_end_date: string;    // ISO timestamp
+  locale?: string;           // 'fr' | 'en'; omitted → both languages
+  cta_url?: string;
+  account_url?: string;
+  unsubscribe_url?: string;
+}) {
+  const ctaUrl     = data.cta_url     || `${BASE_URL}/dashboard`;
+  const accountUrl = data.account_url || `${BASE_URL}/account`;
+  const unsubUrl   = data.unsubscribe_url || `${BASE_URL}/unsubscribe`;
+  const days       = Math.max(1, Number(data.days_left) || 2);
+  const locales: TrialLocale[] = data.locale === 'en' ? ['en'] : data.locale === 'fr' ? ['fr'] : ['fr', 'en'];
+
+  const section = (loc: TrialLocale, first: boolean) => {
+    const c = TRIAL_COPY[loc];
+    const date = formatDate(data.trial_end_date, loc);
+    return `
+    <tr><td style="background:#FFFFFF;padding:${first ? '36px' : '8px'} 40px 36px;${first ? '' : 'border-top:1px solid #E8E4DC;'}">
+      <p style="font-family:'JetBrains Mono',monospace,'Courier New',monospace;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#9CA3AF;margin:${first ? '0' : '28px'} 0 10px;">${c.eyebrow}</p>
+      <h1 style="font-family:Georgia,'Times New Roman',serif;font-size:26px;font-weight:normal;color:#16181B;margin:0 0 20px;line-height:1.25;">${c.title(days)}</h1>
+      <p style="font-size:15px;color:#16181B;line-height:1.7;margin:0 0 14px;">${c.greeting(esc(data.first_name || ''))}</p>
+      <p style="font-size:15px;color:#374151;line-height:1.7;margin:0 0 18px;">${c.intro(date)}</p>
+      <p style="font-size:15px;color:#374151;line-height:1.7;margin:0 0 24px;">${c.after}</p>
+      <table cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px;"><tr><td>
+        <a href="${ctaUrl}" style="display:inline-block;background:#0A0A0B;color:#FFFFFF;font-size:14px;padding:12px 24px;text-decoration:none;border-radius:4px;">${c.cta}</a>
+      </td></tr></table>
+      <p style="font-size:13px;color:#6B7280;line-height:1.6;margin:0;"><a href="${accountUrl}" style="color:#6B7280;text-decoration:underline;">${c.plans}</a></p>
+    </td></tr>`;
+  };
+
+  return wrap(`
+    ${header()}
+    ${locales.map((loc, i) => section(loc, i === 0)).join('')}
+    ${footer(accountUrl, unsubUrl)}
+  `);
+}

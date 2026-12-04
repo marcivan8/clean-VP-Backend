@@ -12,6 +12,27 @@ const PLAN_LIMITS = {
     pro:     { ai_ops: -1,  max_duration: 14400, projects: -1, storage_days: null },
 };
 
+// Plan AND account age in one read. The 7 day trial counts from the account's
+// created_at, so it needs no new column and no migration. Any failure reads as
+// "free, age unknown", which trialState() treats as NOT eligible, so a hiccup
+// falls back to the old one-time Auto grant instead of granting or refusing.
+async function getPlanAndCreatedAt(userId) {
+    try {
+        const { data, error } = await supabaseAdmin
+            .from('profiles')
+            .select('plan, created_at')
+            .eq('id', userId)
+            .single();
+        if (error || !data) return { plan: 'free', createdAt: null };
+        return {
+            plan: PLAN_LIMITS[data.plan] ? data.plan : 'free',
+            createdAt: data.created_at || null,
+        };
+    } catch {
+        return { plan: 'free', createdAt: null };
+    }
+}
+
 async function getUserPlan(userId) {
     try {
         const { data, error } = await supabaseAdmin
@@ -68,6 +89,17 @@ async function recordUsageEvent(userId, operation, runId = null) {
 // beginner sees a finished short before the wall, not a plan change.
 // Marc's decision, 2026-11-04.
 const FREE_TRIAL_AUTO_RUNS = 3;
+
+// 7 day free trial (Marc's decision, 2026-12-04). New accounts get full access
+// for TRIAL_DAYS from signup, with no card: every editing style, Auto mode and
+// the Creator monthly operations cap. After that the account drops back to the
+// free plan, it is not locked. It REPLACES the one-time FREE_TRIAL_AUTO_RUNS
+// grant for accounts created on or after TRIAL_CUTOVER_AT; older accounts keep
+// the grant they were promised (grandfathered), so nobody loses something they
+// already had. The free plan's limits (3 operations a month, 20 minute videos)
+// are unchanged.
+const { TRIAL_DAYS, trialState } = require('../services/trialState');
+const TRIAL_AI_OPS = PLAN_LIMITS.creator.ai_ops;
 
 // A run groups the 3-5 gated requests one Auto run makes. The id comes from
 // the client, so it is bounded on both sides: a replayed constant id would
@@ -139,22 +171,38 @@ const aiGate = async (req, res, next) => {
     const userId = req.user.id;
 
     try {
-        const plan   = await getUserPlan(userId);
+        const { plan, createdAt } = await getPlanAndCreatedAt(userId);
         const limits = PLAN_LIMITS[plan];
+        const trial  = plan === 'free' ? trialState(createdAt) : trialState(null);
+
+        // An expired trial's locked capability gets the specific explanation
+        // even when the free monthly operation quota is also exhausted.
+        if (plan === 'free' && trial.eligible && !trial.active && asksForStyleOrAuto(req.body)) {
+            return res.status(402).json({
+                error:           'TRIAL_ENDED',
+                message:         `Your ${TRIAL_DAYS} day free trial has ended.`,
+                plan,
+                trialEndedAt:    trial.endsAt,
+                upgradeRequired: 'creator',
+            });
+        }
+
+        // During the trial the operations cap is Creator's, not the free 3.
+        const opsLimit = trial.active ? TRIAL_AI_OPS : limits.ai_ops;
 
         // Which run, if any, this request belongs to.
         const runId = await resolveRun(userId, readRunId(req));
 
         // Volume. Counted "besides this run", so a run is admitted or refused
         // as a whole rather than dying partway through its own steps.
-        if (limits.ai_ops !== -1) {
+        if (opsLimit !== -1) {
             const used = await getMonthlyOpsCount(userId, runId);
-            if (used >= limits.ai_ops) {
+            if (used >= opsLimit) {
                 return res.status(402).json({
                     error:           'AI_OPS_LIMIT',
-                    message:         `You've used all ${limits.ai_ops} AI operations this month.`,
+                    message:         `You've used all ${opsLimit} AI operations this month.`,
                     used,
-                    limit:           limits.ai_ops,
+                    limit:           opsLimit,
                     plan,
                     upgradeRequired: plan === 'free' ? 'creator' : 'pro',
                 });
@@ -177,8 +225,13 @@ const aiGate = async (req, res, next) => {
         // the request and say so, and the client shows the upgrade screen.
         req.autoTrialActive    = false;
         req.autoTrialRemaining = 0;
+        req.trial              = trial;
 
-        if (plan === 'free') {
+        if (plan === 'free' && trial.eligible) {
+            // Time based trial. Same flag the controller already honours, so a
+            // trial run is treated exactly like a paid one there.
+            req.autoTrialActive = trial.active;
+        } else if (plan === 'free') {
             const spent = await getLifetimeAutoRuns(userId, runId);
             req.autoTrialActive    = spent < FREE_TRIAL_AUTO_RUNS;
             req.autoTrialRemaining = Math.max(0, FREE_TRIAL_AUTO_RUNS - spent);
@@ -277,6 +330,9 @@ module.exports = {
     PLAN_LIMITS,
     getUserPlan,
     FREE_TRIAL_AUTO_RUNS,
+    TRIAL_DAYS,
+    TRIAL_AI_OPS,
+    trialState,
     RUN_MAX_REQUESTS,
     RUN_MAX_AGE_MS,
     readRunId,

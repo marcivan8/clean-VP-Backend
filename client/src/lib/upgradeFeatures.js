@@ -31,6 +31,7 @@ export const UPGRADE_FEATURES = {
 const CODE_TO_FEATURE = {
     AI_OPS_LIMIT: 'aiOps',
     AUTO_TRIAL_SPENT: 'autoTrial',
+    TRIAL_ENDED: 'autoTrial',
     STOCK_MEDIA_PAID: 'stock',
     DESIGN_STUDIO_PRO: 'designStudio',
     SOCIAL_PRO: 'social',

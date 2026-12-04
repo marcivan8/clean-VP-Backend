@@ -55,6 +55,11 @@
     "maybeLater": "Maybe later",
     "upgradeTo": "Upgrade to {{plan}}"
   },
+  "trialBanner": {
+    "days": "{{days}} days left in your free trial",
+    "lastDay": "Last day of your free trial",
+    "seePlans": "See plans"
+  },
   "mobileHome": {
     "newVideo": "Create a project",
     "newVideoSub": "Name your project and start editing",

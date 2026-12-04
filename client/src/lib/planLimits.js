@@ -55,6 +55,10 @@ export const AI_OPS_LIMITS = {
 // wall. Server side is authoritative, this is for copy. R148.
 export const FREE_TRIAL_AUTO_RUNS = 3;
 
+// Mirrors TRIAL_DAYS in middleware/usageGate.js: the 7 day full-access trial a
+// new account gets (no card). Server side is authoritative, this is for copy.
+export const TRIAL_DAYS = 7;
+
 // Prices come from ONE place, client/src/legal/legalInfo.js (the landing page,
 // the terms and the legal pages read the same values), so the upgrade sheet can
 // never quote a different price from the one Stripe charges. It used to say

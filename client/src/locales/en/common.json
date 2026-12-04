@@ -53,6 +53,8 @@
   "planSheet": {
     "aiOpsTitle": "You've used all your AI operations",
     "aiOpsBody": "Roka can't start new edits until {{date}}. Your projects, manual editing and export keep working.",
+    "trialEndedTitle": "Your free trial has ended",
+    "trialEndedBody": "Your {{days}} day trial is over. Your projects, manual editing, silence removal and export keep working. Upgrade to keep using editing styles and Auto mode.",
     "autoTrialTitle": "You've used your free Auto edits",
     "autoTrialBody": "All {{total}} free Auto edits are used. Your projects, manual editing, silence removal and export keep working.",
     "projectsTitle": "You've reached your project limit",

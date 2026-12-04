@@ -37,6 +37,14 @@ async function sendTransactionalEmail(type, to, data = {}, { timeoutMs = 15000 }
             console.warn(`[email] ${type} rejected by send-email (HTTP ${res.status})`);
             return false;
         }
+        // HTTP 200 can also mean the Edge Function deliberately skipped a
+        // marketing email for an opted-out account. Do not mark the reminder
+        // as sent unless the provider flow confirms that it actually sent.
+        const result = await res.json().catch(() => null);
+        if (result?.sent !== true) {
+            console.warn(`[email] ${type} was accepted but not sent`);
+            return false;
+        }
         return true;
     } catch (err) {
         console.warn(`[email] ${type} failed:`, err.message);
