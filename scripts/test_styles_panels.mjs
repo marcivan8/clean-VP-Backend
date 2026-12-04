@@ -173,7 +173,7 @@ await check('the free tier is gated, and the gate is not just a hidden button', 
     assert.ok(/isPaid/.test(picker));
     assert.ok(/QUOTA_EXCEEDED/.test(picker), 'no upgrade event');
     assert.ok(/styleUpgradeRequired/.test(picker) && /autoUpgradeRequired/.test(picker));
-    assert.ok(/if \(!isPaid && id !== null\)[\s\S]{0,400}?return;/.test(picker),
+    assert.ok(/if \(!hasStyleAccess && id !== null\)[\s\S]{0,1200}?return;/.test(picker),
         'a locked style can still be set');
 });
 
