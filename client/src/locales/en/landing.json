@@ -173,7 +173,7 @@
   "pricing": {
     "eyebrow": "Simple pricing",
     "headline": "One tool. Three speeds.",
-    "subtitle": "Start free. Upgrade when the product earns it.",
+    "subtitle": "From Dec 5, new accounts get 7 days of editing styles and Auto, with up to 100 AI operations a month. Afterward, the Free plan includes 3 AI operations a month.",
     "plans": {
       "free": {
         "tagline": "Edit your first project. Feel what conversational editing is.",
@@ -182,12 +182,13 @@
           "2 active projects",
           "Videos up to 20 minutes",
           "7 day storage",
-          "3 AI operations / month",
+          "7-day trial of all editing styles and Auto for new accounts from Dec 5",
+          "3 AI operations / month after the trial",
           "Silence removal & trim, unlimited",
           "MP4 export, no watermark"
         ],
         "locked": [
-          "Editing styles & Auto mode",
+          "Editing styles & Auto mode after the trial",
           "Shorts & Stock panels",
           "Transcript intelligence",
           "Design Studio and social publishing"
@@ -278,15 +279,15 @@
   },
   "v2": {
     "hero": {
-      "headline": "Upload your footage.\nGet a finished edit\nback in minutes.",
-      "body": "No timeline. No editing skills. Nothing to install. Pick a style, press enter, and VIBED cuts it, captions it and adds the music.",
+      "headline": "One brief.\nA complete creative workflow.",
+      "body": "Tell ROKA what you want to make. It can carry the brief through editing, motion and design, then help prepare the next publishing step. Review the work on your timeline and approve external actions yourself.",
       "proofLead": "Already used by",
       "proofHighlight": "100+ creators",
       "proofTail": "."
     },
     "cta": {
       "primary": "Start editing free",
-      "microcopy": "Start free · No credit card needed",
+      "microcopy": "From Dec 5: 7 days of editing access · No card",
       "watch": "Watch how it works"
     },
     "card": {
@@ -302,34 +303,34 @@
     },
     "triad": {
       "a": {
-        "title": "Anyone can use it",
-        "body": "If you can upload a file and pick from a list, you can edit here. No course, no timeline, nothing to install."
+        "title": "Start with the outcome",
+        "body": "Describe the result you want in plain language. ROKA keeps the project context and turns the brief into work you can review."
       },
       "b": {
-        "title": "One step, not forty",
-        "body": "Pick a style and press enter. One pass does the cutting, captions, transitions and sound. One click undoes it."
+        "title": "One brief, connected tools",
+        "body": "Move from transcript-aware editing to motion graphics and editable design assets in the same project."
       },
       "c": {
-        "title": "Minutes, not evenings",
-        "body": "A 14-minute upload comes back as a finished 8-minute cut you can post."
+        "title": "Keep the final say",
+        "body": "Follow progress, inspect changes on the timeline, and approve publishing or scheduling before anything goes live."
       }
     },
     "how": {
-      "title": "Three steps. That is the whole product.",
-      "lead": "No timeline to learn, no panels to arrange. Drop a file, say how it should feel, and let the pass run.",
+      "title": "One brief. A connected creative workflow.",
+      "lead": "ROKA keeps your goal in context as you move between the edit, motion design, Design Studio and Planner.",
       "s1": {
-        "title": "Drop your footage",
-        "body": "Camera files, a screen recording, a podcast track. Up to four hours on Pro.",
-        "dropzone": "Drag a file here"
+        "title": "Bring in a project",
+        "body": "Start with footage, a transcript, a reference, or a project already on your timeline.",
+        "dropzone": "Choose footage or open a project"
       },
       "s2": {
-        "title": "Pick a style",
-        "body": "Vlog, talking head, interview, podcast, reel. Each one carries its own pacing and cutting rules."
+        "title": "Describe the result",
+        "body": "Give ROKA the goal, style, constraints and any reference that should guide the work."
       },
       "s3": {
-        "title": "Press enter",
-        "body": "VIBED reads the footage, cuts the dead air, builds the sequence and hands back an edit you can play.",
-        "status": "Edit ready"
+        "title": "Review the work as it takes shape",
+        "body": "Track the steps, refine the edit and motion, create supporting design assets, then prepare a post in Planner.",
+        "status": "ROKA · EDIT · MOTION · DESIGN · PLANNER"
       }
     },
     "styles": {
@@ -340,8 +341,8 @@
       "reel": "Reel"
     },
     "speed": {
-      "title": "An evening of editing, done while you make coffee.",
-      "lead": "The first pass is the part that eats your night. VIBED does it in seconds and leaves the judgement calls to you.",
+      "title": "From the spoken story to a considered edit.",
+      "lead": "Transcript and project analysis help guide the first pass. ROKA reports what it changed and where a step needs your review.",
       "rawLabel": "RAW UPLOAD",
       "editLabel": "AUTO EDIT",
       "cut": "5:21 cut",
@@ -357,22 +358,22 @@
       "p4": "Laid the sequence out in order, ready to play",
       "stat": {
         "a": {
-          "value": "5-15s",
-          "label": "Typical time for the pass to finish on a short edit."
+          "value": "Context",
+          "label": "Project and transcript signals help shape the edit around what was said and what the creator asked for."
         },
         "b": {
-          "value": "0",
-          "label": "Timelines to learn before your first export."
+          "value": "Reviewable",
+          "label": "Edits stay on the timeline, where you can inspect, adjust or undo them."
         },
         "c": {
-          "value": "1",
-          "label": "Place where the whole edit lives, from rushes to export."
+          "value": "Connected",
+          "label": "Editing, motion design, Design Studio and planning share the same project goal."
         }
       }
     },
     "repurpose": {
-      "title": "Stop re-editing the same video three times.",
-      "lead": "One long recording becomes vertical cuts for every platform, each with its own captions and framing.",
+      "title": "Turn a strong moment into a short you can shape.",
+      "lead": "Find promising moments in an edited project, then review the framing, captions and cut before exporting a vertical version.",
       "tiktok": {
         "label": "TIKTOK",
         "caption": "This is the part nobody tells you"
@@ -388,67 +389,67 @@
       "card": {
         "a": {
           "title": "Framed for vertical",
-          "body": "Faces stay centred when the frame goes from wide to 9:16."
+          "body": "Reframe selected footage for vertical formats and adjust the composition on the timeline."
         },
         "b": {
           "title": "Captions that fit",
-          "body": "Burned in, timed to the words, sized for a phone held at arm's length."
+          "body": "Generate or translate a caption track while keeping its timing attached to the spoken video."
         },
         "c": {
           "title": "Picked, not chopped",
-          "body": "The cuts come from the moments that carry the point, not from a fixed clock."
+          "body": "Choose moments for their meaning and story, then review the resulting cut yourself."
         }
       }
     },
     "script": {
-      "title": "Show it a video you like. It edits yours the same way.",
-      "lead": "References, a short brief, a script. Any one of them is enough to tell VIBED how the edit should feel.",
+      "title": "Use a reference to guide the edit, not replace your footage.",
+      "lead": "Share a reference video, a short brief or a script. ROKA can use those cues to shape your own footage and keep your explicit instructions in charge.",
       "step1": "1 REFERENCES",
       "step2": "2 BRIEF",
       "step3": "3 SCRIPT",
       "output": "EDITED LIKE IT",
       "brief": "Keep it quick and dry. Hard cuts, no music bed, captions on every line.",
       "scriptLines": "Open on the problem\nShow the fix working\nEnd on what it cost",
-      "note1": "Drop in clips whose rhythm you want.",
-      "note2": "A couple of lines about tone is enough.",
-      "note3": "Paste the script and it maps onto your footage.",
-      "note4": "The same pacing, your own footage and voice.",
+      "note1": "Share a reference for its pacing, captions or visual language.",
+      "note2": "A short brief can set tone, rhythm and what to preserve.",
+      "note3": "Use a script to guide structure against your source footage.",
+      "note4": "Your footage and story remain the source of the edit.",
       "o1": "Open on the problem",
       "o2": "Show the fix",
       "o3": "What it cost",
       "o4": "End on the point",
-      "shipping": "References, brief and script all feed the same pass."
+      "shipping": "References, briefs and scripts guide the same project workflow."
     },
     "midCta": {
       "title": "Your next edit could already be done.",
-      "body": "Start on the free plan. Three AI passes a month, no card, no watermark on what you export."
+      "body": "From Dec 5, new accounts get 7 days to try every editing style and Auto, with up to 100 AI operations per month. No card. After the trial, Free includes 3 AI operations a month."
     },
     "craft": {
-      "title": "The parts that usually take the longest.",
-      "lead": "Each one runs on the transcript, so it knows what was said and when.",
+      "title": "One creative workspace, from story to delivery.",
+      "lead": "Use transcript-aware editing, caption tools and motion design, then bring the supporting visuals and next steps into the same project.",
       "a": {
-        "title": "Silence and filler",
-        "body": "Dead air and the ums come out in one pass, across every take, without you scrubbing for them."
+        "title": "Story-aware editing",
+        "body": "Use transcript and project analysis to guide silence and filler cleanup, moment selection and the shape of a sequence."
       },
       "b": {
-        "title": "Captions on every line",
-        "body": "Timed to the transcript, burned in at a size that reads on a phone."
+        "title": "Captions and translation",
+        "body": "Create captions from speech, translate the full caption track and keep the words aligned to the video."
       },
       "c": {
-        "title": "Reframing for vertical",
-        "body": "Wide footage becomes 9:16 with the subject still in frame."
+        "title": "Motion graphics on the edit",
+        "body": "Build animated text, vector graphics, backgrounds and speaker framing with the motion tools, then review them against the footage."
       },
       "d": {
-        "title": "Best moments, ranked",
-        "body": "The pass marks the sections that carry the point, so you can keep or drop them in a click."
+        "title": "ROKA keeps the brief in view",
+        "body": "Follow project tasks and progress in chat as work moves between editing, motion and Design Studio."
       },
       "e": {
-        "title": "Social publishing and performance",
-        "body": "Prepare or schedule YouTube Shorts and Instagram Reels, then review available performance metrics. Editing recommendations remain yours to approve."
+        "title": "Planner and publishing",
+        "body": "Prepare or schedule supported social posts in Planner. You stay in control of account connections and approval before publishing."
       },
       "f": {
         "title": "An editable Design Studio",
-        "body": "Build compositions with editable layers, components and fonts. Each project has its own media bin."
+        "body": "Create thumbnails and supporting graphics with editable layers, components and typography, then bring approved assets into the project."
       },
       "proTag": "PRO"
     },
@@ -467,33 +468,33 @@
     "faq": {
       "title": "Questions worth answering.",
       "q1": {
-        "q": "Do I need to know how to edit?",
-        "a": "No. The first pass runs on its own and gives you something playable. If you want a cut changed after that, you ask for it in words."
+        "q": "What can ROKA help me make?",
+        "a": "Give ROKA an outcome and it can guide work across the video edit, motion graphics and Design Studio. It keeps task progress visible so you can review the result in the right place."
       },
       "q2": {
-        "q": "How long does a pass take?",
-        "a": "Short edits usually come back in five to fifteen seconds. Longer recordings take proportionally more, and you can keep working while they run."
+        "q": "Does ROKA publish or schedule without asking?",
+        "a": "No. You review the work and approve external actions such as publishing or scheduling before they happen."
       },
       "q3": {
         "q": "What can I upload?",
-        "a": "Camera files, screen recordings and audio. The free plan takes videos up to twenty minutes, Creator up to ninety, Pro up to four hours."
+        "a": "Camera files, screen recordings, images and audio can be added to a project. Video length depends on your plan: up to 20 minutes on Free, 90 minutes on Creator and 4 hours on Pro."
       },
       "q4": {
         "q": "Can I still change things by hand?",
-        "a": "Yes. Every cut the pass makes is a normal cut you can move, trim or remove, and you can ask for changes in plain language instead."
+        "a": "Yes. Your edit remains on a timeline, and you can adjust, move or undo changes by hand or ask ROKA for a specific revision."
       },
       "q5": {
         "q": "Where does my footage live?",
         "a": "On EU infrastructure. Storage runs for seven days on the free plan, thirty on Creator, and for as long as you subscribe on Pro."
       },
       "q6": {
-        "q": "What happens when the free passes run out?",
-        "a": "Editing by hand keeps working, including silence removal and trim. The AI passes come back next month, or straight away if you upgrade."
+        "q": "What happens after the 7-day editing trial?",
+        "a": "For new accounts starting Dec 5, editing styles and Auto are available for 7 days with up to 100 AI operations per month and no card. Afterward, the Free plan keeps manual editing, projects and export, plus 3 AI operations a month."
       }
     },
     "finalCta": {
       "title": "Your footage is already good.\nThe edit should not be the hard part.",
-      "body": "Start free, run your first pass and see what comes back."
+      "body": "Start with a project and a clear goal. Shape the edit, motion and design, then decide when it is ready to publish."
     },
     "video": {
       "title": "How VIBED works",
