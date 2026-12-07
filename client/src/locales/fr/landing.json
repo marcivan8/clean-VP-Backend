@@ -173,7 +173,7 @@
   "pricing": {
     "eyebrow": "Tarifs simples",
     "headline": "Un outil. Trois vitesses.",
-    "subtitle": "Dès le 5 décembre, les nouveaux comptes ont 7 jours avec les styles de montage et le mode Auto, jusqu’à 100 opérations IA par mois. Ensuite, le plan Gratuit inclut 3 opérations IA par mois.",
+    "subtitle": "Les nouveaux comptes ont 7 jours avec les styles de montage et le mode Auto, jusqu’à 100 opérations IA par mois. Ensuite, le plan Gratuit inclut 3 opérations IA par mois.",
     "plans": {
       "free": {
         "tagline": "Montez votre premier projet. Découvrez le montage conversationnel.",
@@ -182,7 +182,7 @@
           "2 projets actifs",
           "Vidéos jusqu'à 20 minutes",
           "Stockage 7 jours",
-          "7 jours avec tous les styles de montage et le mode Auto pour les nouveaux comptes dès le 5 décembre",
+          "7 jours avec tous les styles de montage et le mode Auto pour les nouveaux comptes",
           "3 opérations IA / mois après l’essai",
           "Suppression des silences et coupe, sans limite",
           "Export MP4, sans filigrane"
@@ -287,7 +287,7 @@
     },
     "cta": {
       "primary": "Commencer gratuitement",
-      "microcopy": "Dès le 5 déc. : 7 jours pour monter · Sans carte",
+      "microcopy": "7 jours pour monter · Sans carte",
       "watch": "Voir comment ça marche"
     },
     "card": {
@@ -422,7 +422,7 @@
     },
     "midCta": {
       "title": "Votre prochain montage pourrait déjà être fait.",
-      "body": "Dès le 5 décembre, les nouveaux comptes disposent de 7 jours avec tous les styles de montage et le mode Auto, jusqu’à 100 opérations IA par mois. Sans carte. Ensuite, le plan Gratuit inclut 3 opérations IA par mois."
+      "body": "Les nouveaux comptes disposent de 7 jours avec tous les styles de montage et le mode Auto, jusqu’à 100 opérations IA par mois. Sans carte. Ensuite, le plan Gratuit inclut 3 opérations IA par mois."
     },
     "craft": {
       "title": "Un espace créatif, de l’histoire à la livraison.",
@@ -489,7 +489,7 @@
       },
       "q6": {
         "q": "Que se passe-t-il après les 7 jours d’essai ?",
-        "a": "À partir du 5 décembre, les nouveaux comptes ont accès aux styles de montage et au mode Auto pendant 7 jours, avec jusqu’à 100 opérations IA par mois et sans carte. Ensuite, le plan Gratuit conserve le montage manuel, les projets et l’export, avec 3 opérations IA par mois."
+        "a": "Les nouveaux comptes ont accès aux styles de montage et au mode Auto pendant 7 jours, avec jusqu’à 100 opérations IA par mois et sans carte. Ensuite, le plan Gratuit conserve le montage manuel, les projets et l’export, avec 3 opérations IA par mois."
       }
     },
     "finalCta": {

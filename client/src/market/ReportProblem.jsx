@@ -3,7 +3,7 @@
  * Shared by the buyer and talent interfaces (R100). Both sides get the same
  * screen and the same clock; a host also gets the damage claim.
  */
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 import useMarketOpsStore from '../store/useMarketOpsStore.js';
 import { REPORT_REASONS, capDamageClaim, eur } from './opsMath.js';
@@ -23,13 +23,15 @@ export default function ReportProblem({ side, onBack, onOpenThread }) {
     const target = reportable[side];
     const [reasonId, setReasonId] = useState('not_as_agreed');
     const [words, setWords] = useState(target?.defaultWords || '');
+    const [evidenceFiles, setEvidenceFiles] = useState([]);
+    const evidenceInput = useRef(null);
     const openReport = reports.find((r) => r.bookingId === target?.bookingId && r.status === 'open');
     const reason = REPORT_REASONS.find((r) => r.id === reasonId);
 
     if (!target) return null;
 
     const send = () => report(
-        reportProblem({ side, reasonId, words }),
+        reportProblem({ side, reasonId, words, evidence: evidenceFiles.map((file) => file.name) }),
         reason.freezes ? `Reported. ${eur(target.amount)} is frozen and both reviews are paused.` : 'Sent to moderation, confidentially.',
     );
 
@@ -93,10 +95,10 @@ export default function ReportProblem({ side, onBack, onOpenThread }) {
 
                             <div className="mk-label"><Eyebrow as="span">Proof</Eyebrow></div>
                             <div className="mk-thumbs">
-                                <div className="mk-thumb" aria-label="Attached file" />
-                                <div className="mk-thumb" aria-label="Attached file" />
-                                <button type="button" className="mk-thumb is-drop" aria-label="Add a file"><ArrowUp size={18} /></button>
-                                <span className="mk-muted" style={{ fontSize: 14, maxWidth: 190 }}>Files already in the room are attached for you</span>
+                                {evidenceFiles.map((file, index) => <div key={`${file.name}-${index}`} className="mk-thumb" title={file.name} aria-label={`Selected file: ${file.name}`} style={{ display: 'grid', placeItems: 'center', padding: 8, overflow: 'hidden', fontSize: 12, textAlign: 'center' }}>{file.name}</div>)}
+                                <input ref={evidenceInput} type="file" multiple className="sr-only" onChange={(event) => setEvidenceFiles((files) => [...files, ...Array.from(event.target.files || [])])} />
+                                <button type="button" className="mk-thumb is-drop" aria-label="Add a file" onClick={() => evidenceInput.current?.click()}><ArrowUp size={18} /></button>
+                                <span className="mk-muted" style={{ fontSize: 14, maxWidth: 190 }}>{evidenceFiles.length ? `${evidenceFiles.length} file(s) selected for this report` : 'Add supporting files, or use files already in the room'}</span>
                             </div>
 
                             {reason.freezes ? (
@@ -131,6 +133,8 @@ function HostDamage({ report }) {
     const claimDeposit = useMarketOpsStore((s) => s.claimDeposit);
     const releaseDeposit = useMarketOpsStore((s) => s.releaseDeposit);
     const [cost, setCost] = useState('180');
+    const [evidenceFiles, setEvidenceFiles] = useState([]);
+    const evidenceInput = useRef(null);
     const cap = capDamageClaim(cost, host.deposit);
 
     return (
@@ -150,9 +154,9 @@ function HostDamage({ report }) {
                 <>
                     <div className="mk-label"><Eyebrow as="span">What was damaged</Eyebrow></div>
                     <div className="mk-thumbs">
-                        <div className="mk-thumb is-wide" />
-                        <div className="mk-thumb is-wide" />
-                        <button type="button" className="mk-thumb is-wide is-drop" aria-label="Add a photo"><ArrowUp size={18} /></button>
+                        {evidenceFiles.map((file, index) => <div key={`${file.name}-${index}`} className="mk-thumb is-wide" title={file.name} aria-label={`Selected photo: ${file.name}`} style={{ display: 'grid', placeItems: 'center', padding: 8, overflow: 'hidden', fontSize: 12, textAlign: 'center' }}>{file.name}</div>)}
+                        <input ref={evidenceInput} type="file" accept="image/*" multiple className="sr-only" onChange={(event) => setEvidenceFiles((files) => [...files, ...Array.from(event.target.files || [])])} />
+                        <button type="button" className="mk-thumb is-wide is-drop" aria-label="Add a photo" onClick={() => evidenceInput.current?.click()}><ArrowUp size={18} /></button>
                     </div>
                     <p className="mk-note">Photos carry their capture time and must be taken within 24 h of wrap. A picture from before the shoot, or after the window, cannot support a claim, and the system says so rather than letting it through.</p>
 
@@ -173,7 +177,7 @@ function HostDamage({ report }) {
                         <b className="mk-strong">The host never decides.</b> <span className="mk-muted">A report opens a dispute with the same 72 h clock and the same split outcomes. A host who could keep a deposit unilaterally would be a reason not to book studios at all.</span>
                     </p>
                     <div className="mk-btn-row" style={{ marginTop: 20 }}>
-                        <Btn tone="danger" onClick={() => report(claimDeposit(cost), `Claim of ${eur(cap.amount, { decimals: 0 })} sent. A dispute is open.`)} disabled={cap.amount <= 0}>
+                        <Btn tone="danger" onClick={() => report(claimDeposit(cost, evidenceFiles.map((file) => file.name)), `Claim of ${eur(cap.amount, { decimals: 0 })} sent. A dispute is open.`)} disabled={cap.amount <= 0}>
                             Claim {eur(cap.amount, { decimals: 0 })} of the deposit
                         </Btn>
                         <Btn onClick={() => report(releaseDeposit(), 'Deposit released.')}>Release the deposit</Btn>

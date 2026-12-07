@@ -196,7 +196,7 @@ const useMarketOpsStore = create((set, get) => {
         },
 
         /* ── Report a problem (screen 29) ─────────────────────────────── */
-        reportProblem: ({ side, reasonId, words }) => {
+        reportProblem: ({ side, reasonId, words, evidence = [] }) => {
             const s = get();
             const target = s.reportable[side];
             const reason = REPORT_REASONS.find((r) => r.id === reasonId);
@@ -207,6 +207,7 @@ const useMarketOpsStore = create((set, get) => {
             const report = {
                 id: `rp_${target.bookingId}`, side, bookingId: target.bookingId, reasonId,
                 words: String(words || '').trim(), amount: target.amount || 0,
+                evidence: Array.isArray(evidence) ? evidence.filter((name) => typeof name === 'string').slice(0, 20) : [],
                 freezes: reason.freezes, status: 'open', openedAt: Date.now(),
             };
             set((st) => ({
@@ -232,13 +233,13 @@ const useMarketOpsStore = create((set, get) => {
         },
 
         /** A host claims part of the deposit. The host never decides: this opens a dispute. */
-        claimDeposit: (claimed) => {
+        claimDeposit: (claimed, evidence = []) => {
             const s = get();
             const host = s.reportable.host;
             if (host.resolved) return fail('The deposit is already settled.');
             const cap = capDamageClaim(claimed, host.deposit);
             if (cap.amount <= 0) return fail('Enter the cost of the damage.');
-            set((st) => ({ reportable: { ...st.reportable, host: { ...host, resolved: 'claimed', claimed: cap.amount } } }));
+            set((st) => ({ reportable: { ...st.reportable, host: { ...host, resolved: 'claimed', claimed: cap.amount, evidence: Array.isArray(evidence) ? evidence.filter((name) => typeof name === 'string').slice(0, 20) : [] } } }));
             log(`host claimed €${cap.amount} of the €${host.deposit} deposit on ${host.bookingId}, dispute opened`, 'Host');
             return { ok: true, ...cap };
         },

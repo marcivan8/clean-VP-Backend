@@ -477,7 +477,10 @@ function layoutLines(ctx, tokens, looks, fontPx, maxWidth, gapMode, fontFor = nu
 function backgroundPaddingEm(style) {
     const legacy = Number(style?.backgroundPadding);
     const hasLegacy = Number.isFinite(legacy) && legacy > 0;
-    const pick = (value, fallback) => Math.max(0, Number.isFinite(Number(value)) ? Number(value) : fallback);
+    // Null represents an unset legacy value. Number(null) is zero, which
+    // incorrectly erased preview-default padding in persisted captions.
+    const pick = (value, fallback) => Math.max(0,
+        value != null && Number.isFinite(Number(value)) ? Number(value) : fallback);
     return {
         x: pick(style?.backgroundPaddingX, hasLegacy ? legacy : 0.16),
         y: pick(style?.backgroundPaddingY, hasLegacy ? legacy * 0.55 : 0.08),

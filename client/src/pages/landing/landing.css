@@ -53,15 +53,49 @@
   --vl-violet: var(--violet);
   --vl-violet-soft: var(--violet-soft);
 
+  /* Cool, restrained accents let the product footage carry the color. */
+  --vl-cyan: #62dbe4;
+  --vl-cyan-soft: #a4f0f3;
+  --vl-violet: #9a62f4;
+  --vl-violet-soft: #c1a0ff;
+
   /* type */
   --vl-display: var(--f-display);
   --vl-sans: var(--f-sans);
   --vl-mono: var(--f-mono);
 
-  background: var(--vl-bg);
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  background:
+    radial-gradient(72% 34% at 50% 0%, rgba(12, 45, 54, 0.26), transparent 78%),
+    linear-gradient(180deg,
+      #070a10 0%,
+      #081016 14%,
+      #0a1018 28%,
+      #0c0c17 44%,
+      #090d15 60%,
+      #0b0d17 76%,
+      #100b19 90%,
+      #070a10 100%);
   color: var(--vl-ink);
   font-family: var(--vl-sans);
 }
+.vibed-landing::before {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(58% 38% at 8% 18%, rgba(0, 229, 255, 0.075), transparent 76%),
+    radial-gradient(55% 42% at 94% 54%, rgba(138, 43, 226, 0.07), transparent 78%),
+    radial-gradient(62% 34% at 44% 88%, rgba(0, 229, 255, 0.035), transparent 78%);
+}
+.vibed-landing > * { position: relative; }
+.vibed-landing .vl-sec,
+.vibed-landing .vl-mid-cta,
+.vibed-landing .vl-trust-bar { background: transparent !important; }
 
 
 .vibed-landing ::selection {
@@ -227,6 +261,34 @@
   50%      { transform: translateY(-20px); }
 }
 .vibed-landing .vl-drift { animation: vlDrift 13s ease-in-out infinite; }
+
+/* Real feature clips replace the drawn product illustrations in context. */
+.vibed-landing .vl-feature-video {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid rgba(220, 236, 246, 0.14);
+  border-radius: 12px;
+  background: #06090f;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28), 0 0 36px rgba(0, 229, 255, 0.04);
+}
+.vibed-landing .vl-card > .vl-feature-video { margin-top: 20px; }
+.vibed-landing .vl-card > .vl-craft-video { margin-top: 0; }
+.vibed-landing .vl-feature-video-wide { width: min(100%, 1040px); }
+.vibed-landing .vl-feature-video-project-assets { aspect-ratio: 5.48 / 1; }
+.vibed-landing .vl-feature-video-workflow,
+.vibed-landing .vl-feature-video-studio { aspect-ratio: 1.97 / 1; }
+.vibed-landing .vl-feature-video video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #06090f;
+}
+.vibed-landing .vl-feature-video-wide { max-width: 1040px; margin: 0 auto 48px; border-radius: 18px; }
+.vibed-landing .vl-craft-video { margin-bottom: 20px; border-radius: 11px; }
+.vibed-landing .vl-craft-video video { object-fit: cover; }
 
 /* ── responsive ─────────────────────────────────────────────────────────── */
 @media (max-width: 1100px) {

@@ -36,6 +36,8 @@ assert.match(layout, /useSensor\(TouchSensor,\s*\{ activationConstraint: \{ dela
 assert.match(track, /data-timeline-track=\{track\.id\}/, 'timeline lanes expose their track for targeted drops');
 assert.match(assetCard, /draggable=\{true\}/, 'media cards remain draggable on desktop and hybrid devices');
 assert.match(assetCard, /application\/x-vibed-asset-id/, 'asset drag carries an explicit asset identifier');
+assert.match(assetCard, /aria-label=\{t\('draggableAsset\.deleteAsset'\)\}[\s\S]*onClick=\{\(e\) => \{[\s\S]*removeAsset\(asset\.id\)/, 'delete asset is activated by click and keyboard, not pointer-down only');
+assert.match(assetCard, /aria-label=\{t\('draggableAsset\.addAsOverlay'\)\}[\s\S]*onClick=\{\(e\) => \{[\s\S]*addOverlayClip\(asset\)/, 'add overlay is activated by click and keyboard while staying inside the media card');
 assert.match(timeline, /onDragOver=\{handleAssetDragOver\}[\s\S]*onDrop=\{handleAssetDrop\}/, 'the timeline accepts native asset drops, including when no tracks exist');
 assert.match(timeline, /addAssetAtTimelinePosition\(state, asset, targetTrackId, position\.time\)/, 'drop handling creates a track when required and inserts the asset');
 assert.match(timeline, /data-testid="asset-drop-indicator"/, 'drop position is visibly marked on the timeline');

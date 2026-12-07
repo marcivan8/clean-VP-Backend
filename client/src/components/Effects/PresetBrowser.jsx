@@ -3,7 +3,7 @@
  * Browse, search, and apply effect presets.
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     Search,
@@ -208,6 +208,8 @@ const PresetBrowser = ({
     const { t } = useTranslation('editor');
     const [searchQuery, setSearchQuery] = useState('');
     const [activeTab, setActiveTab] = useState('all'); // 'all', 'favorites', 'user'
+    const [presetNotice, setPresetNotice] = useState('');
+    const importInputRef = useRef(null);
     const [favorites, setFavorites] = useState(() => {
         try {
             return JSON.parse(localStorage.getItem('vp_preset_favorites') || '[]');
@@ -223,7 +225,8 @@ const PresetBrowser = ({
         search,
         applyPreset,
         saveUserPreset,
-        deleteUserPreset
+        deleteUserPreset,
+        importPreset
     } = usePresets();
 
     const handleSearch = (query) => {
@@ -249,6 +252,40 @@ const PresetBrowser = ({
             localStorage.setItem('vp_preset_favorites', JSON.stringify(next));
             return next;
         });
+    };
+
+    const handleExportPresets = () => {
+        let saved = [];
+        try { saved = Object.values(JSON.parse(localStorage.getItem('vp_user_presets') || '{}')); } catch { saved = []; }
+        if (!saved.length) {
+            setPresetNotice(t('effects.noUserPresetsToExport', 'Save a preset before exporting.'));
+            return;
+        }
+        const blob = new Blob([JSON.stringify({ version: 1, presets: saved }, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'vibed-effect-presets.json';
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setPresetNotice(t('effects.presetsExported', { count: saved.length, defaultValue: `${saved.length} preset(s) exported.` }));
+    };
+
+    const handleImportPresets = async (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+        try {
+            const parsed = JSON.parse(await file.text());
+            const items = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.presets) ? parsed.presets : [parsed]);
+            const valid = items.filter(item => item && typeof item.name === 'string' && Array.isArray(item.effects));
+            if (!valid.length) throw new Error(t('effects.invalidPresetFile', 'This file does not contain a valid effect preset.'));
+            valid.forEach(item => importPreset(JSON.stringify(item)));
+            setPresetNotice(t('effects.presetsImported', { count: valid.length, defaultValue: `${valid.length} preset(s) imported.` }));
+            setActiveTab('user');
+        } catch (error) {
+            setPresetNotice(error?.message || t('effects.presetImportFailed', 'Could not import that preset file.'));
+        }
     };
 
     // Filter presets based on tab
@@ -364,15 +401,17 @@ const PresetBrowser = ({
 
             {/* Footer actions */}
             <div className="px-4 py-3 border-t border-border flex gap-2">
-                <button className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-secondary rounded-lg hover:bg-white/10 transition-colors text-sm">
-                    <Download className="w-4 h-4" />
+                <input ref={importInputRef} type="file" accept=".json,application/json" className="hidden" onChange={handleImportPresets} />
+                <button type="button" onClick={() => importInputRef.current?.click()} className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-secondary rounded-lg hover:bg-white/10 transition-colors text-sm">
+                    <Upload className="w-4 h-4" />
                     {t('effects.import')}
                 </button>
-                <button className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-secondary rounded-lg hover:bg-white/10 transition-colors text-sm">
-                    <Upload className="w-4 h-4" />
+                <button type="button" onClick={handleExportPresets} className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-secondary rounded-lg hover:bg-white/10 transition-colors text-sm">
+                    <Download className="w-4 h-4" />
                     {t('effects.export')}
                 </button>
             </div>
+            {presetNotice && <p role="status" className="px-4 pb-3 text-xs text-muted-foreground">{presetNotice}</p>}
         </div>
     );
 };

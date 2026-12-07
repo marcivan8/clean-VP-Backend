@@ -73,6 +73,7 @@ import { captureEvent } from '../lib/posthog';
 import { countMetric, distributionMetric, nowMs, timelineBucket, timelineSecondsFromTracks } from '../utils/metrics';
 import { computeDragSnap } from '../timeline/dragSnap.js';
 import { createClipCollisionDetection, getClipDropStart } from '../timeline/clipDrop.js';
+import { nextClipBoundary } from '../timeline/clipNav.js';
 
 import { probeMedia, probeVideoUrlDimensions } from '../utils/mediaProbe';
 import { takePendingNewVideoFiles } from '../utils/pendingNewVideo.js';
@@ -3248,7 +3249,7 @@ const IDELayout = ({ mode = 'editor' }) => {
                                 <button type="button" aria-label={isPlaying ? "Pause preview" : "Play preview"} className="hover:text-primary transition-colors" onClick={() => useTimelineStore.getState().togglePlay()} style={{ color: "var(--fg)" }}>
                                     {!isPlaying ? <Play className="fill-current" /> : <Pause className="fill-current" />}
                                 </button>
-                                <button type="button" aria-label="Skip forward" className="hover:text-primary transition-colors" style={{ color: "var(--fg-3)" }}><SkipForward /></button>
+                                <button type="button" aria-label="Skip forward" className="hover:text-primary transition-colors" onClick={() => { const state = useTimelineStore.getState(); state.seek(nextClipBoundary(state.tracks, state.currentTime)); }} style={{ color: "var(--fg-3)" }}><SkipForward /></button>
                                 <div className="w-px h-3.5 mx-1" style={{ background: "var(--line-strong)" }} />
                                 <span style={{ fontFamily: "var(--f-mono)", fontSize: 10, color: "var(--fg-3)", letterSpacing: "0.06em" }}>
                                     <VideoTimeDisplay />

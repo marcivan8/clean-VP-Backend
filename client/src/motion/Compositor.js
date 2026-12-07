@@ -660,21 +660,78 @@ export function buildCompositionPlan(tracks, opts = {}) {
     // zIndex counts up from 1: the base track is 0 and is not in this list.
     let zIndex = 1;
 
+    // A compound scene is stored on one overlay track so it can be moved as a
+    // single timeline item. Plain scene text normally lives on a text track,
+    // where the caption/text exporter handles it directly. Inside a compound
+    // clip it must instead become a generated rich-text graphic; otherwise
+    // the worker mistakes it for a remote media source and silently skips it.
+    const asCompoundGraphic = (parent, child) => {
+        const expanded = {
+            ...child,
+            id: `${parent.id}-${child.id || child.nodeId || 'layer'}`,
+            start: Number(parent.start || 0) + (child.relativeStart ?? (Number(child.start) || 0)),
+            duration: Number(child.duration) || parent.duration,
+            x: child.x != null ? (Number(parent.x ?? 50) + (Number(child.x) - 50)) : parent.x,
+            y: child.y != null ? (Number(parent.y ?? 50) + (Number(child.y) - 50)) : parent.y,
+            scale: (Number(parent.scale) || 1) * (Number(child.scale) || 1),
+            opacity: (Number(parent.opacity) || 1) * (Number(child.opacity) || 1),
+            rotation: (Number(parent.rotation) || 0) + (Number(child.rotation) || 0),
+        };
+        if (child.type !== 'text') return expanded;
+
+        const graphicWidth = Number(child.metadata?.resolution?.w) > 0
+            ? Number(child.metadata.resolution.w) : Math.max(1, frame.width * 0.25);
+        const graphicHeight = Number(child.metadata?.resolution?.h) > 0
+            ? Number(child.metadata.resolution.h) : Math.max(1, frame.height * 0.25);
+        const style = {
+            fontFamily: child.fontFamily,
+            fontSize: child.fontSize,
+            fontWeight: child.fontWeight,
+            fontStyle: child.fontStyle,
+            textDecoration: child.textDecoration,
+            color: child.color,
+            textAlign: child.textAlign,
+            stroke: child.stroke,
+            shadow: child.textShadow,
+            tracking: child.tracking,
+            lineHeight: child.lineHeight,
+            backgroundColor: child.backgroundColor,
+            backgroundOpacity: child.backgroundOpacity,
+            backgroundPadding: child.backgroundPadding,
+            backgroundPaddingX: child.backgroundPaddingX,
+            backgroundPaddingY: child.backgroundPaddingY,
+            backgroundRadius: child.backgroundRadius,
+            captionStyle: child.captionStyle,
+        };
+        for (const key of Object.keys(style)) if (style[key] == null) delete style[key];
+        const params = {
+            w: graphicWidth,
+            h: graphicHeight,
+            text: child.content ?? child.name ?? '',
+            runs: child.runs || null,
+            charAnim: child.charAnim || null,
+            textPath: child.textPath || null,
+            style,
+        };
+        if (Array.isArray(child.words) && child.words.length) {
+            params.captionMode = true;
+            params.captionWords = child.words;
+            params.captionStyle = child.captionStyle || {};
+            params.captionTimeOffset = Number(child.start) || 0;
+        }
+        return {
+            ...expanded,
+            type: 'template',
+            template: { kind: 'rich-text', params },
+            metadata: { ...(child.metadata || {}), resolution: { w: graphicWidth, h: graphicHeight } },
+        };
+    };
+
     for (const track of overlayTracks) {
         const rawClips = track.clips || [];
         const expandedClips = rawClips.flatMap(c => {
             if (c?.isCompound && Array.isArray(c.compoundLayers)) {
-                return c.compoundLayers.map(l => ({
-                    ...l,
-                    id: `${c.id}-${l.id || l.nodeId || Math.random().toString(36).slice(2, 6)}`,
-                    start: c.start + (l.relativeStart ?? (Number(l.start) || 0)),
-                    duration: Number(l.duration) || c.duration,
-                    x: l.x != null ? (Number(c.x ?? 50) + (Number(l.x) - 50)) : c.x,
-                    y: l.y != null ? (Number(c.y ?? 50) + (Number(l.y) - 50)) : c.y,
-                    scale: (Number(c.scale) || 1) * (Number(l.scale) || 1),
-                    opacity: (Number(c.opacity) || 1) * (Number(l.opacity) || 1),
-                    rotation: (Number(c.rotation) || 0) + (Number(l.rotation) || 0),
-                }));
+                return c.compoundLayers.map(layer => asCompoundGraphic(c, layer));
             }
             return [c];
         });

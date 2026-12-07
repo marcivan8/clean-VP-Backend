@@ -5002,14 +5002,14 @@ module.exports = async function processExportJob(job) {
                                         ? { ...clip.stroke, width: (Number(clip.stroke.width) || 0) * captionScaleFactor }
                                         : null,
                                     backgroundColor: clip.backgroundColor,
-                                    backgroundOpacity: Number.isFinite(Number(clip.backgroundOpacity))
+                                    backgroundOpacity: clip.backgroundOpacity != null && Number.isFinite(Number(clip.backgroundOpacity))
                                         ? Number(clip.backgroundOpacity) : 100,
                                     backgroundPadding: Number(clip.backgroundPadding) || 0,
-                                    backgroundPaddingX: Number.isFinite(Number(clip.backgroundPaddingX))
+                                    backgroundPaddingX: clip.backgroundPaddingX != null && Number.isFinite(Number(clip.backgroundPaddingX))
                                         ? Number(clip.backgroundPaddingX) : undefined,
-                                    backgroundPaddingY: Number.isFinite(Number(clip.backgroundPaddingY))
+                                    backgroundPaddingY: clip.backgroundPaddingY != null && Number.isFinite(Number(clip.backgroundPaddingY))
                                         ? Number(clip.backgroundPaddingY) : undefined,
-                                    backgroundRadius: Number.isFinite(Number(clip.backgroundRadius))
+                                    backgroundRadius: clip.backgroundRadius != null && Number.isFinite(Number(clip.backgroundRadius))
                                         ? Number(clip.backgroundRadius) : undefined,
                                 },
                                 geometry: [{
@@ -5176,10 +5176,10 @@ module.exports = async function processExportJob(job) {
                     // background entirely made fallback exports diverge from
                     // the preview.
                     const legacyPadding = Number(clip.backgroundPadding);
-                    const padX = Math.max(0, Number.isFinite(Number(clip.backgroundPaddingX))
+                    const padX = Math.max(0, clip.backgroundPaddingX != null && Number.isFinite(Number(clip.backgroundPaddingX))
                         ? Number(clip.backgroundPaddingX)
                         : (legacyPadding > 0 ? legacyPadding : 0.16));
-                    const padY = Math.max(0, Number.isFinite(Number(clip.backgroundPaddingY))
+                    const padY = Math.max(0, clip.backgroundPaddingY != null && Number.isFinite(Number(clip.backgroundPaddingY))
                         ? Number(clip.backgroundPaddingY)
                         : (legacyPadding > 0 ? legacyPadding * 0.55 : 0.08));
                     const boxPadding = Math.max(0, Math.round(Math.max(padX, padY) * size));

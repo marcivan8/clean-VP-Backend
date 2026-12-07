@@ -441,7 +441,11 @@ export function buildCaptionProgram(tracks, baseClips, opts = {}) {
                     stroke: clip.stroke || null,
                     shadow: parseTextShadow(clip.textShadow),
                     backgroundColor: clip.backgroundColor || null,
-                    backgroundOpacity: Number.isFinite(Number(clip.backgroundOpacity)) ? Number(clip.backgroundOpacity) : 100,
+                    // Null is the persisted "unset" value, not numeric zero.
+                    // Number(null) === 0 otherwise silently removes the panel
+                    // in exports while the editor displays its 100% default.
+                    backgroundOpacity: clip.backgroundOpacity != null && Number.isFinite(Number(clip.backgroundOpacity))
+                        ? Number(clip.backgroundOpacity) : 100,
                     backgroundPadding: Number(clip.backgroundPadding) || 0,
                     backgroundPaddingX: clip.backgroundPaddingX != null && Number.isFinite(Number(clip.backgroundPaddingX)) ? Number(clip.backgroundPaddingX) : undefined,
                     backgroundPaddingY: clip.backgroundPaddingY != null && Number.isFinite(Number(clip.backgroundPaddingY)) ? Number(clip.backgroundPaddingY) : undefined,

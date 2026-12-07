@@ -768,7 +768,7 @@ function compilePlaceContextualBroll(step, ctx) {
 }
 
 function compileFetchStockBroll(step, ctx) {
-    if (!step.query || !String(step.query).trim()) return skipped(step.step_id, 'fetch_stock_broll requires a query');
+    if (!step.query || !String(step.query).trim()) return skip(step.step_id, 'fetch_stock_broll requires a query');
     return ok(step.step_id, [
         cmd(ENGINE.STORE, 'fetchStockBroll', { query: step.query },
             { source_step_id: step.step_id, description: `Fetch stock footage: "${step.query}"` }),
@@ -806,9 +806,9 @@ function compileCreateBrollTrack(step, ctx) {
 }
 
 function compileMoveClipToTrack(step, ctx) {
-    if (!step.clip_id)      return skipped(step.step_id, 'move_clip_to_track requires clip_id');
-    if (!step.from_track_id) return skipped(step.step_id, 'move_clip_to_track requires from_track_id');
-    if (!step.to_track_id)  return skipped(step.step_id, 'move_clip_to_track requires to_track_id');
+    if (!step.clip_id)      return skip(step.step_id, 'move_clip_to_track requires clip_id');
+    if (!step.from_track_id) return skip(step.step_id, 'move_clip_to_track requires from_track_id');
+    if (!step.to_track_id)  return skip(step.step_id, 'move_clip_to_track requires to_track_id');
     return ok(step.step_id, [
         cmd(ENGINE.STORE, 'moveClipToTrack',
             { fromTrackId: step.from_track_id, clipId: step.clip_id, toTrackId: step.to_track_id },

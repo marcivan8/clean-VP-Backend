@@ -83,10 +83,10 @@ function captionBoxOptions(style, fontSize) {
     const opacity = Math.max(0, Math.min(100, Number(style.backgroundOpacity ?? 100))) / 100;
     const alpha = Math.max(0, Math.min(1, color.alpha * opacity));
     const legacy = Number(style.backgroundPadding);
-    const paddingX = Math.max(0, Number.isFinite(Number(style.backgroundPaddingX))
+    const paddingX = Math.max(0, style.backgroundPaddingX != null && Number.isFinite(Number(style.backgroundPaddingX))
         ? Number(style.backgroundPaddingX)
         : (Number.isFinite(legacy) && legacy > 0 ? legacy : 0.16));
-    const paddingY = Math.max(0, Number.isFinite(Number(style.backgroundPaddingY))
+    const paddingY = Math.max(0, style.backgroundPaddingY != null && Number.isFinite(Number(style.backgroundPaddingY))
         ? Number(style.backgroundPaddingY)
         : (Number.isFinite(legacy) && legacy > 0 ? legacy * 0.55 : 0.08));
     // drawtext exposes one box border width rather than the independently

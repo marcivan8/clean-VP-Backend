@@ -20,6 +20,7 @@ import { PARAM_TYPES } from '../effects/EffectNode.js';
 import { COMPONENT_IDS } from '../motion/ComponentLibrary.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { validateMotionExpression } from '../motion/MotionExpression.js';
+import { currentAutoRunId } from './autoRunContext.js';
 
 /**
  * The footage effects the AI may put on a clip.
@@ -2561,6 +2562,7 @@ export class VideoEditorTools {
     async placeContextualBroll(args = {}, signal = null) {
         try {
             const state = this.store;
+            const autoMode = Boolean(currentAutoRunId());
             const selectedRange = args.targetRange || state.selectedTimelineRange;
             const targetStart = Number(selectedRange?.start);
             const targetEnd = Number(selectedRange?.end);
@@ -2580,24 +2582,27 @@ export class VideoEditorTools {
 
             const projectId = state.projectId || null;
             let profiles = [];
-            // Local asset matching is optional. Unsaved projects have no
-            // profile endpoint to query, and a temporary profile-service
-            // failure must not block independent stock footage placement.
+            // Local asset matching is optional. Auto mode still searches the
+            // user's media bin, but never substitutes provider stock footage
+            // if analysis is unavailable or no local match exists.
             if (projectId) {
                 try {
                     const response = await authFetch(`/api/brain/broll-profiles?projectId=${encodeURIComponent(projectId)}`, { signal });
                     if (response.ok) profiles = (await response.json())?.profiles || [];
-                    else console.warn(`[VideoEditorTools] b-roll profiles unavailable (${response.status}); trying stock footage`);
+                    else console.warn(`[VideoEditorTools] b-roll profiles unavailable (${response.status})`);
                 } catch (profileError) {
                     if (signal?.aborted) throw profileError;
-                    console.warn('[VideoEditorTools] b-roll profile lookup failed; trying stock footage:', profileError.message);
+                    console.warn('[VideoEditorTools] b-roll profile lookup failed:', profileError.message);
                 }
             }
 
             // Checked against the media BIN, not the timeline — see
             // buildBrollCandidates' doc comment. A match can now be an asset
             // the user imported but never dragged onto a track yet.
-            let candidates = buildBrollCandidates(profiles, state.assets);
+            const candidateAssets = autoMode
+                ? (state.assets || []).filter(asset => !asset?.provider && !asset?.isStock && !asset?.stockProvider && String(asset?.role || '').toLowerCase() !== 'stock')
+                : state.assets;
+            let candidates = buildBrollCandidates(profiles, candidateAssets);
             const preferredAssetIds = new Set((Array.isArray(args.preferredAssetIds) ? args.preferredAssetIds : []).filter(Boolean));
             if (preferredAssetIds.size > 0) {
                 const preferred = candidates.filter(candidate => preferredAssetIds.has(candidate.assetId));
@@ -2611,13 +2616,9 @@ export class VideoEditorTools {
             );
 
             if (candidates.length === 0) {
-                // ADR-001 follow-up: nothing local to match against. Rather
-                // than stopping here, fall back to the configured stock
-                // provider — the same
-                // suggest-broll pass the Asset Panel's "Suggest b-roll"
-                // button runs, but auto-inserted instead of waiting for
-                // manual approval (this tool only runs when the user or an
-                // Auto-mode playbook explicitly asked for b-roll placement).
+                // Manual contextual b-roll can use stock as a fallback. Auto
+                // mode is deliberately limited to footage the user already
+                // added to this project.
                 const stock = await this._fetchStockBrollFallback(words, chapterBoundaries, signal, [], hasTargetRange ? { start: targetStart, end: targetEnd } : null, args.maxPlacements);
                 if (stock.inserted > 0) {
                     return {
@@ -2811,6 +2812,9 @@ export class VideoEditorTools {
      * @returns {Promise<{inserted:number, placements:Array, provider?:string, reason?:string}>}
      */
     async _fetchStockBrollFallback(words, chapterBoundaries, signal = null, existingPlacements = [], targetRange = null, maxSuggestions = 6) {
+        if (currentAutoRunId()) {
+            return { inserted: 0, placements: [], reason: 'stock media is disabled in Auto mode; only project footage is used' };
+        }
         try {
             const response = await authFetch('/api/stock/suggest-broll', {
                 method: 'POST',
@@ -3061,6 +3065,9 @@ export class VideoEditorTools {
      * @param {AbortSignal|null} signal
      */
     async fetchStockBroll({ query } = {}, signal = null) {
+        if (currentAutoRunId()) {
+            return { success: false, message: 'Stock footage is disabled in Auto mode. Add footage to the project media bin to use it in an automatic edit.' };
+        }
         const q = String(query || '').trim();
         if (!q) return { success: false, message: 'No search query given for stock footage.' };
 
@@ -4043,6 +4050,9 @@ export class VideoEditorTools {
      * since there is no existing footage here to lay anything over.
      */
     async createVideoFromScript(args = {}, signal = null) {
+        if (currentAutoRunId()) {
+            return { success: false, message: 'Script-to-video stock sourcing is disabled in Auto mode. Add your own images or videos to the project first.' };
+        }
         const script = String(args.script || '').trim();
         if (!script) {
             return { success: false, message: 'No script text was given to build a video from.' };

@@ -173,7 +173,7 @@
   "pricing": {
     "eyebrow": "Simple pricing",
     "headline": "One tool. Three speeds.",
-    "subtitle": "From Dec 5, new accounts get 7 days of editing styles and Auto, with up to 100 AI operations a month. Afterward, the Free plan includes 3 AI operations a month.",
+    "subtitle": "New accounts get 7 days of editing styles and Auto, with up to 100 AI operations a month. Afterward, the Free plan includes 3 AI operations a month.",
     "plans": {
       "free": {
         "tagline": "Edit your first project. Feel what conversational editing is.",
@@ -182,7 +182,7 @@
           "2 active projects",
           "Videos up to 20 minutes",
           "7 day storage",
-          "7-day trial of all editing styles and Auto for new accounts from Dec 5",
+          "7-day trial of all editing styles and Auto for new accounts",
           "3 AI operations / month after the trial",
           "Silence removal & trim, unlimited",
           "MP4 export, no watermark"
@@ -287,7 +287,7 @@
     },
     "cta": {
       "primary": "Start editing free",
-      "microcopy": "From Dec 5: 7 days of editing access · No card",
+      "microcopy": "7 days of editing access · No card",
       "watch": "Watch how it works"
     },
     "card": {
@@ -422,7 +422,7 @@
     },
     "midCta": {
       "title": "Your next edit could already be done.",
-      "body": "From Dec 5, new accounts get 7 days to try every editing style and Auto, with up to 100 AI operations per month. No card. After the trial, Free includes 3 AI operations a month."
+      "body": "New accounts get 7 days to try every editing style and Auto, with up to 100 AI operations per month. No card. After the trial, Free includes 3 AI operations a month."
     },
     "craft": {
       "title": "One creative workspace, from story to delivery.",

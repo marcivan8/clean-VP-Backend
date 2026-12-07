@@ -839,7 +839,7 @@ export class PresetLibrary {
         const preset = EffectPreset.fromJSON(jsonContent);
 
         // Generate new ID to avoid conflicts
-        preset.id = `preset-imported-${Date.now()}`;
+        preset.id = `preset-imported-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
         this.addPreset(preset);
         this.saveUserPreset(preset);

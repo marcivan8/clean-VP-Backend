@@ -4,6 +4,7 @@ import Icon from './LandingIcons';
 import { Reveal, Stagger, StaggerItem, GrowBar } from './motionPrimitives';
 import { EASE, DUR } from './motion';
 import { motion as Motion, useReducedMotion } from 'framer-motion';
+import FeatureVideo from './FeatureVideo';
 
 /* Shared bits ------------------------------------------------------------- */
 
@@ -86,38 +87,11 @@ const STYLE_ORDER = [
     { key: STYLE_KEYS[0], active: true },
 ];
 
-/** The dropzone with a file settling into it the first time it is seen. */
-const DropZone = ({ label }) => {
-    const still = useReducedMotion();
-
-    return (
-        <div style={{
-            position: 'relative', overflow: 'hidden',
-            height: 66, borderRadius: 12, display: 'flex',
-            alignItems: 'center', justifyContent: 'center', gap: 9,
-            border: '1.5px dashed rgba(255,255,255,0.18)',
-        }}>
-            <Motion.div
-                style={{ display: 'flex', alignItems: 'center', gap: 9 }}
-                initial={still ? false : { y: -34, opacity: 0 }}
-                whileInView={still ? undefined : { y: 0, opacity: 1 }}
-                viewport={{ once: true, amount: 0.6 }}
-                transition={{ duration: 0.6, ease: EASE, delay: 0.35 }}
-            >
-                <Icon name="upload" size={16} color="var(--vl-ink-4)" />
-                <span className="vl-mono" style={{ fontSize: 11.5, color: 'var(--vl-ink-4)' }}>
-                    {label}
-                </span>
-            </Motion.div>
-        </div>
-    );
-};
-
 export const HowItWorks = () => {
     const { t } = useTranslation('landing');
 
     return (
-        <section className="vl-sec" id="how" style={{ background: 'var(--vl-bg)' }}>
+        <section className="vl-sec" id="how">
             <div className="vl-wrap">
                 <SectionHead title={t('v2.how.title')} lead={t('v2.how.lead')} maxWidth={700} />
 
@@ -147,7 +121,7 @@ export const HowItWorks = () => {
                                 {t(`v2.how.s${n}.body`)}
                             </p>
 
-                            {i === 0 && <DropZone label={t('v2.how.s1.dropzone')} />}
+                            {i === 0 && <FeatureVideo src="/landing/videos/fill-c-project-assets.mp4" label={t('v2.how.s1.title')} className="vl-feature-video-project-assets" />}
                             {i === 1 && (
                                 <Stagger step={0.07} delay={0.15} style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
                                     {STYLE_ORDER.map(({ key, active }) => (
@@ -157,21 +131,8 @@ export const HowItWorks = () => {
                                     ))}
                                 </Stagger>
                             )}
-                            {i === 2 && (
-                                <div style={{
-                                    display: 'flex', alignItems: 'center', gap: 10, padding: '13px 16px',
-                                    borderRadius: 12, background: 'rgba(5,7,11,0.5)',
-                                    border: '1px solid rgba(255,255,255,0.14)',
-                                }}>
-                                    <span className="vl-pulse" style={{
-                                        width: 8, height: 8, borderRadius: 999, flex: 'none',
-                                        background: '#28C840', boxShadow: '0 0 8px #28C840',
-                                    }} />
-                                    <span className="vl-mono" style={{ fontSize: 11.5, color: 'var(--vl-ink-2)' }}>
-                                        {t('v2.how.s3.status')}
-                                    </span>
-                                </div>
-                            )}
+                            {i === 1 && <FeatureVideo src="/landing/videos/roka-prompt-editing.mp4" label={t('v2.how.s2.title')} />}
+                            {i === 2 && <FeatureVideo src="/landing/videos/fill-d-workflow-progress.mp4" label={t('v2.how.s3.title')} className="vl-feature-video-workflow" />}
                         </StaggerItem>
                     ))}
                 </Stagger>
@@ -184,87 +145,17 @@ export const HowItWorks = () => {
 
 const STAT_KEYS = ['a', 'b', 'c'];
 
-/**
- * The auto-edit bar starts at the full length of the raw footage and settles
- * back to 62%, so the dashed region that opens up is the time the pass removed.
- */
-const AutoEditBar = ({ cutLabel }) => {
-    const still = useReducedMotion();
-    const delay = 0.85;
-
-    return (
-        <div style={{ display: 'flex', alignItems: 'stretch', gap: 8, marginBottom: 12 }}>
-            <Motion.div
-                style={{
-                    height: 38, borderRadius: 9, position: 'relative', overflow: 'hidden', flex: 'none',
-                    background: 'linear-gradient(90deg, rgba(0,229,255,0.42), rgba(138,43,226,0.38))',
-                }}
-                initial={still ? { width: '62%' } : { width: '100%' }}
-                whileInView={still ? undefined : { width: '62%' }}
-                viewport={{ once: true, amount: 0.4 }}
-                transition={{ duration: 1.1, ease: EASE, delay }}
-            >
-                {[22, 47, 71].map((left, i) => (
-                    <Motion.div
-                        key={left}
-                        style={{
-                            position: 'absolute', left: `${left}%`, top: 0, bottom: 0,
-                            width: 2, background: 'rgba(5,7,11,0.65)',
-                        }}
-                        initial={still ? false : { opacity: 0 }}
-                        whileInView={still ? undefined : { opacity: 1 }}
-                        viewport={{ once: true, amount: 0.4 }}
-                        transition={{ duration: 0.3, delay: delay + 0.35 + i * 0.12 }}
-                    />
-                ))}
-            </Motion.div>
-
-            <Motion.div
-                style={{
-                    flex: 1, minWidth: 0, height: 38, borderRadius: 9, display: 'flex',
-                    alignItems: 'center', justifyContent: 'center',
-                    border: '1px dashed rgba(255,255,255,0.18)',
-                }}
-                initial={still ? false : { opacity: 0 }}
-                whileInView={still ? undefined : { opacity: 1 }}
-                viewport={{ once: true, amount: 0.4 }}
-                transition={{ duration: 0.45, ease: EASE, delay: delay + 0.75 }}
-            >
-                <span className="vl-mono" style={{ fontSize: 10.5, color: 'var(--vl-ink-4)', whiteSpace: 'nowrap' }}>
-                    {cutLabel}
-                </span>
-            </Motion.div>
-        </div>
-    );
-};
-
 export const SpeedProof = () => {
     const { t } = useTranslation('landing');
 
     return (
-        <section className="vl-sec" id="speed" style={{ background: 'var(--vl-bg-2)' }}>
+        <section className="vl-sec" id="speed">
             <div className="vl-wrap">
                 <SectionHead title={t('v2.speed.title')} lead={t('v2.speed.lead')} />
 
                 <div style={{ display: 'flex', gap: 48, flexWrap: 'wrap', alignItems: 'stretch' }}>
                     <div className="vl-card" style={{ flex: '1 1 480px', minWidth: 0, padding: 30, borderRadius: 20 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
-                            <span className="vl-mono" style={{ fontSize: 11, color: 'var(--vl-ink-4)' }}>{t('v2.speed.rawLabel')}</span>
-                            <span className="vl-mono" style={{ fontSize: 11, color: 'var(--vl-ink-4)' }}>14:02</span>
-                        </div>
-                        <div style={{ height: 38, marginBottom: 30, borderRadius: 9, overflow: 'hidden' }}>
-                            <GrowBar width="100%" duration={0.7} style={{
-                                height: 38, borderRadius: 9,
-                                background: 'repeating-linear-gradient(90deg, rgba(255,255,255,0.1) 0 22px, rgba(255,255,255,0.03) 22px 30px)',
-                                backgroundAttachment: 'fixed',
-                            }} />
-                        </div>
-
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
-                            <span className="vl-mono" style={{ fontSize: 11, color: '#E8EAED' }}>{t('v2.speed.editLabel')}</span>
-                            <span className="vl-mono" style={{ fontSize: 11, color: '#E8EAED' }}>8:41</span>
-                        </div>
-                        <AutoEditBar cutLabel={t('v2.speed.cut')} />
+                        <FeatureVideo src="/landing/videos/auto-mode.mp4" label={t('v2.speed.title')} />
 
                         <Stagger step={0.08} delay={1.5} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 24 }}>
                             {['c1', 'c2', 'c3', 'c4', 'c5'].map((c) => (
@@ -321,106 +212,16 @@ export const SpeedProof = () => {
 
 /* 3 — Repurpose ----------------------------------------------------------- */
 
-const SHORTS = [
-    { key: 'tiktok', src: '/landing/shot-talk-cool.png', width: 132, progress: 42, accent: 'var(--vl-cyan)', lift: 0, rotate: 10 },
-    { key: 'reels', src: '/landing/shot-talk-violet.png', width: 148, progress: 64, accent: '#E8EAED', lift: -16, rotate: 0 },
-    { key: 'shorts', src: '/landing/shot-vlog-outdoor.png', width: 132, progress: 28, accent: 'var(--vl-violet-soft)', lift: 0, rotate: -10 },
-];
-
-/* The verticals start fanning out once the source card and the arrow have settled. */
-const FAN_DELAY = 0.5;
-
 export const Repurpose = () => {
     const { t } = useTranslation('landing');
     const still = useReducedMotion();
 
     return (
-        <section className="vl-sec" id="features" style={{ background: 'var(--vl-bg)' }}>
+        <section className="vl-sec" id="features">
             <div className="vl-wrap">
                 <SectionHead title={t('v2.repurpose.title')} lead={t('v2.repurpose.lead')} />
 
-                <div style={{
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    gap: 44, flexWrap: 'wrap', marginBottom: 56, padding: '24px 0',
-                }}>
-                    <Motion.div
-                        className="vl-tilt"
-                        style={{
-                            position: 'relative', width: 240, height: 144, borderRadius: 14, overflow: 'hidden',
-                            border: '1px solid rgba(255,255,255,0.12)',
-                            boxShadow: '0 30px 50px -16px rgba(0,0,0,0.65)',
-                            transformPerspective: 1200,
-                        }}
-                        initial={still ? false : { opacity: 0, scale: 0.92, rotateY: 8, rotateX: 2 }}
-                        whileInView={still ? undefined : { opacity: 1, scale: 1, rotateY: 8, rotateX: 2 }}
-                        viewport={{ once: true, amount: 0.4 }}
-                        transition={{ duration: 0.6, ease: EASE }}
-                    >
-                        <img src="/landing/shot-podcast-duo.png" alt="" loading="lazy"
-                            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
-                        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            <span style={{
-                                width: 40, height: 40, borderRadius: 999, display: 'flex',
-                                alignItems: 'center', justifyContent: 'center',
-                                background: 'rgba(10,14,20,0.6)', border: '1px solid rgba(255,255,255,0.25)',
-                                backdropFilter: 'blur(4px)',
-                            }}>
-                                <Icon name="play" size={15} color="#fff" />
-                            </span>
-                        </div>
-                        <div style={{
-                            position: 'absolute', left: 0, right: 0, bottom: 0, padding: '8px 10px',
-                            background: 'linear-gradient(180deg, transparent, rgba(5,7,11,0.9))',
-                            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                        }}>
-                            <span className="vl-mono" style={{ fontSize: 10.5, color: '#DDE2E8' }}>podcast_ep12.mp4</span>
-                            <span className="vl-mono" style={{ fontSize: 10.5, color: 'var(--vl-ink-3)' }}>14:02</span>
-                        </div>
-                    </Motion.div>
-
-                    <Motion.div
-                        initial={still ? false : { opacity: 0, x: -10 }}
-                        whileInView={still ? undefined : { opacity: 1, x: 0 }}
-                        viewport={{ once: true, amount: 0.4 }}
-                        transition={{ duration: 0.4, ease: EASE, delay: 0.35 }}
-                        style={{ display: 'flex' }}
-                    >
-                        <Icon name="arrowRight" size={24} color="var(--vl-ink-4)" />
-                    </Motion.div>
-
-                    <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', justifyContent: 'center', alignItems: 'flex-end' }}>
-                        {SHORTS.map((short, i) => {
-                            const land = FAN_DELAY + i * 0.13;
-                            return (
-                                <Motion.div
-                                    key={short.key}
-                                    className="vl-tilt"
-                                    style={{
-                                        width: short.width,
-                                        transformPerspective: 1200,
-                                        boxShadow: '0 28px 50px -14px rgba(0,0,0,0.65)',
-                                    }}
-                                    initial={still ? false : { opacity: 0, x: -64, y: 0, rotateY: 0, scale: 0.82 }}
-                                    whileInView={still ? undefined : {
-                                        opacity: 1, x: 0, y: short.lift, rotateY: short.rotate, scale: 1,
-                                    }}
-                                    viewport={{ once: true, amount: 0.3 }}
-                                    transition={{ duration: 0.7, ease: EASE, delay: land }}
-                                >
-                                    <Frame
-                                        src={short.src}
-                                        label={t(`v2.repurpose.${short.key}.label`)}
-                                        caption={t(`v2.repurpose.${short.key}.caption`)}
-                                        progress={short.progress}
-                                        progressDelay={land + 0.5}
-                                        accent={short.accent}
-                                        style={{ borderRadius: 16 }}
-                                    />
-                                </Motion.div>
-                            );
-                        })}
-                    </div>
-                </div>
+                <FeatureVideo src="/landing/videos/shorts.mp4" label={t('v2.repurpose.title')} className="vl-feature-video-wide" />
 
                 <Stagger step={0.1} style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
                     {['a', 'b', 'c'].map((k) => (
@@ -614,17 +415,12 @@ export const ScriptFlow = () => {
 /* 5 — Design Studio (Pro, R104) ------------------------------------------- */
 
 /**
- * A drawn mock of the studio rather than a screenshot, so it stays sharp and
- * in both languages. Everything it shows exists in the product: the six
- * formats, the layer list, the copilot prompt, background removal, saving to
- * the timeline and PNG export.
+ * Product footage replaces the former drawn studio mockup.
  */
 export const DesignStudioShowcase = () => {
     const { t } = useTranslation('landing');
-    const layers = t('v2.design.layers', { returnObjects: true });
-
     return (
-        <section className="vl-sec" id="design" style={{ background: 'var(--vl-bg)' }}>
+        <section className="vl-sec" id="design">
             <div className="vl-wrap">
                 <Reveal>
                     <span className="vl-mono" style={{
@@ -634,60 +430,7 @@ export const DesignStudioShowcase = () => {
                 </Reveal>
                 <SectionHead title={t('v2.design.title')} lead={t('v2.design.lead')} />
 
-                <Reveal>
-                    <div className="vl-card" style={{
-                        borderRadius: 18, padding: 18, marginBottom: 40,
-                        display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'stretch',
-                    }}>
-                        <div style={{ flex: '3 1 320px', minWidth: 0 }}>
-                            <div className="vl-mono" style={{ fontSize: 11, color: 'var(--vl-ink-4)', marginBottom: 8 }}>{t('v2.design.canvasLabel')}</div>
-                            <div aria-hidden="true" style={{
-                                position: 'relative', aspectRatio: '16 / 9', borderRadius: 12, overflow: 'hidden',
-                                background: 'linear-gradient(135deg, #0B1E2D 0%, #1B0E33 100%)',
-                                border: '1px solid rgba(255,255,255,0.08)',
-                            }}>
-                                <div style={{
-                                    position: 'absolute', right: '8%', bottom: 0, width: '34%', aspectRatio: '3 / 4',
-                                    borderRadius: '50% 50% 8px 8px', background: 'linear-gradient(180deg, #3A4A5E, #1D2733)',
-                                    boxShadow: '0 0 0 2px rgba(0,229,255,0.55)',
-                                }} />
-                                <div style={{
-                                    position: 'absolute', left: '6%', top: '22%', width: '52%',
-                                    fontFamily: 'var(--vl-display)', fontWeight: 800, lineHeight: 0.95,
-                                    fontSize: 'clamp(20px, 4.4vw, 44px)', color: '#fff',
-                                    outline: '1.5px dashed rgba(0,229,255,0.7)', outlineOffset: 6,
-                                }}>{t('v2.design.headline')}</div>
-                                <div style={{
-                                    position: 'absolute', left: '6%', top: '68%', width: '22%', height: 8, borderRadius: 4,
-                                    background: 'linear-gradient(90deg, var(--vl-cyan), #8A2BE2)',
-                                }} />
-                            </div>
-                            <div style={{
-                                marginTop: 12, display: 'flex', alignItems: 'center', gap: 10,
-                                padding: '10px 14px', borderRadius: 999,
-                                background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)',
-                            }}>
-                                <Icon name="sparkle" size={15} color="var(--vl-cyan-soft)" />
-                                <span style={{ fontSize: 13.5, color: 'var(--vl-ink-2)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {t('v2.design.prompt')}
-                                </span>
-                            </div>
-                        </div>
-                        <div style={{ flex: '1 1 200px', minWidth: 0 }}>
-                            <div className="vl-mono" style={{ fontSize: 11, color: 'var(--vl-ink-4)', marginBottom: 8 }}>{t('v2.design.layersLabel')}</div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                                {(Array.isArray(layers) ? layers : []).map((name, i) => (
-                                    <div key={name} style={{
-                                        padding: '9px 12px', borderRadius: 9, fontSize: 13,
-                                        background: i === 0 ? 'rgba(0,229,255,0.1)' : 'rgba(255,255,255,0.04)',
-                                        border: `1px solid ${i === 0 ? 'rgba(0,229,255,0.35)' : 'rgba(255,255,255,0.08)'}`,
-                                        color: i === 0 ? 'var(--vl-cyan-soft)' : 'var(--vl-ink-2)',
-                                    }}>{name}</div>
-                                ))}
-                            </div>
-                        </div>
-                    </div>
-                </Reveal>
+                <FeatureVideo src="/landing/videos/fill-a-design-studio.mp4" label={t('v2.design.title')} className="vl-feature-video-wide vl-feature-video-studio" />
 
                 <Stagger step={0.1} style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
                     {['a', 'b', 'c'].map((k) => (

@@ -335,6 +335,26 @@ const TextWidthHandle = ({ side, width, centerX, frameRef, onStart, onLive, onCo
         dragRef.current = null;
     };
 
+    const handleKeyDown = (e) => {
+        const step = e.shiftKey ? 5 : 1;
+        const delta = side === 'left'
+            ? (e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : null)
+            : (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : null);
+        if (delta == null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const currentWidth = clampTextWidth(width);
+        const parsedCenter = Number(centerX);
+        const currentCenter = Math.max(0, Math.min(100, Number.isFinite(parsedCenter) ? parsedCenter : 50));
+        let left = Math.max(0, currentCenter - currentWidth / 2);
+        let right = Math.min(100, currentCenter + currentWidth / 2);
+        if (side === 'left') left = Math.max(0, Math.min(right - 1, left + delta));
+        else right = Math.min(100, Math.max(left + 1, right + delta));
+        const next = { textWidth: right - left, x: (left + right) / 2 };
+        onLive?.(next);
+        onCommit?.(next);
+    };
+
     return (
         <button
             type="button"
@@ -344,6 +364,12 @@ const TextWidthHandle = ({ side, width, centerX, frameRef, onStart, onLive, onCo
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
+            onKeyDown={handleKeyDown}
+            aria-valuemin={1}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(clampTextWidth(width))}
+            aria-valuetext={`${Math.round(clampTextWidth(width))}% text width`}
+            role="slider"
             className="absolute z-50 flex items-center justify-center rounded-full border-2 border-white bg-[var(--accent,#00e5ff)] shadow-lg"
             style={{
                 top: '50%',

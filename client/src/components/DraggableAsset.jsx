@@ -172,17 +172,13 @@ const DraggableAsset = ({ asset, listView = false, gradientColors = ["#3B5BE4","
                 work". isTouch (already read above via useDeviceType) keeps it
                 permanently visible there instead of relying on hover. */}
             <button
+                type="button"
+                aria-label={t('draggableAsset.deleteAsset')}
                 className={`absolute top-1 right-1 z-50 p-1 bg-black/60 hover:bg-red-500/80 rounded-full transition-all scale-90 hover:scale-100 pointer-events-auto cursor-pointer ${isTouch ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
-                onPointerDown={(e) => {
-                    e.stopPropagation();
-                    e.preventDefault();
-                    if (confirm(t('draggableAsset.deleteThisAsset'))) {
-                        removeAsset(asset.id);
-                    }
-                }}
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                     e.stopPropagation();
-                    e.preventDefault();
+                    if (confirm(t('draggableAsset.deleteThisAsset'))) removeAsset(asset.id);
                 }}
                 title={t('draggableAsset.deleteAsset')}
             >
@@ -196,17 +192,15 @@ const DraggableAsset = ({ asset, listView = false, gradientColors = ["#3B5BE4","
                 it never collides with the delete button (top-right). */}
             {asset.type === 'image' && !asset.isProxying && (
                 <button
+                    type="button"
+                    aria-label={t('draggableAsset.addAsOverlay')}
                     className={`absolute top-1 left-1 z-50 p-1 bg-black/60 hover:bg-[var(--accent,#00E5FF)] rounded-full transition-all scale-90 hover:scale-100 pointer-events-auto cursor-pointer ${isTouch ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
-                    onPointerDown={(e) => {
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
                         e.stopPropagation();
-                        e.preventDefault();
                         useTimelineStore.getState().addOverlayClip(asset);
                         setAddedOverlay(true);
                         setTimeout(() => setAddedOverlay(false), 1000);
-                    }}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
                     }}
                     title={t('draggableAsset.addAsOverlay')}
                 >

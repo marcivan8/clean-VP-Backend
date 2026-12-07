@@ -18,6 +18,7 @@ const fs   = require('fs');
 const os   = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const Canvas = require('@napi-rs/canvas');
 
 let passed = 0, failed = 0, skipped = 0;
 const check = (n, c, d) => {
@@ -599,5 +600,94 @@ section('9 · A caption background fits inside its image');
     fs.rmSync(tmp, { recursive: true, force: true });
 }
 
-console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
-process.exit(failed > 0 ? 1 : 0);
+section('10 · Caption background controls survive export and change rendered pixels');
+{
+    let finishBackgroundChecks;
+    const backgroundChecksDone = new Promise(resolve => { finishBackgroundChecks = resolve; });
+    (async () => {
+    const font = path.join(ROOT, 'client/public/fonts/Montserrat-Bold.ttf');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rcap-controls-'));
+    const makePng = (settings, name) => {
+        const outputDir = path.join(tmp, name);
+        fs.mkdirSync(outputDir, { recursive: true });
+        const bg = program([{
+            id: `bg-${name}`, content: 'Boxed text', start: 0, duration: 1,
+            fontSize: 60, backgroundColor: '#ff0000', ...settings,
+        }], 1);
+        const prep = R.prepareRasterCaptions(bg.entries, {
+            tmpDir: outputDir, frameWidth: 1080, frameHeight: 1920, pxScale: 1,
+            resolveFont: () => font, fallbackFontPath: font,
+        });
+        const png = prep.tempFiles.find(f => f.endsWith('.png'));
+        if (!png || !fs.existsSync(png)) return null;
+        return Canvas.loadImage(png).then(image => {
+            const canvas = Canvas.createCanvas(image.width, image.height);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(image, 0, 0);
+            return { path: png, width: image.width, height: image.height, pixels: ctx.getImageData(0, 0, image.width, image.height).data,
+                style: bg.entries[0]?.style };
+        });
+    };
+    const visiblePixels = image => {
+        if (!image) return 0;
+        let count = 0;
+        for (let i = 0; i < image.pixels.length; i += 4) {
+            if (image.pixels[i + 3] > 0) count++;
+        }
+        return count;
+    };
+    const changedPixels = (a, b) => {
+        if (!a || !b) return 0;
+        const n = Math.min(a.pixels.length, b.pixels.length);
+        let changed = Math.abs(a.pixels.length - b.pixels.length) / 4;
+        for (let i = 0; i < n; i += 4) {
+            if (a.pixels[i] !== b.pixels[i] || a.pixels[i + 1] !== b.pixels[i + 1]
+                || a.pixels[i + 2] !== b.pixels[i + 2] || a.pixels[i + 3] !== b.pixels[i + 3]) changed++;
+        }
+        return changed;
+    };
+    const defaults = await makePng({ backgroundOpacity: null, backgroundPaddingX: null, backgroundPaddingY: null, backgroundRadius: null }, 'defaults');
+    const noPanel = await makePng({ backgroundOpacity: 0, backgroundPaddingX: 0.2, backgroundPaddingY: 0.08, backgroundRadius: 0 }, 'transparent');
+    const wide = await makePng({ backgroundOpacity: 100, backgroundPaddingX: 1.1, backgroundPaddingY: 0.08, backgroundRadius: 0 }, 'wide');
+    const tall = await makePng({ backgroundOpacity: 100, backgroundPaddingX: 0.2, backgroundPaddingY: 1.1, backgroundRadius: 0 }, 'tall');
+    const square = await makePng({ backgroundOpacity: 100, backgroundPaddingX: 0.2, backgroundPaddingY: 0.2, backgroundRadius: 0 }, 'square');
+    const rounded = await makePng({ backgroundOpacity: 100, backgroundPaddingX: 0.2, backgroundPaddingY: 0.2, backgroundRadius: 0.8 }, 'rounded');
+    check('unset opacity stays at the editor default and paints the panel', defaults?.style.backgroundOpacity === 100
+        && visiblePixels(defaults) > visiblePixels(noPanel),
+        `opacity=${defaults?.style.backgroundOpacity}, default pixels=${visiblePixels(defaults)}, opacity-zero pixels=${visiblePixels(noPanel)}`);
+    check('opacity zero removes the panel from the exported caption image', changedPixels(defaults, noPanel) > 1000,
+        `changed pixels=${changedPixels(defaults, noPanel)}`);
+    check('horizontal padding changes the exported panel width', wide?.width > square?.width,
+        `wide=${wide?.width}, regular=${square?.width}`);
+    check('vertical padding changes the exported panel height', tall?.height > square?.height,
+        `tall=${tall?.height}, regular=${square?.height}`);
+    check('corner roundness changes the exported panel silhouette', changedPixels(rounded, square) > 100,
+        `changed pixels=${changedPixels(rounded, square)}`);
+    const ffmpeg = [process.env.FFMPEG_PATH, '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', 'ffmpeg', '/usr/bin/ffmpeg',
+        (() => { try { return require('@ffmpeg-installer/ffmpeg').path; } catch (_) { return null; } })()]
+        .find(binary => binary && (binary === 'ffmpeg' || fs.existsSync(binary)) && spawnSync(binary, ['-version']).status === 0);
+    if (!ffmpeg) {
+        skip('FFmpeg composite contains the customized caption background', 'no ffmpeg');
+    } else {
+        const frame = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=1080x1920:r=1:d=1',
+            '-loop', '1', '-i', defaults.path, '-filter_complex', '[0:v][1:v]overlay=0:0:shortest=1,format=rgb24',
+            '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 16 << 20 });
+        const pixels = frame.stdout || Buffer.alloc(0);
+        let redPanelPixels = 0;
+        for (let i = 0; i + 2 < pixels.length; i += 3) {
+            if (pixels[i] > 100 && pixels[i] > pixels[i + 1] * 1.5 && pixels[i] > pixels[i + 2] * 1.5) redPanelPixels++;
+        }
+        check('FFmpeg export composite contains the caption background panel', frame.status === 0 && redPanelPixels > 1000,
+            `status=${frame.status}, red pixels=${redPanelPixels}, ${frame.stderr?.toString().slice(-200) || ''}`);
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+    })().catch(error => {
+        check('caption background pixel checks execute', false, error.stack || error.message);
+    }).finally(finishBackgroundChecks);
+    // Keep the summary below from racing async PNG decoding.
+    globalThis.__rasterBackgroundChecksDone = backgroundChecksDone;
+}
+
+Promise.resolve(globalThis.__rasterBackgroundChecksDone)
+    .finally(() => console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`))
+    .then(() => { process.exitCode = failed > 0 ? 1 : 0; });

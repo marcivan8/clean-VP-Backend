@@ -253,6 +253,13 @@ export function usePresets() {
         setCategories(presetLibrary.getCategorized());
     }, []);
 
+    const importPreset = useCallback((jsonContent) => {
+        const preset = presetLibrary.importPreset(jsonContent);
+        setPresets(presetLibrary.getAllPresets());
+        setCategories(presetLibrary.getCategorized());
+        return preset;
+    }, []);
+
     return {
         presets,
         categories,
@@ -261,7 +268,8 @@ export function usePresets() {
         getByCategory,
         applyPreset,
         saveUserPreset,
-        deleteUserPreset
+        deleteUserPreset,
+        importPreset
     };
 }
 

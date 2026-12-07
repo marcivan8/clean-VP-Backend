@@ -4,6 +4,7 @@ import Icon from './LandingIcons';
 import CtaObject from './CtaObject';
 import { createCheckout, goToSignup } from './checkout';
 import { LEGAL } from '../../legal/legalInfo';
+import FeatureVideo from './FeatureVideo';
 
 /* Mid-page CTA band ------------------------------------------------------- */
 
@@ -48,12 +49,12 @@ export const MidCta = () => {
 /* Craft grid -------------------------------------------------------------- */
 
 const CRAFT = [
-    { key: 'a', icon: 'scissors' },
-    { key: 'b', icon: 'captions' },
-    { key: 'c', icon: 'crop' },
-    { key: 'd', icon: 'sparkle' },
-    { key: 'e', icon: 'calendar', pro: true },
-    { key: 'f', icon: 'layers', pro: true },
+    { key: 'a', icon: 'scissors', video: '/landing/videos/transcript-editing.mp4' },
+    { key: 'b', icon: 'captions', video: '/landing/videos/captions.mp4' },
+    { key: 'c', icon: 'crop', video: '/landing/videos/motion-graphics.mp4' },
+    { key: 'd', icon: 'sparkle', video: '/landing/videos/fill-b-roka-workflow.mp4', videoClass: 'vl-craft-video-workflow' },
+    { key: 'e', icon: 'calendar', video: '/landing/videos/planner.mp4', pro: true },
+    { key: 'f', icon: 'layers', video: '/landing/videos/fill-a-design-studio.mp4', videoClass: 'vl-craft-video-studio', pro: true },
 ];
 
 export const CraftGrid = () => {
@@ -67,14 +68,16 @@ export const CraftGrid = () => {
 
                 <div className="vl-craft-grid">
                     {CRAFT.map((c) => (
-                        <div key={c.key} className="vl-card vl-card-hover" style={{ padding: 30, borderRadius: 18 }}>
-                            <span style={{
+                        <div key={c.key} className="vl-card vl-card-hover" style={{ padding: 22, borderRadius: 18 }}>
+                            {c.video ? (
+                                <FeatureVideo src={c.video} label={t(`v2.craft.${c.key}.title`)} className={`vl-craft-video ${c.videoClass || ''}`} />
+                            ) : <span style={{
                                 width: 40, height: 40, borderRadius: 11, marginBottom: 20,
                                 display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                                 background: 'rgba(0,229,255,0.1)', border: '1px solid rgba(0,229,255,0.24)',
                             }}>
                                 <Icon name={c.icon} size={18} color="var(--vl-cyan-soft)" />
-                            </span>
+                            </span>}
                             <h3 style={{
                                 fontFamily: 'var(--vl-display)', fontWeight: 800, fontSize: 18,
                                 color: 'var(--vl-ink)', margin: '0 0 9px',
