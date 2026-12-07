@@ -22,6 +22,7 @@ import { isReferenceAsset } from '../utils/assetRoles.js';
 const STEP_LABEL = {
     captions: 'captions', transcript: 'transcript', short: 'best moment kept', vertical: 'vertical 9:16', request: 'your request', montage: 'visual montage', storyboard: 'motion storyboard',
     silences: 'silences removed', fillers: 'filler words removed', audio: 'audio levelled', recipe: 'style recipe',
+    multicam: 'virtual camera angles',
     broll: 'b-roll placed',
     // Steps the policy adds because the playbook needed them first.
     prerequisite: 'groundwork',
@@ -123,6 +124,32 @@ export async function runAutopilot(request, opts = {}) {
         && [...visualClips.map(clip => clip.type), ...visualAssets.map(asset => asset.type)].every(type => type === 'image');
     const visualOnly = !hasTranscript && (explicitSilent || imageOnlyProject);
     const hasVideoSource = visualClips.some(clip => clip.type === 'video') || visualAssets.some(asset => asset.type === 'video');
+    // Virtual multicam synthesizes camera crops from one source angle. Scope
+    // the automatic pass to a single original video source on the timeline (or
+    // a project containing one video before its initial montage). Multiple
+    // source videos may already be separate camera angles, so leave those to
+    // an explicit user request. Existing virtualCam tags make the pass
+    // ineligible too, preventing repeated Auto runs from stacking/re-splitting.
+    const assetById = new Map((store.assets || []).map(asset => [asset.id, asset]));
+    const isOriginalVideoAsset = asset =>
+        String(asset?.type || '').toLowerCase().startsWith('video')
+        && !asset?.provider
+        && !asset?.isStock
+        && !isReferenceAsset(asset);
+    const timelineVideoClips = visualClips.filter(clip => clip.type === 'video');
+    const hasVirtualAngles = timelineVideoClips.some(clip => !!clip.virtualCam);
+    const videoSourceIds = timelineVideoClips.length
+        ? [...new Set(timelineVideoClips
+            .filter(clip => clip.assetId && isOriginalVideoAsset(assetById.get(clip.assetId)))
+            .map(clip => clip.assetId))]
+        : visualClips.length === 0
+            ? [...new Set(visualAssets.filter(isOriginalVideoAsset).map(asset => asset.id))]
+            : [];
+    const singleAngleInterview = videoSourceIds.length === 1
+        && !hasVirtualAngles
+        && (!timelineVideoClips.length || timelineVideoClips.every(clip =>
+            clip.assetId && isOriginalVideoAsset(assetById.get(clip.assetId))
+        ));
     const hasBrandReference = /\b(brand|logo|reference|mood ?board|inspiration|style guide)\b/i.test(request)
         || visualAssets.some(asset => asset.type === 'image' && /\b(brand|logo|kit|reference|mood.?board|inspiration|style.?guide)\b/i.test(asset.name || ''));
     const videoOnly = /\b(video(?:s| clips?)? only|use only the video)\b/i.test(request)
@@ -132,6 +159,7 @@ export async function runAutopilot(request, opts = {}) {
         visualOnly,
         videoOnly,
         hasStyleReference,
+        singleAngleInterview,
         // Set by the mobile flow from the outcome the user picked; desktop
         // Auto leaves it undefined and keeps its existing playbooks.
         shortTargetSeconds: opts.shortTargetSeconds,

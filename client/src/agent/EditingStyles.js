@@ -226,6 +226,13 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
     } else {
         steps.push({ key: 'cleanup', prompt: 'Clean up the video' });
     }
+    // Virtual multicam is a synthetic reframing pass for a single camera
+    // interview. It creates close/mid crops from speaker turns, so only offer
+    // it when Auto has confirmed that this project is built from one source
+    // video and has not already applied virtual angles.
+    if (style.id === 'interview' && facts.singleAngleInterview) {
+        steps.push({ key: 'multicam', prompt: 'Apply virtual multicam to this interview' });
+    }
     // Captions run after cuts for styles that use a standalone recipe. The
     // recipe is the one coordinated motion pass for Vlog/Talking Head/
     // Interview/Podcast; it owns cutaways, illustrations, graphics,
