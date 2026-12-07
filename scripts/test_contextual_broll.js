@@ -316,7 +316,9 @@ section('6 · Static wiring — placeContextualBroll uses the boundary-aware cal
     // any multi-file upload's un-placed footage; (2) chapter transitions had
     // no visual text signal at all, since chapter markers render nothing.
     check('placeContextualBroll matches against the media BIN (state.assets), not just placed clips',
-        /buildBrollCandidates\(profiles,\s*state\.assets\)/.test(vetSrcRaw));
+        /buildBrollCandidates\(profiles,\s*candidateAssets\)/.test(vetSrcRaw)
+        && /candidateAssets\s*=\s*autoMode[\s\S]{0,200}state\.assets[\s\S]{0,400}:\s*state\.assets;/.test(vetSrcRaw)
+        && !/buildBrollCandidates\(profiles,\s*state\.tracks\)/.test(vetSrcRaw));
     check('placeContextualBroll computes chapterMarkers via extractChapterMarkers(state.tracks) for title cards',
         /const chapterMarkers = extractChapterMarkers\(state\.tracks\)/.test(vetSrcRaw));
     check('title-card placement is idempotent — checks existing text clips before adding',
