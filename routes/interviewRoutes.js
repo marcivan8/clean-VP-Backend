@@ -88,6 +88,9 @@ async function completeVirtualMulticamVision(messages, {
         const { client, model } = getAIFor('vision', 'gpt-4o-mini', { provider, timeout, maxRetries: 1 });
         if (!client) continue;
         try {
+            if (forceOpenAI) {
+                console.log(`[virtual-multicam] ${label} provider=${provider} model=${model}`);
+            }
             return await client.chat.completions.create({
                 model,
                 messages: [{ role: 'user', content: messages }],
@@ -481,7 +484,7 @@ async function detectSpeakerSides(words, speakers, filename, diarizeServiceUrl, 
  * camera" case (voice-off interviewer → solo framing, not left/right pans).
  *
  * Frame sampling:
- *   duo  (2+ speakers): midpoint of each speaker's longest solo turn
+ *   duo  (2+ speakers): three frames across each speaker's longest solo turn
  *   solo (1 speaker):   ~25% and ~65% through the speech span
  *
  * Returns null on any failure (caller falls back to fixed geometry):
@@ -500,14 +503,17 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
 
     try {
         // ── Pick sample timestamps ──────────────────────────────────────────
-        const samples = []; // { speaker, t }
+        const samples = []; // { speaker, t, turn }
         if (speakers.length >= 2) {
             for (const speaker of speakers.slice(0, 2)) {
                 const turn = findLongestTurn(words, speaker);
                 if (!turn || (turn.end - turn.start) < 1.0) {
                     return fail(`No speaker turn long enough to sample for ${speaker}.`);
                 }
-                samples.push({ speaker, t: (turn.start + turn.end) / 2 });
+                const duration = turn.end - turn.start;
+                for (const progress of [0.2, 0.5, 0.8]) {
+                    samples.push({ speaker, t: turn.start + duration * progress, turn });
+                }
             }
         } else {
             const spoken = words.filter(w => typeof w.start === 'number');
@@ -515,8 +521,8 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
             const t0 = spoken[0].start;
             const t1 = spoken[spoken.length - 1].end;
             const span = Math.max(1, t1 - t0);
-            samples.push({ speaker: speakers[0], t: t0 + span * 0.25 });
-            samples.push({ speaker: speakers[0], t: t0 + span * 0.65 });
+            samples.push({ speaker: speakers[0], t: t0 + span * 0.25, turn: null });
+            samples.push({ speaker: speakers[0], t: t0 + span * 0.65, turn: null });
         }
 
         const frames = [];
@@ -530,15 +536,26 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
             {
                 type: 'text',
                 text:
-                    `These are ${frames.length} frames from the same single-camera video.\n` +
-                    'For EACH frame report:\n' +
-                    '  - "people": how many distinct people are visible\n' +
-                    '  - "anchor": the face of the person who appears to be actively speaking ' +
-                    '(most frontal / mouth open / animated). If unsure, use the most prominent face. ' +
-                    'Give its center as normalized coordinates: cx (0=left edge, 1=right edge), ' +
-                    'cy (0=top, 1=bottom), and h = face height as a fraction of frame height.\n' +
-                    '  - If NO face is visible, use "anchor": null\n' +
-                    `Reply with ONLY valid JSON: {"frames":[{"people":N,"anchor":{"cx":0.5,"cy":0.4,"h":0.2}}${frames.length > 1 ? ',…' : ''}]}`,
+                    `These are ${frames.length} timestamped frames from one fixed-camera interview.\n` +
+                    'Frames are grouped in order by speaker, with several moments sampled during each ' +
+                    'speaker\'s diarized turn. Compare the frames within each group to identify the person ' +
+                    'whose mouth/posture changes as that speaker talks. Return that person\'s face location ' +
+                    'for each frame. The two speaker labels refer to different voices; do not return the ' +
+                    'same central/prominent face for both groups unless it is genuinely the same visible ' +
+                    'person. If the tagged speaker is off-screen or cannot be identified confidently, return ' +
+                    'a null anchor instead of guessing.\n' +
+                    'For EACH frame return:\n' +
+                    '  - "people": count of distinct visible people\n' +
+                    '  - "anchor": the tagged speaker face center and face height in normalized frame ' +
+                    'coordinates (cx: 0=left, 1=right; cy: 0=top, 1=bottom; h: fraction of frame height), ' +
+                    'or null if not confidently identifiable\n' +
+                    frames.map((f, index) => {
+                        const interval = f.turn
+                            ? `${f.turn.start.toFixed(1)}–${f.turn.end.toFixed(1)}s`
+                            : `${f.t.toFixed(1)}s`;
+                        return `Frame ${index + 1}: ${f.speaker} is the diarized active speaker at ${interval}.`;
+                    }).join('\n') + '\n' +
+                    `Reply with ONLY valid JSON in frame order: {"frames":[${frames.map(() => '{"people":2,"anchor":{"cx":0.25,"cy":0.4,"h":0.2}}').join(',')}]}`,
             },
             ...frames.map(f => ({
                 type: 'image_url',
@@ -547,7 +564,7 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
         ];
 
         const resp = await completeVirtualMulticamVision(content, {
-            maxTokens: 200,
+            maxTokens: 400,
             timeout: 25_000,
             requestState,
             label: 'face-position OpenAI vision',
@@ -565,19 +582,44 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
         }
 
         const clamp01 = v => Math.max(0, Math.min(1, Number(v)));
-        const out = ans.frames.map((f, i) => {
+        const sampledFrames = ans.frames.map((f, i) => {
             let anchor = null;
-            if (f.anchor && typeof f.anchor.cx === 'number' && typeof f.anchor.cy === 'number') {
+            const cx = Number(f.anchor?.cx);
+            const cy = Number(f.anchor?.cy);
+            if (f.anchor && Number.isFinite(cx) && Number.isFinite(cy)) {
+                const rawHeight = Number(f.anchor.h);
                 anchor = {
-                    cx: clamp01(f.anchor.cx),
-                    cy: clamp01(f.anchor.cy),
-                    h:  Math.max(0.02, Math.min(1, Number(f.anchor.h) || 0.2)),
+                    cx: clamp01(cx),
+                    cy: clamp01(cy),
+                    h:  Number.isFinite(rawHeight) ? Math.max(0.02, Math.min(1, rawHeight)) : 0.2,
                 };
             }
             return { speaker: frames[i].speaker, people: Math.max(0, Number(f.people) || 0), anchor };
         });
 
-        const onScreenCount = Math.max(...out.map(f => f.people), 0);
+        // A speaker's face can shift slightly between samples. Use the median
+        // position across that speaker's frames so the crop follows the stable
+        // seat location instead of one noisy frame.
+        const median = values => {
+            const sorted = values.slice().sort((a, b) => a - b);
+            const middle = Math.floor(sorted.length / 2);
+            return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+        };
+        const out = [...new Set(sampledFrames.map(frame => frame.speaker))].map(speaker => {
+            const speakerFrames = sampledFrames.filter(frame => frame.speaker === speaker);
+            const anchors = speakerFrames.map(frame => frame.anchor).filter(Boolean);
+            return {
+                speaker,
+                people: Math.max(...speakerFrames.map(frame => frame.people), 0),
+                anchor: anchors.length ? {
+                    cx: median(anchors.map(anchor => anchor.cx)),
+                    cy: median(anchors.map(anchor => anchor.cy)),
+                    h: median(anchors.map(anchor => anchor.h)),
+                } : null,
+            };
+        });
+
+        const onScreenCount = Math.max(...sampledFrames.map(f => f.people), 0);
         console.log(
             `[virtual-multicam] layout: onScreen=${onScreenCount}, anchors=` +
             out.map(f => f.anchor ? `${f.speaker}@(${f.anchor.cx.toFixed(2)},${f.anchor.cy.toFixed(2)})` : `${f.speaker}@none`).join(' ')
@@ -585,6 +627,20 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
 
         if (!out.some(frame => frame.anchor)) {
             return fail('Vision analyzed the sampled frames but did not find a usable face anchor.');
+        }
+        if (speakers.length >= 2 && out.length >= 2) {
+            const first = out[0].anchor;
+            const second = out[1].anchor;
+            if (!first || !second) {
+                return fail('OpenAI could not confidently locate both diarized speakers across the sampled frames.');
+            }
+            if (Math.abs(first.cx - second.cx) <= 0.08) {
+                return fail(
+                    `OpenAI returned speaker anchors without enough horizontal separation ` +
+                    `(${first.cx.toFixed(2)},${first.cy.toFixed(2)}) and ` +
+                    `(${second.cx.toFixed(2)},${second.cy.toFixed(2)}); the sampled frames did not distinguish the speakers.`
+                );
+            }
         }
         return { onScreenCount, frames: out };
     } catch (err) {
