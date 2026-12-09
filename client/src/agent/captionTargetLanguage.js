@@ -22,12 +22,23 @@ export function extractCaptionTargetLanguage(prompt) {
     if (!text) return null;
     const names = Object.keys(LANGUAGE_ALIASES).sort((a, b) => b.length - a.length)
         .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    const match = text.match(new RegExp(
-        `\\b(?:in|into|to|en|translated\\s+(?:in|into|to|en)|translate(?:d)?\\s+(?:the\\s+)?(?:captions?|subtitles?)\\s+(?:in|into|to|en))\\s+(${names.join('|')})(?=$|[\\s.,!?;:])`,
-        'iu',
-    ));
+    const language = `(${names.join('|')})`;
+    const boundary = String.raw`(?=$|[^\p{L}\p{N}])`;
+    const captionTerm = String.raw`(?:closed\s+)?(?:captions?|subtitles?|sous[\s-]?titres?|légendes|legendes)`;
+    // Accept both common word orders: “captions in English” and “English
+    // captions”. The language still has to be explicitly tied to a caption or
+    // subtitle request, so incidental phrases such as “captions for a French
+    // interview” do not accidentally choose French as the output language.
+    const patterns = [
+        new RegExp(String.raw`\b(?:in|into|to|en|translated\s+(?:in|into|to|en)|translate(?:d)?\s+(?:the\s+)?${captionTerm}\s+(?:in|into|to|en))\s+${language}${boundary}`, 'iu'),
+        new RegExp(String.raw`(?:^|[^\p{L}\p{N}])${language}\s+${captionTerm}${boundary}`, 'iu'),
+        new RegExp(String.raw`${captionTerm}\s+(?:(?:in|into|to|en)\s+)?${language}${boundary}`, 'iu'),
+    ];
+    const match = patterns.map(pattern => text.match(pattern)).find(Boolean);
     if (!match) return null;
-    return LANGUAGE_ALIASES[match[1].toLocaleLowerCase()]
+    // Group one is the language in all patterns (including the caption-first
+    // pattern); use locale-neutral casing so aliases resolve consistently.
+    return LANGUAGE_ALIASES[match[1].toLowerCase()]
         || LANGUAGE_ALIASES[match[1]]
         || null;
 }

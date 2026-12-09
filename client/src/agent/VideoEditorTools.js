@@ -1,5 +1,5 @@
 import useTimelineStore from '../store/useTimelineStore.js';
-import { performSilenceRemoval, performFillerRemoval, performAudioDenoise, performAudioNormalization, performAutoCaptions } from '../services/autoEditService.js';
+import { performSilenceRemoval, performFillerRemoval, performAudioDenoise, performAudioNormalization } from '../services/autoEditService.js';
 import { ContentAnalyzer } from './ContentAnalyzer.js';
 import { LongFormEditPlanner } from './LongFormEditPlanner.js';
 import { authFetch } from '../utils/authFetch.js';
@@ -215,8 +215,14 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: "auto_captions",
-        description: "Transcribes the video to generate word-level captions and energy markers. Use this first if a transcript is required for other tools.",
-        parameters: { type: "object", properties: {} }
+        description: "Generate timed captions. If the user names an output language (for example English), set targetLanguage to its supported code; language is the spoken-source detection setting and should stay auto unless the user explicitly names the spoken language.",
+        parameters: {
+            type: "object",
+            properties: {
+                language: { type: "string", description: "Spoken source language for transcription, or auto (default)." },
+                targetLanguage: { type: "string", description: "Requested caption output language code: en, fr, es, de, it, pt, nl, ar, hi, ja, ko, zh, or uk." },
+            }
+        }
     },
 
     // --- Visual & Project Tools ---
@@ -1273,7 +1279,28 @@ export class VideoEditorTools {
             case 'align_audio_waveform': return await this.syncAudioTracks(action.args);
             case 'auto_cut_multicam':
             case 'edit_multicam_interview': return await this.autoCutMulticam(action.args);
-            case 'auto_captions': return await performAutoCaptions(getFilename(), action.args?.language || 'auto');
+            case 'auto_captions': {
+                // Use the same timeline-aware caption pipeline as compiled chat
+                // commands. The old helper only cached source transcript words,
+                // so tool-routed requests silently ignored targetLanguage and
+                // never created the styled caption clips the user asked for.
+                const { MediaExecutionEngine } = await import('./MediaExecutionEngine.js');
+                const engine = new MediaExecutionEngine();
+                const controller = new AbortController();
+                const signal = executionContext?.signal || controller.signal;
+                return await engine.executeApiCall({
+                    action: 'autoCaptions',
+                    args: {
+                        endpoint: '/api/captions/generate',
+                        method: 'POST',
+                        payload: {
+                            filename: '$uploaded_file',
+                            language: action.args?.language || 'auto',
+                            ...(action.args?.targetLanguage ? { targetLanguage: action.args.targetLanguage } : {}),
+                        },
+                    },
+                }, { signal });
+            }
             case 'apply_zoom':        // alias — server fallback generates this for "zoom in/out"
             case 'apply_smart_zoom': return await this.applySmartZoom(action.args);
 

@@ -35,6 +35,15 @@ export function stopAutopilot() { stopRequested = true; }
 /** True while an Auto run (and its undo group) is open. */
 export function isAutopilotRunning() { return running; }
 
+function requestText(value) {
+    if (typeof value === 'string') return value.trim();
+    if (!value || typeof value !== 'object') return '';
+    for (const key of ['prompt', 'text', 'content', 'message', 'command', 'request']) {
+        if (typeof value[key] === 'string' && value[key].trim()) return value[key].trim();
+    }
+    return '';
+}
+
 function progress(message) {
     try {
         useAIStore.getState().addLog({ id: 'auto-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), type: 'info', message, timestamp: new Date().toLocaleTimeString() });
@@ -49,6 +58,10 @@ function progress(message) {
  * @returns {Promise<{success:boolean, operation:string, message:string, jobId:string|null, details?:object}>}
  */
 export async function runAutopilot(request, opts = {}) {
+    request = requestText(request);
+    if (!request) {
+        return { success: false, operation: 'auto_edit', message: 'I could not read the Auto edit request. Please send it again as text.' };
+    }
     const store = useTimelineStore.getState();
     // A style named in the prompt is explicit creative direction. It should
     // reach the planner even when the style picker is unset or still points

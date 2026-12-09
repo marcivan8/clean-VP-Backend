@@ -70,7 +70,8 @@ check('the engine emits a step as a command starts and as it finishes', () => {
     const loop = engine.slice(engine.indexOf('async executeCommands(job)'));
     const body = loop.slice(0, loop.indexOf('return job.results;'));
     const emits = body.match(/EventBus\.emit\(EVENT_TYPES\.EDIT_STEP/g) || [];
-    assert.equal(emits.length, 2, 'expected exactly one start and one finish emit');
+    assert.equal(emits.length, 3, 'expected one start, one finish and one failure emit');
+    assert.ok(/state: 'failed'/.test(body), 'a command that throws must report its step as failed');
     assert.ok(/state: 'running'/.test(body), 'the start emit must mark the step running');
     assert.ok(/message: result\?\.message/.test(body),
         "the finish emit must carry the handler's own sentence — that is where the numbers are");

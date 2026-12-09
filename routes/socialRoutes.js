@@ -28,6 +28,7 @@ const {
 const { createState, readState } = require('../services/social/oauthState');
 const { canEncrypt } = require('../services/social/tokenCrypto');
 const accounts = require('../services/social/accounts');
+const uploadPost = require('../services/social/uploadPost');
 const { safeReturnTo } = require('../services/social/returnTo');
 const { supabaseAdmin } = require('../config/database');
 const { enqueuePublication, removePublicationJob } = require('../services/social/publicationQueue');
@@ -283,13 +284,21 @@ router.post('/publications', authenticateUser, socialGate, async (req, res) => {
     const mediaUrl = await ownedPublicMediaUrl(mediaUrlInput, req.user.id, scheduledMs);
     if (!mediaUrl) return res.status(400).json({ error: 'MEDIA_URL_NOT_SUPPORTED', message: 'A finished export in your connected cloud storage is required for scheduled publishing.' });
     if (providerId === 'youtube' && !title) return res.status(400).json({ error: 'TITLE_REQUIRED' });
-    const connected = await accounts.listAccounts(req.user.id);
+    const viaUploadPost = uploadPost.handles(providerId);
+    let connected = [];
+    try {
+        connected = viaUploadPost ? await uploadPost.listConnections(req.user.id) : await accounts.listAccounts(req.user.id);
+    } catch (err) {
+        console.error('[social] connection check failed:', err.message);
+        return res.status(502).json({ error: 'ACCOUNT_CHECK_FAILED' });
+    }
     const account = connected.find(item => item.provider === providerId && !item.needsReconnect);
     if (!account) return res.status(409).json({ error: 'ACCOUNT_NOT_CONNECTED' });
     // Instagram long-lived tokens have no refresh token: they must be refreshed
     // while still valid. Do that before enqueuing whenever this token could
-    // expire before the scheduled post and its fetch window.
-    if (providerId === 'instagram') {
+    // expire before the scheduled post and its fetch window. Upload-Post
+    // refreshes its own tokens.
+    if (providerId === 'instagram' && !viaUploadPost) {
         try { await accessTokenFor(req.user.id, providerId, scheduledMs + 12 * 60 * 60 * 1000); }
         catch (err) {
             console.error('[social] Instagram token refresh before schedule failed:', err.message);
@@ -478,15 +487,31 @@ function backTo(res, returnTo, params) {
 
 // ── What can this user publish to, and what is already connected ──────────
 router.get('/accounts', authenticateUser, async (req, res) => {
-    const connected = await accounts.listAccounts(req.user.id);
-    const byProvider = new Map(connected.map((a) => [a.provider, a]));
+    // TODO: apply apiLimiter
+    try {
+        const connected = await accounts.listAccounts(req.user.id);
+        if (uploadPost.isEnabled()) {
+            // Upload-Post connections win for the platforms it handles.
+            let hosted = [];
+            try { hosted = await uploadPost.listConnections(req.user.id); }
+            catch (err) { console.error('[social] upload-post accounts error:', err.message); }
+            for (let i = connected.length - 1; i >= 0; i -= 1) {
+                if (uploadPost.handles(connected[i].provider)) connected.splice(i, 1);
+            }
+            connected.push(...hosted);
+        }
+        const byProvider = new Map(connected.map((a) => [a.provider, a]));
 
     res.json({
         destinations: listProviders().map((provider) => ({
             ...publicShape(provider),
             connection: byProvider.get(provider.id) || null,
         })),
-    });
+        });
+    } catch (err) {
+        console.error('[social] accounts error:', err.message);
+        return res.status(500).json({ error: 'ACCOUNTS_READ_FAILED' });
+    }
 });
 
 // ── Start a round trip ────────────────────────────────────────────────────
@@ -494,6 +519,26 @@ router.post('/:provider/connect', authenticateUser, socialGate, async (req, res)
     const provider = getProvider(req.params.provider);
     if (!provider) {
         return res.status(404).json({ error: 'UNKNOWN_PROVIDER' });
+    }
+    if (uploadPost.handles(provider.id)) {
+        // Hosted connect page: Upload-Post's approved apps do the OAuth, so no
+        // state, token or callback passes through this server.
+        try {
+            const base = (process.env.FRONTEND_URL || process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+            const back = safeReturnTo(req.body?.returnTo);
+            const redirectUrl = base ? `${base}${back || '/'}` : undefined;
+            const url = await uploadPost.connectUrl(req.user.id, {
+                platforms: [provider.id], redirectUrl, language: req.body?.language,
+            });
+            return res.json({ url });
+        } catch (err) {
+            console.error('[social] upload-post connect error:', err.message);
+            const limit = err.message === 'UPLOAD_POST_PROFILE_LIMIT';
+            return res.status(limit ? 503 : 502).json({
+                error: limit ? 'CONNECT_CAPACITY_REACHED' : 'CONNECT_FAILED',
+                message: limit ? 'Publishing is at capacity right now. Try again later.' : `Could not start the ${provider.label} connection.`,
+            });
+        }
     }
     if (!isConfigured(provider)) {
         return res.status(503).json({
@@ -645,6 +690,18 @@ router.get('/:provider/callback', async (req, res) => {
 router.delete('/:provider', authenticateUser, async (req, res) => {
     const provider = getProvider(req.params.provider);
     if (!provider) return res.status(404).json({ error: 'UNKNOWN_PROVIDER' });
+
+    if (uploadPost.handles(provider.id)) {
+        try {
+            const done = await uploadPost.disconnect(req.user.id, provider.id);
+            if (!done) return res.status(500).json({ error: 'DISCONNECT_FAILED' });
+            await accounts.disconnect(req.user.id, provider.id);
+            return res.json({ disconnected: provider.id });
+        } catch (err) {
+            console.error('[social] upload-post disconnect error:', err.message);
+            return res.status(500).json({ error: 'DISCONNECT_FAILED' });
+        }
+    }
 
     const ok = await accounts.disconnect(req.user.id, provider.id);
     if (!ok) return res.status(500).json({ error: 'DISCONNECT_FAILED' });

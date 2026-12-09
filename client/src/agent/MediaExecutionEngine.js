@@ -148,7 +148,9 @@ export const ENGINE_TYPES = {
 
 const TIMEOUTS = {
     STORE_ACTION:  5000,
-    API_CALL:      360000,  // 6 min — must exceed jobPoller's 5-min timeout
+    API_CALL:      360000,  // 6 min for the initial API request/response
+    FILLER_ANALYSIS: 10 * 60 * 1000,
+    FILLER_EXECUTION: 11 * 60 * 1000,
     FFMPEG_JOB:    300000,
     VERIFICATION:  10000
 };
@@ -447,7 +449,15 @@ export class MediaExecutionEngine {
 
     async execute(commands, onProgress, signal = null) {
         const jobId = `exec_${Date.now()}`;
+        // Filler analysis is a queued server job that can take longer than the
+        // usual five-minute local edit budget on interview-length footage.
+        // Keep the execution deadline beyond its poll budget so it can return
+        // a result or a specific poll timeout instead of being aborted.
+        const includesFillerAnalysis = (commands || []).some(command =>
+            command?.action === 'fillerDetect' || command?.endpoint === '/api/audio/filler/detect'
+        );
         const job   = new ExecutionJob(jobId, commands, {
+            timeout: includesFillerAnalysis ? TIMEOUTS.FILLER_EXECUTION : TIMEOUTS.FFMPEG_JOB,
             onProgress: (data) => onProgress?.(data.progress)
         });
         if (signal) signal.addEventListener('abort', () => job.cancel());
@@ -491,10 +501,14 @@ export class MediaExecutionEngine {
         }
 
         job.timeoutHandle = setTimeout(() => {
-            console.warn(`[MediaExecutionEngine] Job ${job.id} timed out`);
-            job.cancel();
+            const timeoutMinutes = Math.round(job.timeout / 60000);
+            job.error = `Execution timed out after ${timeoutMinutes} minutes`;
+            console.error(`[MediaExecutionEngine] Job ${job.id} timed out after ${timeoutMinutes} minutes`, {
+                command: job.commands?.[job.currentCommandIndex]?.action || null,
+                endpoint: job.commands?.[job.currentCommandIndex]?.endpoint || null,
+            });
+            job.abortController.abort();
             job.setState(EXECUTION_STATES.TIMEOUT);
-            job.error = 'Execution timed out';
         }, job.timeout);
 
         try {
@@ -536,6 +550,9 @@ export class MediaExecutionEngine {
             if (isMultiStep) {
                 try { useTimelineStore.getState().cancelHistoryGroup?.(); } catch (_) {}
             }
+            if (job.state === EXECUTION_STATES.TIMEOUT) {
+                return { success: false, jobId: job.id, state: job.state, error: job.error || 'Execution timed out', results: job.results };
+            }
             if (err.name === 'AbortError' || job.signal.aborted) {
                 return { success: false, jobId: job.id, state: job.state, error: 'Cancelled' };
             }
@@ -569,7 +586,22 @@ export class MediaExecutionEngine {
                 });
             }
 
-            const result = await this.executeCommand(command, job);
+            let result;
+            try {
+                result = await this.executeCommand(command, job);
+            } catch (error) {
+                if (label) {
+                    EventBus.emit(EVENT_TYPES.EDIT_STEP, {
+                        jobId: job.id, index: i, total,
+                        action: command.action || command.engine,
+                        label,
+                        state: 'failed',
+                        message: job.error || error?.message || 'Edit step failed.',
+                        durationMs: Date.now() - startedAt,
+                    });
+                }
+                throw error;
+            }
             job.results.push(result);
 
             if (label) {
@@ -5470,10 +5502,24 @@ export class MediaExecutionEngine {
             if (result.jobId) {
                 console.log(`[MediaExecutionEngine] Polling job ${result.jobId}...`);
                 try {
-                    result = await pollJobResult(result.jobId, job.signal);
+                    const isFillerAnalysis = endpoint === '/api/audio/filler/detect';
+                    result = await pollJobResult(
+                        result.jobId,
+                        job.signal,
+                        isFillerAnalysis ? TIMEOUTS.FILLER_ANALYSIS : undefined,
+                        progress => {
+                            if (isFillerAnalysis) {
+                                // Keep Auto's active step moving while the server
+                                // analyses speech; otherwise a healthy long job
+                                // looks frozen until the poll deadline.
+                                job.setProgress(Math.max(job.progress, Math.min(85, 10 + progress * 0.75)));
+                            }
+                        },
+                        isFillerAnalysis ? { countQueueTime: false } : undefined,
+                    );
                     console.log(`[MediaExecutionEngine] Job ${result === null ? 'null' : 'ok'}:`, result);
                 } catch (pollErr) {
-                    if (pollErr.message === 'Polling cancelled') throw new Error('API call cancelled');
+                    if (pollErr.message === 'Polling cancelled' && job.state !== EXECUTION_STATES.TIMEOUT) throw new Error('API call cancelled');
                     throw pollErr;
                 }
             }

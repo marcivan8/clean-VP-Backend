@@ -214,7 +214,7 @@ console.log('── 4. The destination registry ──');
 
 {
     const shape = P.publicShape(P.getProvider('tiktok'));
-    assert.deepEqual(Object.keys(shape).sort(), ['configured', 'id', 'label', 'publishReady', 'reviewNote']);
+    assert.deepEqual(Object.keys(shape).sort(), ['configured', 'id', 'label', 'publishReady', 'reviewNote', 'via']);
     const serialised = JSON.stringify(shape);
     assert.ok(!/secret|client_?key|token/i.test(serialised), 'the browser shape must carry no credential or env var name');
     ok('what the browser is told contains no secret and no env var name');

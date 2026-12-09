@@ -107,9 +107,18 @@ function getOperationMeta(operation) {
  * 4. Results are added to AI logs for display
  */
 
-// Must exceed JobStateMachine's EXECUTION_TIMEOUT_MS (7 min) plus startup overhead.
+// Must exceed JobStateMachine's execution deadline plus planning overhead.
 // Silence + filler on a 12-min video takes ~5 min combined; 15 min gives ample margin.
 const PROCESSING_TIMEOUT_MS = 15 * 60 * 1000;
+
+function promptText(value) {
+    if (typeof value === 'string') return value.trim();
+    if (!value || typeof value !== 'object') return '';
+    for (const key of ['prompt', 'text', 'content', 'message', 'command', 'request']) {
+        if (typeof value[key] === 'string' && value[key].trim()) return value[key].trim();
+    }
+    return '';
+}
 
 function activityDomain(action) {
     const normalized = String(action || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
@@ -828,8 +837,9 @@ export class WorkflowController {
      * @param {string} prompt - User's edit request
      */
     processUserPrompt(prompt, { resumeProjectOutcomeId = null } = {}) {
-        if (!prompt || prompt.trim() === '') {
-            console.warn('[Workflow] Empty prompt ignored');
+        const request = promptText(prompt);
+        if (!request) {
+            console.warn('[Workflow] Empty or unreadable prompt ignored', { promptType: typeof prompt });
             return;
         }
         // R93: a request always edits the main edit, never a short being previewed.
@@ -872,30 +882,30 @@ export class WorkflowController {
         // A saved multi-surface run resumes at its active step, rather than
         // being reparsed as a fresh one-command editor request.
         if (resumeProjectOutcomeId) {
-            this._resumePlatformWorkflow(prompt.trim(), resumeProjectOutcomeId);
+            this._resumePlatformWorkflow(request, resumeProjectOutcomeId);
             return;
         }
 
-        const goal = this._shortsGoalFor(prompt);
+        const goal = this._shortsGoalFor(request);
         if (goal) {
             this._startShortsRun(goal);
             return;
         }
 
-        const platformPlan = planPlatformWorkflow(prompt);
+        const platformPlan = planPlatformWorkflow(request);
         if (platformPlan) {
-            this._startPlatformWorkflow(prompt, platformPlan);
+            this._startPlatformWorkflow(request, platformPlan);
             return;
         }
 
-        const handoff = platformHandoffFor(prompt);
+        const handoff = platformHandoffFor(request);
         if (handoff && typeof window !== 'undefined') {
             const ai = useAIStore.getState();
             ai.setIsAnalyzing(false);
             ai.addLog({ id: `roka-handoff-${Date.now()}`, type: 'assistant', message: handoff.message, timestamp: new Date().toLocaleTimeString() });
             const url = new URL(handoff.path, window.location.origin);
             url.searchParams.set(handoff.param, handoff.value);
-            if (handoff.requestParam) url.searchParams.set(handoff.requestParam, prompt.trim().slice(0, 500));
+            if (handoff.requestParam) url.searchParams.set(handoff.requestParam, request.slice(0, 500));
             if (handoff.path === '/planner') {
                 const projectId = useTimelineStore.getState().projectId;
                 if (projectId) url.searchParams.set('rokaProjectId', projectId);
@@ -904,7 +914,7 @@ export class WorkflowController {
             return;
         }
 
-        this.actor.send({ type: 'START', prompt: prompt.trim(), resumeProjectOutcomeId });
+        this.actor.send({ type: 'START', prompt: request, resumeProjectOutcomeId });
     }
 
     async _resumePlatformWorkflow(prompt, runId) {

@@ -24,6 +24,7 @@
 'use strict';
 
 const env = (name, fallback) => process.env[name] || fallback;
+const uploadPost = require('./uploadPost');
 
 const PROVIDERS = {
     tiktok: {
@@ -105,6 +106,7 @@ function clientSecret(provider) {
 
 /** Whether this destination has credentials and can start an OAuth round trip. */
 function isConfigured(provider) {
+    if (provider && uploadPost.handles(provider.id)) return true;
     return Boolean(provider && clientId(provider) && clientSecret(provider));
 }
 
@@ -140,8 +142,9 @@ function publicShape(provider) {
         id: provider.id,
         label: provider.label,
         configured: isConfigured(provider),
-        publishReady: Boolean(provider.publishReady),
-        reviewNote: provider.reviewNote || null,
+        publishReady: Boolean(provider.publishReady) || uploadPost.handles(provider.id),
+        reviewNote: uploadPost.handles(provider.id) ? null : (provider.reviewNote || null),
+        via: uploadPost.handles(provider.id) ? 'upload-post' : 'direct',
     };
 }
 

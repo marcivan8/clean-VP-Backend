@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Bot, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -8,7 +8,6 @@ import useAgentRunStore from '../../store/useAgentRunStore';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore';
 import { STATUS } from '../../agent/runs/runState.js';
 import { getResumableJob } from '../../agent/longFormJobMemory.js';
-import { activeRunsRemote } from '../../agent/runs/runsApi.js';
 
 const STATUS_COPY = Object.freeze({
     [STATUS.AWAITING_PLAN]: ['agentRun.presencePlan', 'Plan ready for your review'],
@@ -44,7 +43,6 @@ export default function AgentRunPresence() {
     const saved = useAgentRunStore(state => state.saved);
     const outcome = useProjectOutcomeRunStore(state => state.run);
     const outcomeSaved = useProjectOutcomeRunStore(state => state.saved);
-    const [platformRuns, setPlatformRuns] = useState([]);
 
     useEffect(() => {
         if (!projectId) return;
@@ -56,27 +54,8 @@ export default function AgentRunPresence() {
         });
     }, [projectId]);
 
-    useEffect(() => {
-        let live = true;
-        let timer = null;
-        const refreshPlatformRuns = async () => {
-            timer = null;
-            const res = await activeRunsRemote();
-            if (!live) return;
-            if (res.ok) {
-                setPlatformRuns(res.runs);
-                const hasActive = res.runs.some(item => !['done', 'stopped', 'failed'].includes(item.status));
-                if (hasActive && !timer) timer = setTimeout(refreshPlatformRuns, 8000);
-            } else if (!timer) timer = setTimeout(refreshPlatformRuns, 20000);
-        };
-        refreshPlatformRuns();
-        return () => { live = false; if (timer) clearTimeout(timer); };
-    }, []);
-
-    const projectTask = outcome && (!outcome.projectId || outcome.projectId === projectId) ? outcome : null;
+    const projectTask = outcome?.projectId === projectId ? outcome : null;
     const projectTaskActive = projectTask && !['done', 'stopped', 'failed'].includes(projectTask.status);
-    const localRunIds = new Set([projectTask?.id, run?.id].filter(Boolean));
-    const otherPlatformRuns = platformRuns.filter(item => !localRunIds.has(item.id)).slice(0, 4);
     const hasResumableEdit = !!(projectTask && ['blocked', 'interrupted'].includes(projectTask.status)
         && projectTask.stage !== 'clarification' && getResumableJob(projectId));
     const activePlatformStep = projectTask?.executionPlan?.steps?.find(step => ['running', 'blocked'].includes(step.status))
@@ -158,29 +137,7 @@ export default function AgentRunPresence() {
                 {projectTask.status === 'blocked' && !projectTask.retrySafe && !hasResumableEdit && <p className="mt-1 text-[11px] text-muted-foreground">Check the timeline before continuing so changes are not duplicated.</p>}
             </div>
         </section>}
-        {otherPlatformRuns.length > 0 && <section className="mx-1 mb-2 overflow-hidden rounded-xl" aria-label="ROKA tasks across the platform" data-testid="platform-agent-runs" style={{ padding: 0, position: 'relative', background: 'rgba(255,255,255,0.025)', border: '1px solid var(--line-soft)' }}>
-            <div className="flex items-center justify-between border-b px-3 py-2" style={{ borderColor: 'var(--line-soft)' }}>
-                <span className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--fg-2)', fontFamily: 'var(--f-mono)' }}>ROKA · PLATFORM TASKS</span>
-                <span className="text-[10px]" style={{ color: 'var(--fg-3, var(--fg-2))' }}>{otherPlatformRuns.length} active</span>
-            </div>
-            <div className="space-y-1.5 p-2">
-                {otherPlatformRuns.map(item => {
-                    const isPlanner = item.goal?.kind === 'post_export';
-                    const area = domainLabels[item.currentDomain] || (isPlanner ? 'Planner' : item.goal?.kind === 'shorts_to_posts' ? 'Publishing' : 'Project');
-                    const step = item.executionPlan?.steps?.find(candidate => ['running', 'blocked'].includes(candidate.status))
-                        || item.executionPlan?.steps?.find(candidate => candidate.status === 'queued');
-                    const open = () => openSavedTask(item, step);
-                    return <div key={item.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5" style={{ background: 'rgba(255,255,255,0.035)' }}>
-                        <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[11px]" style={{ color: 'var(--fg)' }}>{item.goal?.request || item.goal?.label || 'ROKA task'}</span>
-                            <span className="block truncate text-[10px]" style={{ color: 'var(--fg-3, var(--fg-2))' }}>{area}{item.currentActivity ? ` · ${item.currentActivity}` : ''}</span>
-                        </span>
-                        <button type="button" onClick={open} className="vl-action-secondary flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[10px]">Open <ArrowRight className="h-3 w-3" /></button>
-                    </div>;
-                })}
-            </div>
-        </section>}
-        {(!run || (run.projectId && run.projectId !== projectId && run.goal?.kind !== 'post_export')) ? null : <section
+        {(!run || (run.projectId && run.projectId !== projectId)) ? null : <section
             className="mx-1 mb-2 rounded-xl overflow-hidden"
             role="status"
             aria-live="polite"

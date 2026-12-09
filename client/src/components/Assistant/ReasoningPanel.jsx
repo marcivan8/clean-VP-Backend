@@ -939,10 +939,28 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
     const inputRef = useRef(null);
     const lastSubmitRef = useRef(0);
 
+    const commandText = (value) => {
+        if (typeof value === 'string') return value.trim();
+        if (!value || typeof value !== 'object') return '';
+        for (const key of ['command', 'prompt', 'text', 'content', 'message', 'request', 'label']) {
+            if (typeof value[key] === 'string' && value[key].trim()) return value[key].trim();
+        }
+        return '';
+    };
+
     const processCommand = async (commandOverride = null, { logUserMessage = true } = {}) => {
         const input = inputRef.current;
         if (!input) return;
-        const typedCommand = commandOverride == null ? input.value.trim() : String(commandOverride).trim();
+        const typedCommand = commandOverride == null ? commandText(input.value) : commandText(commandOverride);
+        if (commandOverride != null && !typedCommand) {
+            addLog({
+                id: `agent-invalid-command-${Date.now()}`,
+                timestamp: new Date().toLocaleTimeString(),
+                type: 'warning',
+                message: 'I could not read that edit request. Please send it again as text.',
+            });
+            return;
+        }
         if (!typedCommand && referenceDocuments.length === 0 && referenceMedia.length === 0) return;
         const commandWithDocuments = commandOverride == null ? withAssistantDocuments(
             typedCommand,
@@ -1036,8 +1054,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
     // gesture — it must run the command through the real pipeline, not just
     // fill the input box and wait for Enter.
     const handleBrainCommand = (text) => {
-        if (inputRef.current) inputRef.current.value = text;
-        processCommand();
+        processCommand(text);
     };
 
     const handleKeyDown = (e) => {

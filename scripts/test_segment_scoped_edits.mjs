@@ -44,6 +44,30 @@ assert.equal(compiledRange.commands[0].args.payload.scope, 'range');
 assert.equal(compiledRange.commands[0].args.payload.rangeStart, 9.2);
 originalLog('✓ selected-range caption request keeps its range through intent, plan, and command compilation');
 
+// Requested output language must survive both natural phrasings through the
+// real ROKA parser → planner → compiler path. Recognition remains automatic;
+// the target language is applied by the caption generation executor.
+const languageRequests = [
+    ['add captions in english', 'en'], ['add english captions', 'en'],
+    ['add french captions', 'fr'], ['add spanish captions', 'es'],
+    ['add german captions', 'de'], ['add italian captions', 'it'],
+    ['add portuguese captions', 'pt'], ['add dutch captions', 'nl'],
+    ['add arabic captions', 'ar'], ['add hindi captions', 'hi'],
+    ['add japanese captions', 'ja'], ['add korean captions', 'ko'],
+    ['add chinese captions', 'zh'], ['add ukrainian captions', 'uk'],
+];
+for (const [prompt, expectedLanguage] of languageRequests) {
+    const languageIntent = await IntentParser.parse(prompt);
+    assert.equal(languageIntent.operation, 'auto_captions', `${prompt}: caption intent`);
+    assert.equal(languageIntent.constraints.targetLanguage, expectedLanguage, `${prompt}: target language attached`);
+    assert.equal(languageIntent.constraints.language, 'auto', `${prompt}: source speech detection stays automatic`);
+    const languagePlan = EditPlanner.planAutoCaptions(`language-${prompt}`, languageIntent.constraints);
+    assert.equal(languagePlan.steps[0].target_language, expectedLanguage, `${prompt}: target language reaches plan`);
+    const compiledLanguage = CommandCompiler.compile(languagePlan);
+    assert.equal(compiledLanguage.commands[0].args.payload.targetLanguage, expectedLanguage, `${prompt}: target reaches generation/translation command`);
+}
+originalLog('✓ all 13 supported caption languages survive parsing, planning, and command compilation');
+
 store.getState().setSelectedTimelineRange(null);
 store.getState().setActiveClip('clip-b');
 const clipIntent = await IntentParser.parse('Add captions to this clip');

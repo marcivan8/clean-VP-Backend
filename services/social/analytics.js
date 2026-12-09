@@ -2,6 +2,7 @@
 
 const { supabaseAdmin } = require('../../config/database');
 const { accessTokenFor } = require('./accessToken');
+const uploadPost = require('./uploadPost');
 
 const POSTS = 'social_publications';
 const METRICS = 'social_publication_metrics';
@@ -65,10 +66,16 @@ async function syncSocialAnalytics() {
     let failed = 0;
     for (const post of posts || []) {
         try {
-            const { accessToken } = await accessTokenFor(post.user_id, post.provider, Date.now());
-            const metrics = post.provider === 'youtube'
-                ? await readYouTubeMetrics(post, accessToken)
-                : await readInstagramMetrics(post, accessToken);
+            let metrics;
+            if (uploadPost.requestIdOf(post.provider_post_id)) {
+                const result = await uploadPost.postAnalytics(post.provider_post_id, post.provider);
+                metrics = result ? result.metrics : null;
+            } else {
+                const { accessToken } = await accessTokenFor(post.user_id, post.provider, Date.now());
+                metrics = post.provider === 'youtube'
+                    ? await readYouTubeMetrics(post, accessToken)
+                    : await readInstagramMetrics(post, accessToken);
+            }
             if (metrics === null) continue; // Not enough reporting history yet.
             const capturedAt = new Date().toISOString();
             const { error: saveError } = await supabaseAdmin.from(METRICS).upsert({

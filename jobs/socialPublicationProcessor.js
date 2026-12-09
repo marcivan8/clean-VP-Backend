@@ -6,6 +6,7 @@ const https = require('https');
 const { supabaseAdmin } = require('../config/database');
 const { accessTokenFor } = require('../services/social/accessToken');
 const socialAnalytics = require('../services/social/analytics');
+const uploadPost = require('../services/social/uploadPost');
 
 const GRAPH_VERSION = process.env.INSTAGRAM_GRAPH_API_VERSION || 'v27.0';
 const TABLE = 'social_publications';
@@ -113,6 +114,19 @@ async function processSocialPublication(job) {
     if (markError) throw new Error('PUBLICATION_STATE_UPDATE_FAILED');
 
     try {
+        if (uploadPost.handles(publication.provider)) {
+            assertSafeMediaUrl(publication.media_url);
+            const providerPostId = await uploadPost.publish(publication);
+            const result = await uploadPost.waitForPublish(uploadPost.requestIdOf(providerPostId));
+            if (result.state === 'failed') throw new Error(result.error || 'UPLOAD_POST_PUBLISH_FAILED');
+            // 'pending' after the wait still means Upload-Post owns the upload;
+            // it will land, and analytics sync picks it up by request id.
+            await supabaseAdmin.from(TABLE).update({
+                status: 'published', provider_post_id: providerPostId, published_at: new Date().toISOString(),
+                media_url: '', failure_code: null, updated_at: new Date().toISOString(),
+            }).eq('id', publicationId);
+            return { published: true, providerPostId };
+        }
         const { accessToken, externalId } = await accessTokenFor(userId, publication.provider);
         const providerPostId = publication.provider === 'youtube'
             ? await uploadYouTube(publication, accessToken)
