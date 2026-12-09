@@ -150,7 +150,7 @@ const ChatComposer = ({ inputRef, placeholder, busy, onSend, onStop, onKeyDown, 
                             <Square className="w-3.5 h-3.5" fill="currentColor" />
                         </button>
                     ) : (
-                        <button type="button" onClick={onSend} className="chat-composer__send" aria-label={t('assistant.send')} title={newlineHint ? `${t('assistant.send')} (${newlineHint})` : t('assistant.send')}>
+                        <button type="button" onClick={() => onSend?.()} className="chat-composer__send" aria-label={t('assistant.send')} title={newlineHint ? `${t('assistant.send')} (${newlineHint})` : t('assistant.send')}>
                             <ArrowUp className="w-4 h-4" strokeWidth={2.4} />
                         </button>
                     )}
