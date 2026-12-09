@@ -69,9 +69,16 @@ function rememberFfmpegInput(cacheKey, localPath) {
 // ── Host-side detection helpers ───────────────────────────────────────────────
 
 /** Run virtual-multicam vision through the selected provider, then OpenAI. */
-async function completeVirtualMulticamVision(messages, { maxTokens, timeout = 30_000, requestState = null, label }) {
+async function completeVirtualMulticamVision(messages, {
+    maxTokens,
+    timeout = 30_000,
+    requestState = null,
+    label,
+    forceOpenAI = false,
+    jsonMode = false,
+}) {
     const preferred = resolveProvider({ capability: 'vision' });
-    const providers = [...new Set([preferred, 'openai'])].filter(provider =>
+    const providers = [...new Set(forceOpenAI ? ['openai'] : [preferred, 'openai'])].filter(provider =>
         !requestState?.quotaBlocked?.has(provider) && isAIConfigured({ capability: 'vision', provider })
     );
     let lastError = null;
@@ -86,6 +93,7 @@ async function completeVirtualMulticamVision(messages, { maxTokens, timeout = 30
                 messages: [{ role: 'user', content: messages }],
                 max_tokens: maxTokens,
                 temperature: 0,
+                ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
             });
         } catch (err) {
             lastError = err;
@@ -534,7 +542,7 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
             },
             ...frames.map(f => ({
                 type: 'image_url',
-                image_url: { url: `data:image/jpeg;base64,${f.b64}`, detail: 'low' },
+                image_url: { url: `data:image/jpeg;base64,${f.b64}`, detail: 'high' },
             })),
         ];
 
@@ -542,7 +550,9 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
             maxTokens: 200,
             timeout: 25_000,
             requestState,
-            label: 'scene layout vision',
+            label: 'face-position OpenAI vision',
+            forceOpenAI: true,
+            jsonMode: true,
         });
 
         const raw  = resp.choices[0]?.message?.content?.trim() || '';
