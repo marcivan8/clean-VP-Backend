@@ -301,9 +301,12 @@ export async function runAutopilot(request, opts = {}) {
                 // Full auto: nobody answers questions mid-run. Drop that step.
                 try { if (res.jobId) editJobManager.cancelJob(res.jobId); } catch (err) { console.error('[StyleAutopilot] cancel failed:', err); }
                 const label = STEP_LABEL[step.key] || step.key;
-                skipped.push(`${label} (needed a clarification)`);
-                stepReports.push({ key: step.key, label, status: 'skipped', message: 'Needed a clarification.' });
-                try { opts.onStep?.({ index: i, state: 'failed', label, message: 'Needed a clarification.' }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
+                const reason = String(res.message || res.originalIntent?.reason || 'The edit planner needs more detail.')
+                    .replace(/\s+/g, ' ')
+                    .slice(0, 180);
+                skipped.push(`${label} (needs clarification: ${reason})`);
+                stepReports.push({ key: step.key, label, status: 'skipped', message: reason });
+                try { opts.onStep?.({ index: i, state: 'failed', label, message: reason }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
                 continue;
             }
             const label = STEP_LABEL[step.key] || step.key;

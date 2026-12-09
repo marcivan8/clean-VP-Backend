@@ -4462,9 +4462,15 @@ export class MediaExecutionEngine {
                     const cachedHasVisualAnchor = cachedScene?.mode === 'solo'
                         ? cachedAnchors.length > 0
                         : cachedAnchors.length >= 2 && Math.abs(cachedAnchors[0].cx - cachedAnchors[1].cx) > 0.08;
+                    const cachedHasCloseUps = (cachedScene?.segments || []).some(segment =>
+                        cachedScene?.mode === 'solo'
+                            ? ['mid', 'close'].includes(segment?.angle)
+                            : ['speakerA', 'speakerB'].includes(segment?.angle)
+                    );
                     if (cachedScene?.segments?.length
                         && cachedScene.plannerVersion >= 2
                         && cachedHasVisualAnchor
+                        && cachedHasCloseUps
                         && !args.forceReanalyze) {
                         vmAnalysisByAsset[assetId] = cachedScene;
                         console.log(`[virtual_multicam] "${assetName}": reusing cached scene analysis (${cachedScene.segments.length} segments)`);
@@ -4514,6 +4520,25 @@ export class MediaExecutionEngine {
                         vmFailedAssets.push({ name: assetName, reason: 'no segments returned' });
                         continue;
                     }
+                    const detectedAnchors = (data.layout?.anchors || [])
+                        .filter(frame => Number.isFinite(frame?.anchor?.cx) && Number.isFinite(frame?.anchor?.cy));
+                    const hasFacePositions = data.mode === 'solo'
+                        ? detectedAnchors.length > 0
+                        : detectedAnchors.length >= 2
+                            && new Set(detectedAnchors.map(frame => frame.speaker).filter(Boolean)).size >= 2
+                            && Math.abs(detectedAnchors[0].anchor.cx - detectedAnchors[1].anchor.cx) > 0.08;
+                    const hasSpeakerCloseUps = data.mode === 'solo'
+                        ? data.segments.some(segment => ['mid', 'close'].includes(segment?.angle))
+                        : data.segments.some(segment => ['speakerA', 'speakerB'].includes(segment?.angle));
+                    if (!hasFacePositions || !hasSpeakerCloseUps) {
+                        const visionReason = String(data.visualAnalysisError || '').replace(/\s+/g, ' ').slice(0, 180);
+                        const reason = !hasFacePositions
+                            ? `face-position analysis could not locate the speaker(s); no crop was applied${visionReason ? ` (${visionReason})` : ''}`
+                            : 'the speaking turns were too short to create a safe close-up';
+                        console.warn(`[virtual_multicam] skipping unsafe camera plan for "${assetName}": ${reason}`);
+                        vmFailedAssets.push({ name: assetName, reason });
+                        continue;
+                    }
                     vmAnalysisByAsset[assetId] = data;
                     // Cache so a later apply_angle / re-run is instant
                     useTimelineStore.getState().setSceneAnalysis?.(assetId, data);
@@ -4527,8 +4552,8 @@ export class MediaExecutionEngine {
                         message:
                             `Multicam couldn't analyse any of your clips.\n\n` +
                             vmFailedAssets.map(f => `• ${f.name}: ${f.reason}`).join('\n') +
-                            `\n\nSpeaker detection needs the video's audio on the server — if you just uploaded, ` +
-                            `wait for processing to finish and try again.`,
+                            `\n\nNo camera crops were applied. Confirm the source video is available to the server ` +
+                            `and that the speakers' faces are visible in the footage, then try again.`,
                     };
                 }
 
@@ -4701,10 +4726,11 @@ export class MediaExecutionEngine {
 
                 const usesFaceAnchors = (data) => {
                     const anchors = (data.layout?.anchors || [])
-                        .map(frame => frame?.anchor)
-                        .filter(anchor => Number.isFinite(anchor?.cx) && Number.isFinite(anchor?.cy));
+                        .filter(frame => Number.isFinite(frame?.anchor?.cx) && Number.isFinite(frame?.anchor?.cy));
                     if (data.mode === 'solo') return anchors.length > 0;
-                    return anchors.length >= 2 && Math.abs(anchors[0].cx - anchors[1].cx) > 0.08;
+                    return anchors.length >= 2
+                        && new Set(anchors.map(frame => frame.speaker).filter(Boolean)).size >= 2
+                        && Math.abs(anchors[0].anchor.cx - anchors[1].anchor.cx) > 0.08;
                 };
                 const anchoredAssetCount = Object.values(vmAnalysisByAsset).filter(usesFaceAnchors).length;
                 const analysedAssetCount = Object.keys(vmAnalysisByAsset).length;

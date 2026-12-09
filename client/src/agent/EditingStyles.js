@@ -122,6 +122,10 @@ export function normalizeEditingMode(mode) {
 
 // A request that only says "go": the playbook alone is the edit.
 const GENERIC_REQUEST = /^(please\s+)?(edit|edit it|edit this|edit this video|edit this clip|edit the video|edit my video|edit my clip|go|start|do it|run|auto edit|make it|make the edit|fais le montage|monte la vid[eé]o|monte|vas[- ]y|lance|lance le montage|[eé]dite|[eé]dite la vid[eé]o|[eé]dite ma vid[eé]o)[\s.!]*$/i;
+// Naming the selected format/style is still a generic request to run its Auto
+// playbook. Without this, "edit this interview" was routed as a bespoke edit
+// request and the intent planner asked for clarification instead.
+const GENERIC_STYLE_REQUEST = /^(?:please\s+)?edit\s+(?:(?:this|the|my|a)\s+)?(?:(?:video|clip)\s+(?:in|as)\s+)?(?:an?\s+)?(?:interview|podcast|vlog|reel|talking\s+head)(?:\s+(?:video|clip))?[\s.!]*$/i;
 // A reference-guided edit is still an instruction to run the selected style's
 // Auto playbook. Previously this full sentence fell through as a bespoke
 // command, whose planner asked for clarification instead of editing:
@@ -130,7 +134,7 @@ const REFERENCE_GUIDED_EDIT = /^(?:please\s+)?(?:(?:i|we)\s+(?:want|would like|n
 
 export function isGenericEditRequest(text) {
     const s = String(text || '').split(/\n\n(?:Reference documents supplied by the user|Media attached to this request and available in the project Media Bin|Reference media supplied by the user for guidance only \(not source footage\)):/i, 1)[0].trim();
-    return s === '' || GENERIC_REQUEST.test(s) || REFERENCE_GUIDED_EDIT.test(s);
+    return s === '' || GENERIC_REQUEST.test(s) || GENERIC_STYLE_REQUEST.test(s) || REFERENCE_GUIDED_EDIT.test(s);
 }
 
 export function isReferenceGuidedEditRequest(text) {

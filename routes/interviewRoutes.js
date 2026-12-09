@@ -483,7 +483,12 @@ async function detectSpeakerSides(words, speakers, filename, diarizeServiceUrl, 
  * }
  */
 async function detectSceneLayout(words, speakers, filename, requestUserId, requestState = null) {
-    if (!filename) return null;
+    const fail = reason => {
+        if (requestState) requestState.layoutFailureReason = reason;
+        console.warn(`[virtual-multicam] scene layout unavailable: ${reason}`);
+        return null;
+    };
+    if (!filename) return fail('No source video path was provided for face analysis.');
 
     try {
         // ── Pick sample timestamps ──────────────────────────────────────────
@@ -491,12 +496,14 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
         if (speakers.length >= 2) {
             for (const speaker of speakers.slice(0, 2)) {
                 const turn = findLongestTurn(words, speaker);
-                if (!turn || (turn.end - turn.start) < 1.0) return null;
+                if (!turn || (turn.end - turn.start) < 1.0) {
+                    return fail(`No speaker turn long enough to sample for ${speaker}.`);
+                }
                 samples.push({ speaker, t: (turn.start + turn.end) / 2 });
             }
         } else {
             const spoken = words.filter(w => typeof w.start === 'number');
-            if (!spoken.length) return null;
+            if (!spoken.length) return fail('No timed transcript words were available for face analysis.');
             const t0 = spoken[0].start;
             const t1 = spoken[spoken.length - 1].end;
             const span = Math.max(1, t1 - t0);
@@ -507,7 +514,7 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
         const frames = [];
         for (const s of samples) {
             const b64 = await extractVideoFrame(filename, s.t, requestUserId);
-            if (!b64) return null;
+            if (!b64) return fail(`Could not extract a video frame near ${s.t.toFixed(1)}s.`);
             frames.push({ ...s, b64 });
         }
 
@@ -544,7 +551,7 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
 
         if (!Array.isArray(ans.frames) || ans.frames.length !== frames.length) {
             console.warn('[virtual-multicam] layout: unexpected Vision answer shape:', raw.slice(0, 200));
-            return null;
+            return fail('Vision returned an unusable scene-layout response.');
         }
 
         const clamp01 = v => Math.max(0, Math.min(1, Number(v)));
@@ -566,10 +573,12 @@ async function detectSceneLayout(words, speakers, filename, requestUserId, reque
             out.map(f => f.anchor ? `${f.speaker}@(${f.anchor.cx.toFixed(2)},${f.anchor.cy.toFixed(2)})` : `${f.speaker}@none`).join(' ')
         );
 
+        if (!out.some(frame => frame.anchor)) {
+            return fail('Vision analyzed the sampled frames but did not find a usable face anchor.');
+        }
         return { onScreenCount, frames: out };
     } catch (err) {
-        console.warn('[virtual-multicam] detectSceneLayout failed:', describeAIError(err));
-        return null;
+        return fail(`Vision analysis failed: ${describeAIError(err)}`);
     }
 }
 
@@ -2248,7 +2257,7 @@ router.post('/virtual-multicam', ...authAndGate, async (req, res) => {
 
         // Primary vision pass: real face anchors + on-screen person count.
         // Everything downstream degrades gracefully when this returns null.
-        const visionRequestState = { quotaBlocked: new Set() };
+        const visionRequestState = { quotaBlocked: new Set(), layoutFailureReason: null };
         const layout = await detectSceneLayout(words, orderedSpeakers, filename, requestUserId, visionRequestState);
 
         // Voice-off interviewer: diarization hears 2 speakers but only 1 person
@@ -2357,12 +2366,13 @@ router.post('/virtual-multicam', ...authAndGate, async (req, res) => {
         //
         // Y offset -0.10 for close-ups: shifts crop window up so faces sit in
         // the upper third rather than dead-centre (better for seated interviews).
-        // Duo cameras: prefer REAL face anchors from the layout pass — the crop
-        // centers on where each person actually sits rather than assuming they
-        // are at exactly ±28% from center. Fixed offsets remain as fallback.
+        // Duo close-ups require two distinct, speaker-specific face anchors.
+        // A host-side guess alone cannot safely locate both people in the frame.
         let duoLeftAnchor = null, duoRightAnchor = null;
         if (!effectiveSolo && layout) {
-            const duoAnchors = layout.frames.map(f => f.anchor).filter(Boolean);
+            const hostFrame = layout.frames.find(f => f.speaker === orderedSpeakers[0]);
+            const guestFrame = layout.frames.find(f => f.speaker === orderedSpeakers[1]);
+            const duoAnchors = [hostFrame?.anchor, guestFrame?.anchor].filter(Boolean);
             if (duoAnchors.length === 2 && Math.abs(duoAnchors[0].cx - duoAnchors[1].cx) > 0.08) {
                 const sorted   = [...duoAnchors].sort((a, b) => a.cx - b.cx);
                 duoLeftAnchor  = sorted[0];
@@ -2374,15 +2384,20 @@ router.post('/virtual-multicam', ...authAndGate, async (req, res) => {
             }
         }
 
-        const hasReliableDuoSides = !!forcedHostSide || faceDetected || !!(duoLeftAnchor && duoRightAnchor);
-        // No reliable position means a safe two-shot. A guessed center punch-in
-        // can cut the active speaker out when both people sit off-axis.
+        const hasReliableDuoSides = !!(duoLeftAnchor && duoRightAnchor);
+        const visualAnalysisError = hasReliableDuoSides
+            ? null
+            : visionRequestState.layoutFailureReason || 'Vision could not locate two distinct speaker faces in the sampled frames.';
+        // Report face detection only when the camera plan has real positions for
+        // both speakers. Host-side detection is not enough to place both crops.
+        faceDetected = hasReliableDuoSides;
+        // Without two verified positions, keep a safe two-shot rather than
+        // applying guessed left/right punch-ins that can miss the speaker.
         const fallbackDuoCamera = { scale: 1.00, x: 0, y: 0 };
         const VIRTUAL_CAMERAS = {
             wide: { scale: 1.00, x: 0.00, y: 0.00 },
             // Only make a side-specific crop when visual analysis established
-            // where each speaker sits. Otherwise keep both people in a gentle,
-            // centered medium shot instead of guessing and framing the listener.
+            // where each speaker sits. Otherwise both labels remain wide.
             speakerA: hasReliableDuoSides
                 ? (anchorCam(1.72, duoLeftAnchor) || { scale: 1.72, x: -0.28, y: -0.08 })
                 : fallbackDuoCamera,
@@ -2519,6 +2534,7 @@ router.post('/virtual-multicam', ...authAndGate, async (req, res) => {
                 plannerVersion: VIRTUAL_MULTICAM_PLANNER_VERSION,
                 hostSide:     'center',
                 faceDetected: !!soloAnchor,
+                visualAnalysisError: soloAnchor ? null : visionRequestState.layoutFailureReason || 'Vision did not locate the speaker face in the sampled frames.',
                 host:         orderedSpeakers[0],
                 guest:        null,
                 layout:       layoutSummary,
@@ -2644,7 +2660,9 @@ router.post('/virtual-multicam', ...authAndGate, async (req, res) => {
             `[virtual-multicam] ${mergedSegments.length} segments: ` +
             `${counts.wide}W / ${counts.speakerA}A / ${counts.speakerB}B / ` +
             `${counts.reactionA}rA / ${counts.reactionB}rB | ` +
-            `host=${host} on ${hostSide} | face=${faceDetected}`
+            `host=${host} on ${hostSide} | facePositions=${hasReliableDuoSides} | ` +
+            `layout=${layoutSummary?.facesDetected || 0}/${layoutSummary?.framesSampled || 0} anchors` +
+            (visualAnalysisError ? ` | reason=${visualAnalysisError}` : '')
         );
 
         res.json({
@@ -2653,6 +2671,7 @@ router.post('/virtual-multicam', ...authAndGate, async (req, res) => {
             plannerVersion: VIRTUAL_MULTICAM_PLANNER_VERSION,
             hostSide,
             faceDetected,
+            visualAnalysisError,
             host,
             guest,
             layout: layoutSummary,

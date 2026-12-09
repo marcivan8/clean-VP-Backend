@@ -329,7 +329,7 @@ await check('no style picked: Talking head, said so; clarifications skipped; a t
     } });
     assert.equal(prompts.length, 4);
     assert.match(r.message, /No style picked/);
-    assert.match(r.message, /needed a clarification/);
+    assert.match(r.message, /needs clarification: The edit planner needs more detail/);
     assert.match(r.message, /boom/);
 });
 await check('stop ends the run after the current step', async () => {
