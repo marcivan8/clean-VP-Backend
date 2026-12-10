@@ -31,13 +31,13 @@ console.log('\n§2 the conversation survives a save');
 const logs = [{ id: 'a', type: 'user', text: 'hi', _seq: 1, fn: () => 1 }, { id: 's', type: 'step', text: 'x', done: false, _seq: 2 }, { id: 'clarification-1', type: 'q', _seq: 3 }, { id: 't', type: 'thinking', _seq: 4 }];
 const sug = [{ id: 'b', type: 'brain_advisory', data: { m: 'x' }, _seq: 5 }];
 const saved = serializeConversation({ logs, suggestions: sug });
-ok(saved.v === 1 && saved.logs.length === 2 && saved.suggestions.length === 1, 'kept: messages and cards; dropped: open clarifications and spinners');
+ok(saved.v === 1 && saved.logs.length === 3 && saved.logs.some(l => l.id === 'clarification-1') && saved.suggestions.length === 1, 'kept: messages, cards and clarification questions; dropped: spinners');
 ok(saved.logs[1].done === true && !('fn' in saved.logs[0]), 'steps are saved as finished and functions are stripped');
-ok(JSON.parse(JSON.stringify(saved)).logs.length === 2, 'the saved value is plain JSON');
+ok(JSON.parse(JSON.stringify(saved)).logs.length === 3, 'the saved value is plain JSON');
 const many = serializeConversation({ logs: Array.from({ length: 500 }, (_, i) => ({ id: i, type: 'user', _seq: i })), suggestions: [] });
 ok(many.logs.length === MAX_SAVED_ITEMS && many.logs[0]._seq === 300, `capped at the latest ${MAX_SAVED_ITEMS}`);
 ok(serializeConversation({ logs: [], suggestions: [] }) === null, 'an empty chat saves nothing');
-ok(parseConversation(null).logs.length === 0 && parseConversation({ v: 2 }).logs.length === 0 && parseConversation(saved).logs.length === 2, 'unusable values read as an empty chat');
+ok(parseConversation(null).logs.length === 0 && parseConversation({ v: 2 }).logs.length === 0 && parseConversation(saved).logs.length === 3, 'unusable values read as an empty chat');
 
 console.log('\n§3 a command cannot say "done" over an unchanged project');
 const tr = [];

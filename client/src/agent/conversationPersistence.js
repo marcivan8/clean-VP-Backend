@@ -30,8 +30,6 @@ function jsonSafe(value) {
 
 function clean(item, kind) {
     if (!item || typeof item !== 'object' || TRANSIENT_TYPES.has(item.type)) return null;
-    // A clarification waits for an answer the reloaded page can no longer receive.
-    if (kind === 'log' && String(item.id || '').startsWith('clarification-')) return null;
     const safe = jsonSafe(kind === 'log' && item.type === 'step' ? { ...item, done: true } : item);
     if (!safe) return null;
     if (JSON.stringify(safe).length > MAX_ITEM_BYTES) return null;

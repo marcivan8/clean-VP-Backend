@@ -168,6 +168,8 @@ for (let changed = true; changed;) {
  * the diff where someone reviews it.
  */
 const EXPECTED_DEAD = [
+    'components/ClarificationDialog.jsx',
+    'hooks/useClarificationDialog.js',
     'agent/AgentOrchestrator.js',
     'agent/AudioDirector.js',
     'agent/CreativeDirector.js',

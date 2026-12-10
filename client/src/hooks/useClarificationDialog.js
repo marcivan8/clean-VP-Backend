@@ -1,3 +1,5 @@
+// NOT MOUNTED TODAY (R189): clarification questions are asked and answered in the
+// chat itself. To revive, mount <ClarificationDialog /> in IDELayout.
 import { useState, useEffect, useCallback } from 'react';
 import { EventBus, EVENT_TYPES } from '../agent/EventBus';
 import { workflowController } from '../agent/WorkflowController';

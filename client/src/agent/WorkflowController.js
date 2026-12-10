@@ -462,7 +462,8 @@ const workflowMachine = createMachine({
                             checkpointClarifiedProjectTask(event.output, true);
                             context.currentJobId = event.output.jobId;
 
-                            // Emit first so any dialog subscriber can mount before the log appears
+                            // Keep the clarification in the chat feed. The normal
+                            // composer accepts the answer and resumes this task.
                             EventBus.emit(EVENT_TYPES.CLARIFICATION_NEEDED, {
                                 jobId: event.output.jobId,
                                 message: event.output.message,
@@ -470,9 +471,8 @@ const workflowMachine = createMachine({
                                 originalIntent: event.output.originalIntent
                             });
 
-                            // Single authoritative log entry — type 'assistant' so it renders
-                            // as an agent bubble, not a generic info line. ClarificationDialog
-                            // must NOT add its own addLog for CLARIFICATION_NEEDED events.
+                            // Single authoritative assistant bubble; clarification is
+                            // conversational and must not interrupt with a modal/card.
                             useAIStore.getState().addLog({
                                 id: 'clarification-' + Date.now(),
                                 type: 'assistant',
@@ -697,7 +697,6 @@ const workflowMachine = createMachine({
                     target: 'idle',
                     actions: () => {
                         console.log('[Workflow] Clarification cancelled — returning to idle');
-                        useAIStore.getState().clearClarificationLogs();
                         EventBus.emit(EVENT_TYPES.CLARIFICATION_PROVIDED, { cancelled: true });
                         useAIStore.getState().setIsAnalyzing(false);
                     }
@@ -727,7 +726,7 @@ const workflowMachine = createMachine({
                             context.lastResult = event.output;
                             useAIStore.getState().addLog({
                                 id: 'clarification-' + Date.now(),
-                                type: 'info',
+                                type: 'assistant',
                                 message: event.output.message,
                                 data: { questions: event.output.questions }
                             });
@@ -1043,7 +1042,6 @@ export class WorkflowController {
             console.warn('[Workflow] Not in clarifying state, ignoring answers');
             return;
         }
-        useAIStore.getState().clearClarificationLogs();
         const run = import('../store/useProjectOutcomeRunStore.js').then(({ default: store }) => {
             const current = store.getState().run;
             if (current?.status === 'blocked' && current.stage === 'clarification') {

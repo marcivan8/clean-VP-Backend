@@ -66,7 +66,6 @@ import AssetPanel from '../components/AssetPanel';
 import PanelRail from '../components/PanelRail';
 import ExportModal from '../components/ExportModal';
 import { Type } from 'lucide-react';
-import { ClarificationDialog } from '../components/ClarificationDialog';
 import { ApprovalDialog } from '../components/ApprovalDialog';
 import { trackEvent } from '../utils/trackEvent';
 import { captureEvent } from '../lib/posthog';
@@ -2640,7 +2639,6 @@ const IDELayout = ({ mode = 'editor' }) => {
                 onSaveEditingHabits={handleSaveEditingHabits}
                 initialFormat={exportFormatOverride}
             />
-            <ClarificationDialog />
             <ApprovalDialog />
             {isMobile && <MobileFlow onShare={() => setShowMobileExport(true)} />}
             {isMobile && <MobileRokaApproval />}
