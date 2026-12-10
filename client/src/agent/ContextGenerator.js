@@ -145,6 +145,52 @@ export class ContextGenerator {
         const state = useTimelineStore.getState();
         const { tracks, duration, currentTime, aspectRatio, activeClipId, selectedClipIds, selectedTimelineRange, captions, pacingSegments, beatMarkers, assets, transcriptionAttempted, speakerMap } = state;
         const assetManifest = manifestSummary(buildAssetManifest(assets));
+        // The CRL planner needs source-time evidence for media that has not
+        // been placed on the timeline yet. Keep this compact: the manifest
+        // identifies the asset, then timed transcript words let the planner
+        // choose meaningful ranges instead of blindly using each file's head.
+        const assetById = new Map((assets || []).map(asset => [String(asset.id), asset]));
+        for (const manifestAsset of assetManifest.assets || []) {
+            if (manifestAsset.role !== 'source' || manifestAsset.type !== 'video') continue;
+            const asset = assetById.get(String(manifestAsset.id));
+            const key = String(asset?.name || '').split(/[\\/]/).pop();
+            const words = state.transcripts?.[key];
+            if (Array.isArray(words) && words.length) {
+                const validWords = words.map(word => ({
+                    start: Number(word.start),
+                    end: Number(word.end),
+                    text: String(word.word || word.content || word.text || '').trim().slice(0, 40),
+                })).filter(word => Number.isFinite(word.start) && Number.isFinite(word.end)
+                    && word.start >= 0 && word.end >= word.start && word.text)
+                    .sort((a, b) => a.start - b.start);
+                // Sample small contiguous speech windows across the whole
+                // source instead of sending only the first N transcript words.
+                const windowSize = Math.min(10, validWords.length);
+                const windowCount = Math.min(10, Math.ceil(validWords.length / Math.max(1, windowSize)));
+                const sampled = [];
+                for (let index = 0; index < windowCount; index++) {
+                    const maxStart = Math.max(0, validWords.length - windowSize);
+                    const startAt = windowCount <= 1 ? 0 : Math.round(maxStart * index / (windowCount - 1));
+                    sampled.push(...validWords.slice(startAt, startAt + windowSize));
+                }
+                const timedWords = [...new Map(sampled.map(word => [`${word.start}:${word.end}:${word.text}`, word])).values()];
+                if (timedWords.length) {
+                    manifestAsset.transcriptSummary = timedWords.map(word => word.text).join(' ').slice(0, 900);
+                    manifestAsset.timedTranscript = timedWords.slice(0, 100);
+                }
+            }
+            const analysis = asset?.visualAnalysis || asset?.analysis || {};
+            const visualMoments = Array.isArray(analysis.moments) ? analysis.moments
+                : Array.isArray(analysis.scenes) ? analysis.scenes : [];
+            if (visualMoments.length) {
+                manifestAsset.visualMoments = visualMoments.slice(0, 12).map(moment => ({
+                    start: Number(moment.start ?? moment.startTime),
+                    end: Number(moment.end ?? moment.endTime),
+                    description: String(moment.description || moment.summary || moment.label || '').slice(0, 120),
+                })).filter(moment => Number.isFinite(moment.start) && Number.isFinite(moment.end)
+                    && moment.start >= 0 && moment.end > moment.start && moment.description);
+            }
+        }
 
         // --- Collect all clips ---
         const allClips = [];

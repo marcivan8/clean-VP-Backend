@@ -897,12 +897,25 @@ export class EditPlanner {
                         ...(item.scale != null && item.scale !== '' && Number.isFinite(Number(item.scale)) ? { scale: Math.max(0.1, Math.min(8, Number(item.scale))) } : {}),
                     }))
                     : [];
+                const sourceSegments = Array.isArray(constraints.sourceSegments)
+                    ? constraints.sourceSegments.slice(0, 60).filter(segment => segment && segment.assetId
+                        && Number.isFinite(Number(segment.start)) && Number(segment.start) >= 0
+                        && Number.isFinite(Number(segment.end)) && Number(segment.end) > Number(segment.start))
+                        .map(segment => ({
+                            assetId: String(segment.assetId),
+                            start: Number(segment.start),
+                            end: Number(segment.end),
+                            ...(segment.reason ? { reason: String(segment.reason).slice(0, 180) } : {}),
+                        }))
+                    : [];
                 return this.buildPlan(planId, 'create_video_from_assets', [
                     { step_id: 'step_1', action: 'create_video_from_assets', args: {
                         ...(assetIds.length ? { assetIds } : {}),
                         ...(baseAssetIds.length ? { baseAssetIds } : {}),
                         ...(overlayAssetIds.length ? { overlayAssetIds } : {}),
                         ...(overlayPlacements.length ? { overlayPlacements } : {}),
+                        ...(sourceSegments.length ? { sourceSegments } : {}),
+                        ...(constraints.rebuildTimeline === true ? { rebuildTimeline: true } : {}),
                         ...(constraints.reorder === true ? { reorder: true } : {}),
                         includeImages,
                         ...(Number(constraints.sourceDuration) > 0 ? { sourceDuration: Number(constraints.sourceDuration) } : {}),

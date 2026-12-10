@@ -525,7 +525,7 @@ export const TOOL_DEFINITIONS = [
     { name: 'cut_segment', description: 'Cut a selected source or timeline range.', parameters: { type: 'object', properties: { start: { type: 'number' }, end: { type: 'number' }, clipId: { type: 'string' } }, required: ['start', 'end'] } },
     { name: 'identify_quotable_moments', description: 'Analyze the transcript for strong quotable moments and return timestamped candidates.', parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } } },
     { name: 'create_video_from_script', description: 'Build a video from a supplied script using matched visual assets and motion design.', parameters: { type: 'object', properties: { script: { type: 'string' }, style: { type: 'string' }, includeImages: { type: 'boolean' } }, required: ['script'] } },
-    { name: 'create_video_from_assets', description: 'Assemble uploaded source footage and images from the media bin into editable timeline clips. Reference and stock assets are excluded. Select relevant source IDs and put them in assetIds in the intended order. Use reorder=true only when the user asks for an order change. Supports targetDuration, shotDuration, imageDuration, speedFactor, and style.', parameters: { type: 'object', properties: { assetIds: { type: 'array', items: { type: 'string' } }, reorder: { type: 'boolean' }, includeImages: { type: 'boolean' }, style: { type: 'string' }, targetDuration: { type: 'number' }, sourceDuration: { type: 'number' }, shotDuration: { type: 'number' }, imageDuration: { type: 'number' }, speedFactor: { type: 'number' } } } },
+    { name: 'create_video_from_assets', description: 'Assemble uploaded source footage and images from the media bin into editable timeline clips. Reference and stock assets are excluded. For contextual edits, select timed source windows using the asset transcript/visual evidence: sourceSegments [{assetId,start,end,reason?}]. Supports targetDuration, shotDuration, imageDuration, speedFactor, and style.', parameters: { type: 'object', properties: { assetIds: { type: 'array', items: { type: 'string' } }, reorder: { type: 'boolean' }, includeImages: { type: 'boolean' }, style: { type: 'string' }, targetDuration: { type: 'number' }, sourceDuration: { type: 'number' }, shotDuration: { type: 'number' }, imageDuration: { type: 'number' }, speedFactor: { type: 'number' }, sourceSegments: { type: 'array', items: { type: 'object', properties: { assetId: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, reason: { type: 'string' } }, required: ['assetId', 'start', 'end'] } } } } },
     { name: 'layout_split_screen', description: 'Arrange the selected speaker and visual asset in a split-screen composition.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, ratio: { type: 'number' } } } },
     { name: 'layout_picture_in_picture', description: 'Place the selected visual asset in a picture-in-picture frame.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, position: { type: 'string' }, scale: { type: 'number' } } } },
     { name: 'layout_fullscreen', description: 'Show the selected visual asset full-frame for the requested range.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' } } } },
@@ -4025,39 +4025,132 @@ export class VideoEditorTools {
         // A single uploaded source can be edited directly before it has been
         // placed on the timeline. Segment the requested output into coherent
         // shot lengths while keeping source offsets and playback speed explicit.
-        let assetsToPlace = baseAssets.filter(asset => !allVisualTrackClips.some(({ clip }) => String(clip.assetId || '') === String(asset.id)));
+        const rebuildTimeline = args.rebuildTimeline === true;
+        let assetsToPlace = rebuildTimeline
+            ? [...baseAssets]
+            : baseAssets.filter(asset => !allVisualTrackClips.some(({ clip }) => String(clip.assetId || '') === String(asset.id)));
         const targetDuration = Number(args.targetDuration);
         const requestedSpeedFactor = Number(args.speedFactor);
         const montageSpeed = Number.isFinite(requestedSpeedFactor) && requestedSpeedFactor > 0
             ? Math.max(0.25, Math.min(2, requestedSpeedFactor))
             : 1;
-        if (!allVisualTrackClips.length && baseAssets.length === 1 && String(baseAssets[0].type || '').toLowerCase() === 'video'
-            && Number.isFinite(targetDuration) && targetDuration > 0) {
-            const source = baseAssets[0];
-            const fullSourceDuration = Number(source.duration || source.sourceDuration || args.sourceDuration) || 0;
-            if (!fullSourceDuration) {
-                return { success: false, message: 'I could not confirm the source video duration, so I did not create an edit with unverified source ranges.' };
-            }
-            const speed = Math.max(0.5, Math.min(1, Number(args.speedFactor) || 1));
-            const usableOutputDuration = fullSourceDuration / speed;
-            if (targetDuration > usableOutputDuration + 0.05) {
-                return { success: false, message: `The source is ${fullSourceDuration.toFixed(1)} seconds long. At ${speed}× speed it can provide up to ${usableOutputDuration.toFixed(1)} seconds; I did not create a shorter-than-requested edit.` };
-            }
-            const outputDuration = Math.min(targetDuration, usableOutputDuration);
+        if ((!allVisualTrackClips.length || rebuildTimeline) && Number.isFinite(targetDuration) && targetDuration > 0 && baseAssets.length) {
             const shotDuration = Math.max(1, Math.min(12, Number(args.shotDuration) || 3.5));
-            assetsToPlace = [];
-            for (let outputStart = 0; outputStart < outputDuration - 0.001;) {
-                const segmentDuration = Math.min(shotDuration, outputDuration - outputStart);
-                assetsToPlace.push({
+            const videoSources = baseAssets.filter(asset => String(asset.type || '').toLowerCase() === 'video');
+            const stillSources = baseAssets.filter(asset => String(asset.type || '').toLowerCase() === 'image');
+            const sourceById = new Map(videoSources.map(asset => [String(asset.id), asset]));
+            const speed = montageSpeed;
+            const durationOf = asset => Number(asset.duration || asset.sourceDuration) || 0;
+            const sourceSegments = (Array.isArray(args.sourceSegments) ? args.sourceSegments : [])
+                .filter(segment => segment && sourceById.has(String(segment.assetId)))
+                .map(segment => {
+                    const source = sourceById.get(String(segment.assetId));
+                    const total = durationOf(source);
+                    const requestedStart = Number(segment.start);
+                    const requestedEnd = Number(segment.end);
+                    if (!(total > 0) || !Number.isFinite(requestedStart) || !Number.isFinite(requestedEnd)
+                        || requestedStart < 0 || requestedEnd <= requestedStart || requestedStart >= total) return null;
+                    const end = Math.min(total, requestedEnd);
+                    const desiredSourceDuration = Math.min(shotDuration * speed, end - requestedStart);
+                    if (desiredSourceDuration <= 0.05) return null;
+                    // Keep the model-selected moment centered if its evidence
+                    // window is longer than one shot; trim in source time so
+                    // the visible shot remains the requested timeline length.
+                    const sourceOffset = requestedStart + Math.max(0, (end - requestedStart - desiredSourceDuration) / 2);
+                    return { source, sourceOffset, sourceDuration: total, duration: desiredSourceDuration / speed };
+                }).filter(Boolean);
+
+            const shots = [];
+            let outputRemaining = targetDuration;
+            const addShot = ({ source, sourceOffset, sourceDuration, duration }) => {
+                if (outputRemaining <= 0.05 || !source) return;
+                const timelineDuration = Math.min(shotDuration, duration, outputRemaining);
+                if (timelineDuration <= 0.05) return;
+                const sourceWindow = String(source.type || '').toLowerCase() === 'video'
+                    ? Math.min(timelineDuration * speed, Math.max(0, sourceDuration - sourceOffset))
+                    : timelineDuration;
+                if (sourceWindow <= 0.05) return;
+                const actualTimelineDuration = String(source.type || '').toLowerCase() === 'video'
+                    ? sourceWindow / speed
+                    : sourceWindow;
+                shots.push({
                     ...source,
-                    duration: segmentDuration,
-                    sourceDuration: fullSourceDuration || targetDuration * speed,
-                    sourceOffset: outputStart * speed,
-                    speed,
-                    name: `${source.name || 'Source'} · Shot ${assetsToPlace.length + 1}`,
+                    duration: actualTimelineDuration,
+                    sourceDuration,
+                    sourceOffset,
+                    speed: String(source.type || '').toLowerCase() === 'video' ? speed : 1,
+                    name: `${source.name || 'Source'} · Shot ${shots.length + 1}`,
                 });
-                outputStart += segmentDuration;
+                outputRemaining -= actualTimelineDuration;
+            };
+
+            // Honor evidence-backed moments first, in the story order selected
+            // by the planner. Invalid IDs/ranges are ignored, never guessed.
+            for (const shot of sourceSegments) addShot(shot);
+
+            // Fill any remaining duration with non-overlapping short windows
+            // from the selected videos, interleaved by asset. This provides a
+            // usable montage when the planner returns too few moments, without
+            // silently consuming one entire source before considering others.
+            const usedRangesById = new Map(videoSources.map(asset => [String(asset.id), []]));
+            for (const segment of sourceSegments) {
+                const id = String(segment.source.id);
+                usedRangesById.get(id)?.push({ start: segment.sourceOffset, end: segment.sourceOffset + segment.duration * speed });
             }
+            const fallbackSources = [...videoSources, ...stillSources];
+            const usedStillIds = new Set();
+            let roundRobin = 0;
+            let exhaustedPasses = 0;
+            while (outputRemaining > 0.05 && fallbackSources.length) {
+                const source = fallbackSources[roundRobin % fallbackSources.length];
+                if (!source) break;
+                const id = String(source.id);
+                if (String(source.type || '').toLowerCase() === 'video') {
+                    const total = durationOf(source);
+                    const ranges = usedRangesById.get(id) || [];
+                    const desiredWindow = shotDuration * speed;
+                    let sourceOffset = 0;
+                    // Search from the beginning for an unused contiguous
+                    // window. This also reclaims valid footage before a
+                    // planner-selected moment instead of skipping straight to
+                    // the latest selected timestamp.
+                    while (sourceOffset < total - 0.05) {
+                        const overlap = ranges
+                            .filter(range => range.start < sourceOffset + desiredWindow - 0.001 && range.end > sourceOffset + 0.001)
+                            .sort((a, b) => a.start - b.start)[0];
+                        if (!overlap) break;
+                        sourceOffset = Math.max(sourceOffset + 0.05, overlap.end);
+                    }
+                    if (!(total > sourceOffset + 0.05)) {
+                        roundRobin++;
+                        exhaustedPasses++;
+                        if (exhaustedPasses >= fallbackSources.length) break;
+                        continue;
+                    }
+                    const sourceWindow = Math.min(shotDuration * speed, total - sourceOffset);
+                    addShot({ source, sourceOffset, sourceDuration: total, duration: sourceWindow / speed });
+                    ranges.push({ start: sourceOffset, end: sourceOffset + sourceWindow });
+                    exhaustedPasses = 0;
+                } else {
+                    if (usedStillIds.has(id)) {
+                        roundRobin++;
+                        exhaustedPasses++;
+                        if (exhaustedPasses >= fallbackSources.length) break;
+                        continue;
+                    }
+                    const stillDuration = Math.max(1, Math.min(shotDuration, Number(args.imageDuration) || shotDuration));
+                    addShot({ source, sourceOffset: 0, sourceDuration: stillDuration, duration: stillDuration });
+                    usedStillIds.add(id);
+                    exhaustedPasses = 0;
+                }
+                roundRobin++;
+            }
+
+            if (outputRemaining > 0.05) {
+                const usable = shots.reduce((sum, shot) => sum + shot.duration, 0);
+                return { success: false, message: `The selected source ranges provide ${usable.toFixed(1)} seconds, short of the requested ${targetDuration} seconds at ${speed}× speed. I left the timeline unchanged instead of repeating or inventing footage.` };
+            }
+            assetsToPlace = shots;
         }
         const unplayableAssets = assetsToPlace.filter(asset => !(asset.proxyUrl || asset.url || asset.sourceUrl));
         if (unplayableAssets.length) {
@@ -4073,6 +4166,17 @@ export class VideoEditorTools {
         let overlayTrackId = null;
         initial.beginHistoryGroup();
         try {
+            if (rebuildTimeline) {
+                const rebuildIds = new Set(baseAssets.map(asset => String(asset.id)));
+                const current = useTimelineStore.getState();
+                for (const videoTrack of (current.tracks || []).filter(item => item.type === 'video')) {
+                    for (const clip of [...(videoTrack.clips || [])]) {
+                        if (rebuildIds.has(String(clip.assetId || clip.sourceAssetId || ''))) {
+                            useTimelineStore.getState().removeClip(videoTrack.id, clip.id, { skipHistory: true });
+                        }
+                    }
+                }
+            }
             if (assetsToPlace.length) {
                 let state = useTimelineStore.getState();
                 let track = state.tracks.find(item => item.type === 'video');

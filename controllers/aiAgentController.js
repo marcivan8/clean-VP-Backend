@@ -228,20 +228,47 @@ function inferMediaBinAssembly(prompt, context) {
         && ['video', 'image'].includes(String(asset?.type || '').toLowerCase()));
     if (!sources.length) return null;
 
-    const asksToCreate = /\b(?:create|make|build|assemble|compose|turn)\b|\bcr(?:ée|éer|e\b)|\bfais(?:-moi)?\b|\bfaire\b|\bmonte\b/i.test(text);
+    const asksToCreate = /\b(?:create|make|build|assemble|compose|combine|stitch|put together|turn)\b|\bcr(?:ée|éer|e\b)|\bfais(?:-moi)?\b|\bfaire\b|\bmonte\b/i.test(text);
     const asksForVisualOutput = /\b(?:video|clip|short|montage|edit)\b|\b(?:vidéo|montage|séquence)\b/i.test(text);
     const namesMediaSources = /\b(?:media bin|uploaded|upload|assets?|footage|clips?|photos?|images?|my media|source video|source footage)\b|\b(?:médias?|télévers(?:é|er)|import(?:é|er)|rushes|photos?|images?|vidéos?)\b/i.test(text);
     const explicitSourceAssembly = asksToCreate && asksForVisualOutput && namesMediaSources;
     const timelineEmpty = Number(context?.TimelineState?.totalClips || 0) === 0;
-    const noExistingEditInstruction = !/\b(?:clean|dynamic|animate|caption|subtitle|translate|color grade|colour grade|multicam|silence|filler|cut out)\b/i.test(text);
-    const createFromCurrentBin = asksToCreate && asksForVisualOutput && timelineEmpty && noExistingEditInstruction;
+    // Shot-by-shot montage instructions often refer back to assets already
+    // visible in the project ("combine them", "each segment 4 seconds")
+    // without saying "Media Bin" or naming the source footage again.
+    const asksForShotMontage = /\b(?:each|every)\s+(?:shot|segment|clip)\b|\b(?:combine|put together|stitch|sequence)\b/i.test(text)
+        && /\b(?:seconds?|secs?|shots?|segments?|clips?|together|montage)\b/i.test(text);
+    const noExistingEditInstruction = !/\b(?:clean|animate|caption|subtitle|translate|color grade|colour grade|multicam|silence|filler|cut out)\b/i.test(text);
+    const createFromCurrentBin = asksToCreate && asksForVisualOutput && noExistingEditInstruction
+        && (timelineEmpty || asksForShotMontage);
     if (!explicitSourceAssembly && !createFromCurrentBin) return null;
 
-    const durationMatch = text.match(/\b(\d+(?:\.\d+)?)\s*(seconds?|secs?|minutes?|mins?|s\b|m\b)\b/i);
-    const shotRange = text.match(/\b(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)\s+shots?\b/i);
-    const duration = durationMatch
-        ? Number(durationMatch[1]) * (/^(?:m|min)/i.test(durationMatch[2]) ? 60 : 1)
-        : null;
+    const toSeconds = (amount, unit) => Number(amount) * (/^(?:m|min)/i.test(unit || '') ? 60 : 1);
+    const durationRange = text.match(/\b(\d+(?:\.\d+)?)\s*(?:-|–|—|to)\s*(\d+(?:\.\d+)?)\s*(seconds?|secs?|minutes?|mins?|s\b|m\b)\b/i);
+    const shotRange = text.match(/\b(\d+(?:\.\d+)?)\s*(?:-|–|—|to)\s*(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)\s+(?:long\s+)?(?:shots?|segments?|clips?)\b/i);
+    const shotEach = text.match(/\b(?:each|every)\s+(?:shot|segment|clip)\s*(?:should\s+be\s+)?(?:about\s+)?(\d+(?:\.\d+)?)\s*(seconds?|secs?|s\b)\b|\b(\d+(?:\.\d+)?)\s*(seconds?|secs?|s\b)\s+(?:each|per\s+(?:shot|segment|clip))\b|\b(?:shots?|segments?|clips?)\s+of\s+(\d+(?:\.\d+)?)\s*(seconds?|secs?|s\b)\b/i);
+    const exactDurations = [...text.matchAll(/\b(\d+(?:\.\d+)?)\s*(seconds?|secs?|minutes?|mins?|s\b|m\b)\b/gi)];
+    // Prefer a total-output range (e.g. "25–30 seconds video") over the
+    // shot length that often appears earlier in the sentence. Choosing the
+    // midpoint gives a deterministic target inside the requested bounds.
+    const duration = durationRange && !shotRange
+        ? (toSeconds(durationRange[1], durationRange[3]) + toSeconds(durationRange[2], durationRange[3])) / 2
+        : (() => {
+            const candidates = exactDurations.map(match => ({
+                value: toSeconds(match[1], match[2]),
+                index: match.index,
+                nearOutput: /\b(?:video|clip|short|montage|total|overall|combined)\b/i.test(text.slice(match.index + match[0].length, match.index + match[0].length + 32)),
+                nearShot: /\b(?:each|per|shot|segment|clip)\b/i.test(text.slice(Math.max(0, match.index - 24), match.index + match[0].length + 12)),
+            }));
+            return (candidates.find(item => item.nearOutput && !item.nearShot)
+                || candidates.find(item => !item.nearShot)
+                || candidates[0])?.value ?? null;
+        })();
+    const requestedShotLength = shotEach
+        ? Number(shotEach[1] || shotEach[3] || shotEach[5])
+        : shotRange
+            ? (Number(shotRange[1]) + Number(shotRange[2])) / 2
+            : undefined;
     const speedMatch = text.match(/\b(0?\.\d+|1(?:\.0+)?)\s*(?:x|×)\b/i);
     const asksSlowMotion = /\bslow[- ]motion\b/i.test(text);
     const speedFactor = asksSlowMotion ? (speedMatch ? Number(speedMatch[1]) : 0.75) : undefined;
@@ -267,8 +294,9 @@ function inferMediaBinAssembly(prompt, context) {
             baseAssetIds,
             ...(overlayAssetIds.length ? { overlayAssetIds } : {}),
             includeImages: !asksVideoOnly && (asksImages || sources.some(asset => String(asset.type).toLowerCase() === 'image')),
-            ...(duration > 0 ? { targetDuration: duration } : {}),
-            ...(shotRange ? { shotDuration: (Number(shotRange[1]) + Number(shotRange[2])) / 2 } : {}),
+            ...(Number(duration) > 0 ? { targetDuration: Number(duration) } : {}),
+            ...(Number(requestedShotLength) > 0 ? { shotDuration: requestedShotLength } : {}),
+            ...(asksForShotMontage && !timelineEmpty ? { rebuildTimeline: true } : {}),
             ...(speedFactor ? { speedFactor } : {}),
             ...(style ? { style } : {}),
             ...(asksReorder ? { reorder: true } : {}),
@@ -365,6 +393,8 @@ Use MediaMetadata semantically:
 SOURCE-ASSET CREATION DEFAULTS:
 - The user may ask to create a clip before placing the source on the timeline. Check MediaInventory for editable source video assets; an empty timeline does not mean there is no source footage.
 - For requests to assemble/create a video from uploaded/bin assets, use create_video_from_assets. Select relevant source assets from MediaInventory and return their exact IDs in parameters.assetIds in intended playback order. Never select reference assets. Use asset descriptions and names to choose/reorder media when the request or story calls for it; otherwise preserve upload order.
+- When a request asks for a short montage from multiple source videos, inspect each video's timedTranscript and visualMoments. Choose source-time windows that support one coherent topic/story, distribute shots across relevant assets, and return parameters.sourceSegments as [{assetId,start,end,reason?}] in playback order. Use only supplied asset IDs and timestamps; do not invent moments. Each window should be long enough for the requested shot length at the requested speed (source seconds = timeline seconds × speedFactor). If transcript/visual evidence is absent, use conservative short ranges across the selected sources rather than claiming contextual understanding.
+- For a requested targetDuration, sourceSegments should cover the full output duration at the requested speed and shotDuration; a 30-second output at 0.75× needs about 22.5 source seconds. Avoid reusing the same source-time range unless the user asks for repetition.
 - Distinguish each selected visual asset's timeline role using MediaInventory suggestedUse plus the user's request. Return exact IDs in baseAssetIds for primary footage/stills that form the main sequence, and overlayAssetIds for logos, graphics, cutaways or picture-in-picture material. Keep assetIds as the complete selected set. Asset role suggestions are evidence, not certainty: explicit user placement wins, and never move a likely logo/graphic onto the base track or turn a main source into an overlay without a clear reason. For overlay cutaways, provide overlayPlacements entries with assetId, start, duration, kind:"cutaway", and layout:"fullscreen" (or a suitable split/pip layout); for logos/brand graphics use kind:"graphic" with a modest scale and a safe corner position. If the role is ambiguous and materially affects the edit, ask a concise clarification.
 - If the user asks to rearrange assets, provide the full desired assetIds sequence and set reorder=true. The tool validates every selected ID against the live Media Bin; never invent an ID.
 - If there is exactly one editable source video, the requested output is shorter than that source, and the request gives a broad treatment (for example slow motion, beautiful visuals, or 3–4 second shots), proceed with that source via create_video_from_assets. Do not ask for a source start time; begin at the source start unless the user names a moment.
@@ -571,7 +601,7 @@ OPERATIONS:
 - find_hook: Find best hook moment. Params: {}
 - remove_repetition: Remove repeated segments. Params: {}
 - build_from_rushes: Build video from raw rushes. Params: { platform?, targetDuration? }
-- create_video_from_assets: Assemble editable source media from the Media Bin. Params: { includeImages?: boolean, targetDuration?: number, sourceDuration?: number, shotDuration?: number, speedFactor?: number, style?: string }
+- create_video_from_assets: Assemble editable source media from the Media Bin. Params: { includeImages?: boolean, targetDuration?: number, sourceDuration?: number, shotDuration?: number, speedFactor?: number, style?: string, sourceSegments?: [{ assetId: string, start: number, end: number, reason?: string }] }
 - animate_automatically: Detect the most interesting/relevant moments (reveals, punchlines, emphasis, emotional beats) and automatically apply motion graphics/animations to them to illustrate and bring the video to life — no manual picks. Params: {}
 - add_motion_component: Add an editable After Effects motion graphics component (TitleSequence, KineticTitle, StatCallout, LowerThird, QuoteCard, CTAWidget) onto the timeline as a compound clip. Params: { component?: string, preset?: string, params?: { asCompound: true } }
 - design_scene: Design a full motion sequence from a descriptive brief. Params: { brief: string }
@@ -691,6 +721,9 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                     suggestedUse: asset.suggestedUse,
                     analysisStatus: asset.analysisStatus,
                     description: asset.description,
+                    ...(asset.transcriptSummary ? { transcriptSummary: String(asset.transcriptSummary).slice(0, 900) } : {}),
+                    ...(Array.isArray(asset.timedTranscript) ? { timedTranscript: asset.timedTranscript.slice(0, 100) } : {}),
+                    ...(Array.isArray(asset.visualMoments) ? { visualMoments: asset.visualMoments.slice(0, 12) } : {}),
                 })),
         };
 
@@ -901,8 +934,7 @@ USER REQUEST:
 
         if (raw.type === 'READY' && raw.intent) {
             const inferredBinAssembly = inferMediaBinAssembly(prompt, enrichedContext);
-            if (inferredBinAssembly && (raw.intent.operation === 'create_video_from_assets'
-                || /\b(?:media bin|uploaded|upload|my media|these clips|these images|these photos)\b/i.test(prompt))) {
+            if (inferredBinAssembly) {
                 const modelParameters = raw.intent.parameters || {};
                 const eligibleIds = new Set(inferredBinAssembly.parameters.assetIds);
                 const modelAssetIds = Array.isArray(modelParameters.assetIds)
@@ -934,6 +966,19 @@ USER REQUEST:
                             ...(placement.scale != null && placement.scale !== '' && Number.isFinite(Number(placement.scale)) ? { scale: Math.max(0.1, Math.min(8, Number(placement.scale))) } : {}),
                         }))
                     : [];
+                const modelSourceSegments = Array.isArray(modelParameters.sourceSegments)
+                    ? modelParameters.sourceSegments.filter(segment => segment
+                        && selectedIds.has(String(segment.assetId || ''))
+                        && baseAssetIds.includes(String(segment.assetId || ''))
+                        && Number.isFinite(Number(segment.start)) && Number(segment.start) >= 0
+                        && Number.isFinite(Number(segment.end)) && Number(segment.end) > Number(segment.start))
+                        .slice(0, 60).map(segment => ({
+                            assetId: String(segment.assetId),
+                            start: Number(segment.start),
+                            end: Number(segment.end),
+                            ...(segment.reason ? { reason: String(segment.reason).slice(0, 180) } : {}),
+                        }))
+                    : [];
                 return res.json({
                     ...inferredBinAssembly,
                     ...raw.intent,
@@ -942,10 +987,21 @@ USER REQUEST:
                     parameters: {
                         ...inferredBinAssembly.parameters,
                         ...modelParameters,
+                        // The user's explicit timing constraints outrank a
+                        // model guess (which may mistake per-shot length for
+                        // the total output duration).
+                        ...(Number.isFinite(Number(inferredBinAssembly.parameters.targetDuration))
+                            ? { targetDuration: Number(inferredBinAssembly.parameters.targetDuration) } : {}),
+                        ...(Number.isFinite(Number(inferredBinAssembly.parameters.shotDuration))
+                            ? { shotDuration: Number(inferredBinAssembly.parameters.shotDuration) } : {}),
+                        ...(Number.isFinite(Number(inferredBinAssembly.parameters.speedFactor))
+                            ? { speedFactor: Number(inferredBinAssembly.parameters.speedFactor) } : {}),
+                        ...(inferredBinAssembly.parameters.rebuildTimeline === true ? { rebuildTimeline: true } : {}),
                         assetIds: modelAssetIds.length ? modelAssetIds : inferredBinAssembly.parameters.assetIds,
                         baseAssetIds,
                         overlayAssetIds,
                         ...(modelPlacements.length ? { overlayPlacements: modelPlacements } : {}),
+                        ...(modelSourceSegments.length ? { sourceSegments: modelSourceSegments } : {}),
                         reorder: inferredBinAssembly.parameters.reorder === true || modelParameters.reorder === true,
                     },
                     originalPrompt: prompt,
