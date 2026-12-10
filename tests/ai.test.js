@@ -38,11 +38,11 @@ describe('POST /api/ai/chat', () => {
         expect(res.status).toBe(200);
     });
 
-    it('200 when command is empty string (AI handles gracefully)', async () => {
+    it('400 when command is empty string, without calling the model', async () => {
         const res = await request(app)
             .post('/api/ai/chat')
             .send({ command: '' });
-        expect(res.status).toBe(200);
+        expect(res.status).toBe(400);
     });
 });
 
