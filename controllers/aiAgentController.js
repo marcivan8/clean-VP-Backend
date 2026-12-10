@@ -9,7 +9,7 @@ const { buildAssetInventoryText } = require('../server/brain/EditorialBrain');
 const { buildDesignCraftSkill, buildDesignCriticSkill } = require('../server/knowledge/engineCraftSkills');
 const { supabaseAdmin } = require('../config/database');
 const { normalizeSkill, activeSkillPrompt } = require('../server/brain/EditingSkills');
-const { sanitizeConversationHistory, validateParsedIntent } = require('../server/brain/promptSecurity');
+const { sanitizeConversationHistory, validateParsedIntent, enforceExplicitMulticamIntent } = require('../server/brain/promptSecurity');
 
 const openai = getAIClient();
 
@@ -520,7 +520,8 @@ These commands mean the user wants a FULL EDIT of their video. Map them to opera
 - "optimize for YouTube", "YouTube long form", "build a YouTube video" → long_form_edit, editMode:"YOUTUBE_OPTIMIZED"
 - "TikTok version / make a TikTok / short form / shorts" → long_form_edit, editMode:"CLEAN_EDIT", targetDuration:60
 - "podcast edit / interview edit / clean the podcast / clean the interview / tighten it up / clean up this interview / clean up this podcast / clean this vlog / clean my video" → long_form_edit, editMode:"CLEAN_EDIT", platform:"podcast"
-- "make it feel multi-camera / add zoom rhythm / make it more dynamic / make it more engaging / boost engagement / dynamic style / vlog style / simulate multi-cam / zoom rhythm / multi-camera" → rhythm_zoom, style:"dynamic"
+- "virtual multicam / make it feel multi-camera / simulate multi-cam / interview angles / cut between speakers / switch between speakers" → virtual_multicam. This means speaker-aware angle cuts/crops.
+- "add zoom rhythm / add dynamic zoom / push in on emphasized words / make it more dynamic" → rhythm_zoom. This means scale keyframes on existing clips; it does NOT create multicam angle cuts. Never map "multicam", "multi-camera", or "interview angles" to rhythm_zoom unless the user explicitly asks for zoom rhythm too.
 - "split the speakers / separate speakers / two people talking / host and guest / identify speakers / speaker tracks / separate voices / who is speaking" → split_speakers
 - "organize my clips / auto-arrange clips / sort clips by content / put these in order / arrange the clips / sequence my clips / auto-organize / figure out the order / what order should these go in" → organize_clips
 
@@ -813,7 +814,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                                             "long_form_edit", "analyze_structure", "find_hook",
                                             "remove_repetition", "build_from_rushes", "create_video_from_assets", "reorder_segment",
                                             // Talking-head / interview / clip intelligence
-                                            "rhythm_zoom", "split_speakers", "organize_clips",
+                                            "rhythm_zoom", "virtual_multicam", "split_speakers", "organize_clips",
                                             "compound_clean_dynamic",
                                             // AI Animation Intelligence (R68)
                                             "animate_automatically",
@@ -966,6 +967,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                     intentDraft: null,
                 });
             }
+            const routedIntent = enforceExplicitMulticamIntent(validatedIntent, prompt);
             const inferredBinAssembly = inferMediaBinAssembly(prompt, enrichedContext);
             if (inferredBinAssembly) {
                 const modelParameters = raw.intent.parameters || {};
@@ -1014,7 +1016,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                     : [];
                 return res.json({
                     ...inferredBinAssembly,
-                    ...validatedIntent,
+                    ...routedIntent,
                     intent: 'edit',
                     operation: 'create_video_from_assets',
                     parameters: {
@@ -1040,7 +1042,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                     originalPrompt: prompt,
                 });
             }
-            return res.json(validatedIntent);
+            return res.json(routedIntent);
         }
 
         if (raw.type === 'CHAT') {
@@ -1081,7 +1083,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                 }
                 if (parsed.type === 'READY' && parsed.intent) {
                     const validatedIntent = validateParsedIntent(parsed.intent);
-                    if (validatedIntent) return res.json(validatedIntent);
+                    if (validatedIntent) return res.json(enforceExplicitMulticamIntent(validatedIntent, prompt));
                     return res.json({ intent: 'clarification_required', message: 'I could not safely map that request to an available editing action. What specific change should I make?', intentDraft: null });
                 }
                 if (parsed.type === 'CHAT') {
@@ -1093,7 +1095,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                 }
                 if (parsed.intent) {
                     const validatedIntent = validateParsedIntent(parsed);
-                    if (validatedIntent) return res.json(validatedIntent);
+                    if (validatedIntent) return res.json(enforceExplicitMulticamIntent(validatedIntent, prompt));
                     return res.json({ intent: 'clarification_required', message: 'I could not safely map that request to an available editing action. What specific change should I make?', intentDraft: null });
                 }
             } catch {
@@ -1369,12 +1371,31 @@ function localParseIntent(prompt, context) {
             };
         }
 
-        // ── Zoom rhythm / dynamic multi-camera feel ───────────────────────────
+        // ── Explicit virtual multicam requests ────────────────────────────────
+        // Keep this ahead of rhythm_zoom: older routing treated "multi-camera"
+        // and "simulate multi-cam" as zoom vocabulary, which could complete
+        // successfully without creating speaker-aware timeline angles.
+        if (has('virtual multicam', 'virtual multi camera', 'virtual multi-camera',
+                'virtual multicalm', 'add virtual multicalm', 'multicalm',
+                'multicam', 'multi cam', 'multi camera', 'multi-camera', 'multi-cam',
+                'simulate multi-cam', 'simulate multicam', 'fake multicam', 'fake multi-cam',
+                'make it feel multi-camera', 'make it feel like multi-camera',
+                'interview angles', 'cut between speakers', 'switch between speakers',
+                'alternate speakers', 'add speaker angles', 'add multicam angles')) {
+            return {
+                intent: 'edit',
+                operation: 'virtual_multicam',
+                parameters: {},
+                confidence: 'HIGH',
+                missingParameters: []
+            };
+        }
+
+        // ── Zoom rhythm / dynamic push-ins ────────────────────────────────────
         // Works on any talking-head, vlog, selfie, tutorial, on-camera content.
-        // "make it more engaging", "add zoom rhythm", "multi-camera feel" etc.
-        if (has('multi-camera', 'multi camera', 'multicam', 'zoom rhythm',
-                'rhythm zoom', 'fake multi', 'simulate multi', 'multi-cam',
-                'make it feel like multi', 'camera rhythm', 'shot rhythm',
+        // Multicam vocabulary is handled by the explicit route immediately above.
+        if (has('zoom rhythm', 'rhythm zoom', 'add dynamic zoom', 'dynamic zoom',
+                'push in', 'push-in', 'punch in', 'punch-in', 'camera rhythm', 'shot rhythm',
                 'make it more dynamic', 'more dynamic', 'make it dynamic',
                 'make it more engaging', 'more engaging', 'boost engagement',
                 'keep viewers', 'hold attention', 'dynamic style',

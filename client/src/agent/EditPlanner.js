@@ -844,6 +844,7 @@ export class EditPlanner {
             case 'recommend_luts': return this.planRecommendLUTs(planId, constraints);
             case 'detect_speakers': return this.planSingleStep(planId, 'detect_speakers', 'Detect who is speaking (no timeline changes)');
             case 'detect_scene':    return this.planSingleStep(planId, 'detect_scene', 'Analyse framing and plan camera angles (no timeline changes)');
+            case 'virtual_multicam': return this.planSingleStep(planId, 'virtual_multicam', 'Cut between camera angles that follow whoever is speaking');
             case 'apply_angle':     return this.planSingleStep(planId, 'apply_angle', 'Apply the planned camera angles to the clips');
             case 'animate_automatically': return this.planSingleStep(planId, 'animate_automatically', 'Detect and animate the most interesting moments — reveals, punchlines, emphasis, and emotional beats');
             case 'place_contextual_illustrations': return this.buildPlan(planId, 'place_contextual_illustrations', [

@@ -11,6 +11,7 @@
     "test": "jest --forceExit --detectOpenHandles",
     "test:ai": "node scripts/test_agent.js",
     "test:prompt-security": "node scripts/test_prompt_security.mjs",
+    "test:multicam-routing": "node scripts/test_multicam_intent_routing.mjs",
     "test:user-goals": "node scripts/test_user_goal_matrix.mjs",
     "test:edit-contract": "node scripts/test_edit_contract.mjs",
     "test:rich-text-motion": "node scripts/test_rich_text_motion.mjs",

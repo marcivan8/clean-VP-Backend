@@ -275,6 +275,10 @@ const NLP_MAP = {
         // camera") is caught by tryLocalFirst before the API sees it and mis-routes
         // it based on conversation-history bias.
         'virtual multicam', 'virtual multi camera', 'virtual multi-camera',
+        // Common voice/autocorrect slip: "multicalm" instead of "multicam".
+        // Keep this deterministic so it never reaches a model that can confuse
+        // camera-angle edits with transcript-timed zoom rhythm.
+        'virtual multicalm', 'add virtual multicalm', 'multicalm',
         'multicam', 'multi cam', 'multi camera', 'multi-camera', 'multi-cam',
         'effet de multi camera', 'effet multicam', 'effet multi camera',
         // Interview angle vocabulary
@@ -1180,7 +1184,7 @@ export class IntentParser {
             };
         }
 
-        // ── Rhythm zoom / multi-camera feel (unambiguous dynamic commands) ────
+        // ── Rhythm zoom / push-ins (explicit dynamic commands only) ──────────
         // One uncut clip works too: it is split into virtual shots, nothing is
         // cut (rhythmShots.js). It used to switch to compound_clean_dynamic,
         // so "rhythm zoom" on one clip also removed the silences.
