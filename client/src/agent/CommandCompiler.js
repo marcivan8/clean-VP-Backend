@@ -568,17 +568,19 @@ function compileAutoCaptions(step, ctx) {
         || ctx.intent?.constraints?.targetLanguage
         || ctx.intent?.constraints?.target_language
         || extractCaptionTargetLanguage(ctx.intent?.originalPrompt);
+    const filename = step.file_path || '$uploaded_file';
     return ok(step.step_id, [
         cmd(ENGINE.API, 'autoCaptions', {
             endpoint: '/api/captions/generate',
             method: 'POST',
             payload: {
-                filename: '$uploaded_file', language: step.language || 'auto', style: step.style || 'default',
+                filename, language: step.language || 'auto', style: step.style || 'default',
+                ...(step.asset_id ? { assetId: step.asset_id } : {}),
                 ...(targetLanguage ? { targetLanguage } : {}),
                 ...(step.scope === 'range' ? { scope: 'range', rangeStart: step.range_start, rangeEnd: step.range_end } : {}),
                 ...(step.scope === 'clip' && step.clip_id ? { scope: 'clip', clipId: step.clip_id } : {}),
             },
-        }, { source_step_id: step.step_id, symbolic_refs: ['$uploaded_file'], description: 'Generate auto-captions' }),
+        }, { source_step_id: step.step_id, symbolic_refs: filename === '$uploaded_file' ? ['$uploaded_file'] : [], description: 'Generate auto-captions' }),
     ]);
 }
 

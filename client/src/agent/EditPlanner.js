@@ -19,6 +19,7 @@ import { templateFromText } from '../motion/TemplateGraphics.js';
 import { recipeFromText } from '../motion/StyleRecipes.js';
 import { getEditingStyle, stylePacing, zoomStyleFromText } from './EditingStyles.js';
 import { activeSkillContext } from './EditingSkills.js';
+import { buildAssetManifest } from './AssetManifest.js';
 
 export const ACTIONS = {
     COMPUTE_SPLIT_TIMESTAMP: 'compute_split_timestamp',
@@ -132,20 +133,122 @@ export class EditPlanner {
             if (!plan) {
                 console.log('[AG_DEBUG] [EditPlanner] No local plan found, attempting API plan...');
                 const planned = await this.planViaAPI(intent, signal, planId);
-                if (planned?.success && planned.plan) planned.plan = this.attachEditorialBrief(planned.plan, intent, state);
+                if (planned?.success && planned.plan) {
+                    const sourceResolution = this.prepareMediaBinSource(planned.plan, intent, state);
+                    if (sourceResolution?.clarification) return sourceResolution.clarification;
+                    planned.plan = this.attachEditorialBrief(sourceResolution?.plan || planned.plan, intent, state);
+                }
                 return planned;
             }
             if (plan.error) return { success: false, error: plan.error };
 
-            this.attachEditorialBrief(plan, intent, state);
-            console.log(`[AG_DEBUG] [EditPlanner] Plan generated successfully. Steps: ${plan.steps.length}`);
-            return { success: true, plan };
+            const sourceResolution = this.prepareMediaBinSource(plan, intent, state);
+            if (sourceResolution?.clarification) return sourceResolution.clarification;
+            this.attachEditorialBrief(sourceResolution?.plan || plan, intent, state);
+            const finalPlan = sourceResolution?.plan || plan;
+            console.log(`[AG_DEBUG] [EditPlanner] Plan generated successfully. Steps: ${finalPlan.steps.length}`);
+            return { success: true, plan: finalPlan };
 
         } catch (error) {
             if (error.name === 'AbortError') throw error;
             console.error('[EditPlanner] Error:', error);
             return { success: false, error: error.message };
         }
+    }
+
+    /**
+     * If a command edits footage and the timeline is empty, place the clearly
+     * intended uploaded source from the Media Bin before executing the edit.
+     * We only auto-select an exact filename match or a single unambiguous video;
+     * multiple candidates require a user choice instead of editing the wrong file.
+     */
+    static prepareMediaBinSource(plan, intent, state) {
+        const timelineVideos = (state?.tracks || [])
+            .filter(track => track.type === 'video')
+            .flatMap(track => track.clips || [])
+            .filter(clip => ['video', 'image'].includes(clip.type));
+        if (timelineVideos.length || !Array.isArray(plan?.steps) || !plan.steps.length) return null;
+
+        if (plan.steps.some(step => ['create_video_from_assets', 'create_video_from_script'].includes(step.action))) return null;
+        const sourceDependentActions = new Set([
+            'split_clip', 'cut_at_playhead', 'cut_at_timestamp', 'cut_segment', 'remove_clip',
+            'trim_clip', 'duplicate_clip', 'set_clip_speed', 'silence_removal',
+            'remove_filler_words', 'audio_denoise', 'denoise_audio', 'normalize_audio',
+            'auto_captions', 'translate_captions', 'add_filter', 'color_grade', 'color_grade_clip',
+            'rhythm_zoom', 'apply_smart_zoom', 'apply_zoom', 'animate_automatically',
+            'add_motion_component', 'design_scene', 'compose_motion', 'apply_motion_effect_stack',
+            'apply_motion_expression', 'add_text_overlay', 'add_text', 'remove_repetition',
+            'long_form_edit', 'build_from_rushes', 'split_speakers', 'edit_multicam_interview',
+            'place_contextual_broll', 'place_contextual_illustrations', 'apply_lut', 'clear_lut',
+            'emphasize_keywords', 'add_transition', 'add_transitions_to_sections',
+        ]);
+        if (!plan.steps.some(step => sourceDependentActions.has(step.action))) return null;
+
+        const manifest = buildAssetManifest(state?.assets || []);
+        const videoSources = manifest.filter(asset => asset.type === 'video'
+            && asset.editable !== false
+            && asset.role === 'source'
+            && (state.assets || []).some(item => String(item.id) === asset.id
+                && !item.provider && !item.isStock && !item.stockProvider
+                && !item.isGenerated && item.generated !== true
+                && !item.assistantReference && !item.isReference
+                && (item.userUploaded || item.file || /^asset-/.test(String(item.id)))));
+        if (!videoSources.length) return null;
+
+        const prompt = String(intent?.originalPrompt || '').toLowerCase();
+        const normalizeName = value => String(value || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        const namedMatches = videoSources.filter(asset => {
+            const name = normalizeName(asset.name);
+            return name.length >= 4 && normalizeName(prompt).includes(name);
+        });
+        const selected = namedMatches.length === 1
+            ? namedMatches[0]
+            : namedMatches.length > 1
+                ? null
+                : videoSources.length === 1 ? videoSources[0] : null;
+
+        if (!selected) {
+            const names = videoSources.slice(0, 4).map(asset => asset.name).join(', ');
+            return {
+                clarification: {
+                    success: true,
+                    status: 'clarification_needed',
+                    message: `Which Media Bin video should I edit? I found ${names}${videoSources.length > 4 ? ', and more' : ''}.`,
+                    questions: [{
+                        question: `Choose the source video: ${names}${videoSources.length > 4 ? ', and more' : ''}`,
+                        parameter: 'source_asset',
+                        type: 'text',
+                    }],
+                    originalIntent: intent,
+                },
+            };
+        }
+
+        const asset = (state.assets || []).find(item => String(item.id) === String(selected.id));
+        const toGcsRawPath = value => {
+            if (!value || typeof value !== 'string') return null;
+            if (/^(raw|temp)\//.test(value)) return value;
+            const raw = value.match(/\/(raw\/[^?#]+)/);
+            if (raw) return raw[1];
+            const proxy = value.match(/\/api\/proxy\/gcs-media\/proxies\/([^/]+)\/([^/?#]+)/);
+            if (proxy) return `raw/${proxy[1]}/${proxy[2]}`;
+            return null;
+        };
+        const filePath = toGcsRawPath(asset?.gcsPath)
+            || toGcsRawPath(asset?.sourceUrl)
+            || toGcsRawPath(asset?.proxyUrl)
+            || null;
+        const sourceStep = {
+            step_id: 'source_from_media_bin',
+            action: 'create_video_from_assets',
+            args: { assetIds: [selected.id], includeImages: false },
+            reason: `Place ${selected.name} from the Media Bin on the timeline before applying the requested edit`,
+        };
+        const mediaActions = new Set(['silence_removal', 'remove_filler_words', 'auto_captions', 'denoise_audio', 'normalize_audio']);
+        const steps = [sourceStep, ...plan.steps.map(step => mediaActions.has(step.action)
+            ? { ...step, asset_id: selected.id, ...(filePath ? { file_path: filePath } : {}) }
+            : step)];
+        return { plan: { ...plan, steps, step_count: steps.length, sourceAssetId: selected.id } };
     }
 
     static attachEditorialBrief(plan, intent, state) {
@@ -757,12 +860,58 @@ export class EditPlanner {
             }
             case 'create_video_from_assets': {
                 const request = String(intent.originalPrompt || '').trim();
+                const constraints = intent.constraints || {};
                 const asksForImages = /\b(images?|photos?|pictures?|photographs?)\b|\b(images|photos|photographies)\b/i.test(request);
                 const referenceOnly = /\b(?:brand ?kit|logo|reference image|mood ?board|style guide|inspiration image)\b/i.test(request)
                     && !/\b(?:include|use|build|make|create|turn).{0,24}\b(?:image|photo|logo)\b/i.test(request);
-                const includeImages = !/\bvideo(?:s| clips?)? only\b/i.test(request) && (!referenceOnly || asksForImages);
+                const includeImages = typeof constraints.includeImages === 'boolean'
+                    ? constraints.includeImages
+                    : !/\bvideos?(?: clips?)? only\b/i.test(request) && (!referenceOnly || asksForImages);
+                const durationMatch = request.match(/\b(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s)\b/i);
+                const shotMatch = request.match(/\b(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:second|sec)s?\s+shots?\b/i);
+                const targetDuration = Number(constraints.targetDuration) || (durationMatch ? Number(durationMatch[1]) : null);
+                const shotDuration = Number(constraints.shotDuration) || (shotMatch ? (Number(shotMatch[1]) + Number(shotMatch[2])) / 2 : null);
+                const speedFactor = Number(constraints.speedFactor) || (/\bslow[- ]motion\b/i.test(request) ? 0.75 : null);
+                const style = constraints.style || (/\bbeautiful\s+visuals?\b/i.test(request) ? 'cinematic' : undefined);
+                const assetIds = Array.isArray(constraints.assetIds)
+                    ? [...new Set(constraints.assetIds.map(id => String(id || '').trim()).filter(Boolean))]
+                    : [];
+                const baseAssetIds = Array.isArray(constraints.baseAssetIds)
+                    ? [...new Set(constraints.baseAssetIds.map(id => String(id || '').trim()).filter(Boolean))]
+                    : [];
+                const overlayAssetIds = Array.isArray(constraints.overlayAssetIds)
+                    ? [...new Set(constraints.overlayAssetIds.map(id => String(id || '').trim()).filter(Boolean))]
+                    : [];
+                const suggestedUseByAssetId = new Map(buildAssetManifest(state?.assets || []).map(asset => [asset.id, asset.suggestedUse]));
+                const overlayPlacements = Array.isArray(constraints.overlayPlacements)
+                    ? constraints.overlayPlacements.slice(0, 12).filter(item => item && item.assetId).map(item => ({
+                        assetId: String(item.assetId),
+                        ...(item.start != null && item.start !== '' && Number.isFinite(Number(item.start)) && Number(item.start) >= 0 ? { start: Number(item.start) } : {}),
+                        ...(item.duration != null && item.duration !== '' && Number.isFinite(Number(item.duration)) && Number(item.duration) > 0 ? { duration: Number(item.duration) } : {}),
+                        kind: ['graphic', 'cutaway'].includes(item.kind)
+                            ? item.kind
+                            : suggestedUseByAssetId.get(String(item.assetId)) === 'overlay_cutaway' ? 'cutaway' : 'graphic',
+                        ...(item.layout && ['fullscreen', 'split', 'pip'].includes(item.layout) ? { layout: item.layout } : {}),
+                        ...(item.x != null && item.x !== '' && Number.isFinite(Number(item.x)) ? { x: Math.max(0, Math.min(100, Number(item.x))) } : {}),
+                        ...(item.y != null && item.y !== '' && Number.isFinite(Number(item.y)) ? { y: Math.max(0, Math.min(100, Number(item.y))) } : {}),
+                        ...(item.scale != null && item.scale !== '' && Number.isFinite(Number(item.scale)) ? { scale: Math.max(0.1, Math.min(8, Number(item.scale))) } : {}),
+                    }))
+                    : [];
                 return this.buildPlan(planId, 'create_video_from_assets', [
-                    { step_id: 'step_1', action: 'create_video_from_assets', args: { includeImages }, reason: 'Build a visual montage from the user’s uploaded media assets' },
+                    { step_id: 'step_1', action: 'create_video_from_assets', args: {
+                        ...(assetIds.length ? { assetIds } : {}),
+                        ...(baseAssetIds.length ? { baseAssetIds } : {}),
+                        ...(overlayAssetIds.length ? { overlayAssetIds } : {}),
+                        ...(overlayPlacements.length ? { overlayPlacements } : {}),
+                        ...(constraints.reorder === true ? { reorder: true } : {}),
+                        includeImages,
+                        ...(Number(constraints.sourceDuration) > 0 ? { sourceDuration: Number(constraints.sourceDuration) } : {}),
+                        ...(targetDuration ? { targetDuration } : {}),
+                        ...(shotDuration ? { shotDuration } : {}),
+                        ...(Number(constraints.imageDuration) > 0 ? { imageDuration: Number(constraints.imageDuration) } : {}),
+                        ...(speedFactor ? { speedFactor } : {}),
+                        ...(style ? { style } : {}),
+                    }, reason: 'Build a visual edit from the user’s uploaded media assets' },
                 ]);
             }
             case 'resume_failed_job': return this.planSingleStep(planId, 'resume_failed_job', 'Continue the last edit from where it stopped'); // R131

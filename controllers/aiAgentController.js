@@ -163,6 +163,121 @@ const LANGUAGE_RULE = `
 ═══════════════════════════════════════════════════
 Write every user-facing text you return (message, questions, explanations) in the same language as the user's latest message. Keep "type", "intent", "operation", parameter names and parameter values in English.`;
 
+/** Resolve a bounded source-driven clip edit without needless clarification. */
+function inferSingleSourceClipEdit(prompt, context) {
+    const text = String(prompt || '').trim();
+    if (!/\b(?:make|create|build|turn)\b/i.test(text)
+        || !/\b(?:clip|video|short)\b/i.test(text)
+        || !/\b(?:slow[- ]motion|beautiful|cinematic|\d+\s*(?:-|to)\s*\d+\s*(?:seconds?|secs?)\s+shots?)\b/i.test(text)) return null;
+
+    const timeline = context?.TimelineState || {};
+    const assets = Array.isArray(context?.MediaInventory) ? context.MediaInventory : [];
+    const videos = assets.filter(asset => asset?.editable !== false
+        && (!asset?.role || asset.role === 'source')
+        && String(asset?.type || '').toLowerCase() === 'video');
+    if (Number(timeline.totalClips) > 0 || videos.length !== 1) return null;
+
+    const shotRange = text.match(/\b(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)\s+shots?\b/i);
+    const durationMatches = [...text.matchAll(/\b(\d+(?:\.\d+)?)\s*(seconds?|secs?|minutes?|mins?|s\b|m\b)/ig)];
+    const durationMatch = durationMatches.find(match => {
+        const index = match.index || 0;
+        return !shotRange || index < shotRange.index || index >= shotRange.index + shotRange[0].length;
+    });
+    if (!durationMatch) return null;
+    const targetDuration = Number(durationMatch[1]) * (/^(?:m|min)/i.test(durationMatch[2]) ? 60 : 1);
+    if (!Number.isFinite(targetDuration) || targetDuration <= 0) return null;
+
+    const asksSlowMotion = /\bslow[- ]motion\b/i.test(text);
+    const explicitSpeed = text.match(/\b(0?\.\d+|1(?:\.0+)?)\s*(?:x|×)\b/i);
+    const speedFactor = asksSlowMotion ? (explicitSpeed ? Number(explicitSpeed[1]) : 0.75) : 1;
+    const sourceDuration = Number(videos[0].duration || context?.MediaMetadata?.sourceDuration);
+    if (!Number.isFinite(sourceDuration) || sourceDuration <= 0) return null;
+    if (targetDuration > sourceDuration / speedFactor + 0.05) return null;
+
+    const shotDuration = shotRange ? (Number(shotRange[1]) + Number(shotRange[2])) / 2 : null;
+    const style = /\b(?:beautiful|cinematic)\s+visuals?\b/i.test(text) || /\bcinematic\b/i.test(text)
+        ? 'cinematic'
+        : undefined;
+
+    return {
+        intent: 'edit',
+        operation: 'create_video_from_assets',
+        parameters: {
+            assetIds: [String(videos[0].id)],
+            includeImages: false,
+            targetDuration,
+            sourceDuration,
+            ...(shotDuration ? { shotDuration } : {}),
+            ...(asksSlowMotion ? { speedFactor } : {}),
+            ...(style ? { style } : {}),
+        },
+        confidence: 'HIGH',
+        missingParameters: [],
+    };
+}
+
+/** Use the project's uploaded visual assets when a creation request is clear
+ * enough to execute, even if the model asks for details that are already
+ * available in the Media Bin. References, stock, and generated assets are not
+ * source footage for this operation. */
+function inferMediaBinAssembly(prompt, context) {
+    const text = String(prompt || '').trim();
+    const inventory = Array.isArray(context?.MediaInventory) ? context.MediaInventory : [];
+    const sources = inventory.filter(asset => asset?.editable !== false
+        && (!asset?.role || asset.role === 'source')
+        && ['video', 'image'].includes(String(asset?.type || '').toLowerCase()));
+    if (!sources.length) return null;
+
+    const asksToCreate = /\b(?:create|make|build|assemble|compose|turn)\b|\bcr(?:ée|éer|e\b)|\bfais(?:-moi)?\b|\bfaire\b|\bmonte\b/i.test(text);
+    const asksForVisualOutput = /\b(?:video|clip|short|montage|edit)\b|\b(?:vidéo|montage|séquence)\b/i.test(text);
+    const namesMediaSources = /\b(?:media bin|uploaded|upload|assets?|footage|clips?|photos?|images?|my media|source video|source footage)\b|\b(?:médias?|télévers(?:é|er)|import(?:é|er)|rushes|photos?|images?|vidéos?)\b/i.test(text);
+    const explicitSourceAssembly = asksToCreate && asksForVisualOutput && namesMediaSources;
+    const timelineEmpty = Number(context?.TimelineState?.totalClips || 0) === 0;
+    const noExistingEditInstruction = !/\b(?:clean|dynamic|animate|caption|subtitle|translate|color grade|colour grade|multicam|silence|filler|cut out)\b/i.test(text);
+    const createFromCurrentBin = asksToCreate && asksForVisualOutput && timelineEmpty && noExistingEditInstruction;
+    if (!explicitSourceAssembly && !createFromCurrentBin) return null;
+
+    const durationMatch = text.match(/\b(\d+(?:\.\d+)?)\s*(seconds?|secs?|minutes?|mins?|s\b|m\b)\b/i);
+    const shotRange = text.match(/\b(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)\s+shots?\b/i);
+    const duration = durationMatch
+        ? Number(durationMatch[1]) * (/^(?:m|min)/i.test(durationMatch[2]) ? 60 : 1)
+        : null;
+    const speedMatch = text.match(/\b(0?\.\d+|1(?:\.0+)?)\s*(?:x|×)\b/i);
+    const asksSlowMotion = /\bslow[- ]motion\b/i.test(text);
+    const speedFactor = asksSlowMotion ? (speedMatch ? Number(speedMatch[1]) : 0.75) : undefined;
+    const asksVideoOnly = /\bvideos?\s+only\b/i.test(text);
+    const asksImages = /\b(?:images?|photos?|pictures?|photographs?)\b|\b(?:photos?|images?)\b/i.test(text);
+    const asksPreserveOrder = /\b(?:keep|preserve|same)\s+(?:the\s+)?(?:upload|original|current)?\s*order\b|\b(?:garde|conserve).{0,16}\bordre\b/i.test(text);
+    const asksReorder = /\b(?:rearrange|reorder|sequence|put .+ first|start with|followed by)\b|\b(?:réorganise|réordon(?:ne|ner)|dans cet ordre)\b/i.test(text)
+        || (explicitSourceAssembly && Number(context?.TimelineState?.totalClips || 0) > 0 && !asksPreserveOrder);
+    const style = /\b(?:cinematic|beautiful visual|warm|vibrant)\b/i.test(text) ? 'cinematic' : undefined;
+    const overlayAssets = sources.filter(asset => ['overlay_graphic', 'overlay_cutaway'].includes(asset.suggestedUse));
+    const overlayIds = new Set(overlayAssets.map(asset => String(asset.id)));
+    // Keep uploaded order within each role. A graphic/logo is never inserted
+    // as a full-frame base shot by default; ordinary photos remain eligible
+    // for a montage unless the model or explicit prompt assigns them overlay.
+    const baseAssetIds = sources.filter(asset => !overlayIds.has(String(asset.id))).map(asset => String(asset.id)).filter(Boolean);
+    const overlayAssetIds = overlayAssets.map(asset => String(asset.id)).filter(Boolean);
+
+    return {
+        intent: 'edit',
+        operation: 'create_video_from_assets',
+        parameters: {
+            assetIds: sources.map(asset => String(asset.id)).filter(Boolean),
+            baseAssetIds,
+            ...(overlayAssetIds.length ? { overlayAssetIds } : {}),
+            includeImages: !asksVideoOnly && (asksImages || sources.some(asset => String(asset.type).toLowerCase() === 'image')),
+            ...(duration > 0 ? { targetDuration: duration } : {}),
+            ...(shotRange ? { shotDuration: (Number(shotRange[1]) + Number(shotRange[2])) / 2 } : {}),
+            ...(speedFactor ? { speedFactor } : {}),
+            ...(style ? { style } : {}),
+            ...(asksReorder ? { reorder: true } : {}),
+        },
+        confidence: 'HIGH',
+        missingParameters: [],
+    };
+}
+
 const parseIntentHandler = async (req, res) => {
     try {
         const prompt = req.body.prompt || req.body.command || '';
@@ -246,6 +361,15 @@ Use MediaMetadata semantically:
 - transcriptSummary (actual words spoken)
 - energyProfile (high_energy, mixed, calm, unknown)
 - aspectRatio, hasTranscript, hasBeatMarkers
+
+SOURCE-ASSET CREATION DEFAULTS:
+- The user may ask to create a clip before placing the source on the timeline. Check MediaInventory for editable source video assets; an empty timeline does not mean there is no source footage.
+- For requests to assemble/create a video from uploaded/bin assets, use create_video_from_assets. Select relevant source assets from MediaInventory and return their exact IDs in parameters.assetIds in intended playback order. Never select reference assets. Use asset descriptions and names to choose/reorder media when the request or story calls for it; otherwise preserve upload order.
+- Distinguish each selected visual asset's timeline role using MediaInventory suggestedUse plus the user's request. Return exact IDs in baseAssetIds for primary footage/stills that form the main sequence, and overlayAssetIds for logos, graphics, cutaways or picture-in-picture material. Keep assetIds as the complete selected set. Asset role suggestions are evidence, not certainty: explicit user placement wins, and never move a likely logo/graphic onto the base track or turn a main source into an overlay without a clear reason. For overlay cutaways, provide overlayPlacements entries with assetId, start, duration, kind:"cutaway", and layout:"fullscreen" (or a suitable split/pip layout); for logos/brand graphics use kind:"graphic" with a modest scale and a safe corner position. If the role is ambiguous and materially affects the edit, ask a concise clarification.
+- If the user asks to rearrange assets, provide the full desired assetIds sequence and set reorder=true. The tool validates every selected ID against the live Media Bin; never invent an ID.
+- If there is exactly one editable source video, the requested output is shorter than that source, and the request gives a broad treatment (for example slow motion, beautiful visuals, or 3–4 second shots), proceed with that source via create_video_from_assets. Do not ask for a source start time; begin at the source start unless the user names a moment.
+- Resolve unspecified creative values conservatively: “some slow motion” = 0.75×, “beautiful visual” = cinematic, and “3–4 second shots” = 3.5 seconds per shot. Preserve exact values when the user gives them.
+- Ask only when a required source is missing or ambiguous, the requested duration exceeds usable source duration, or an explicit constraint cannot be met. Never make these reasonable defaults into clarification questions.
 
 If user says "Create a TikTok from this clip" and source is > 3 minutes:
 - Propose extracting best 45-60 sec segment
@@ -447,6 +571,7 @@ OPERATIONS:
 - find_hook: Find best hook moment. Params: {}
 - remove_repetition: Remove repeated segments. Params: {}
 - build_from_rushes: Build video from raw rushes. Params: { platform?, targetDuration? }
+- create_video_from_assets: Assemble editable source media from the Media Bin. Params: { includeImages?: boolean, targetDuration?: number, sourceDuration?: number, shotDuration?: number, speedFactor?: number, style?: string }
 - animate_automatically: Detect the most interesting/relevant moments (reveals, punchlines, emphasis, emotional beats) and automatically apply motion graphics/animations to them to illustrate and bring the video to life — no manual picks. Params: {}
 - add_motion_component: Add an editable After Effects motion graphics component (TitleSequence, KineticTitle, StatCallout, LowerThird, QuoteCard, CTAWidget) onto the timeline as a compound clip. Params: { component?: string, preset?: string, params?: { asCompound: true } }
 - design_scene: Design a full motion sequence from a descriptive brief. Params: { brief: string }
@@ -555,6 +680,18 @@ You MUST respond by calling the execute_video_edit function — never as plain t
             },
             // Already budgeted client-side (150 words/speaker) — kept as-is.
             ...(context?.SpeakerContext ? { SpeakerContext: context.SpeakerContext } : {}),
+            MediaInventory: (Array.isArray(context?.AssetManifest?.assets) ? context.AssetManifest.assets : [])
+                .filter(asset => asset && asset.editable !== false && asset.role !== 'reference')
+                .map(asset => ({
+                    id: asset.id,
+                    name: asset.name,
+                    type: asset.type,
+                    duration: asset.duration,
+                    role: asset.role,
+                    suggestedUse: asset.suggestedUse,
+                    analysisStatus: asset.analysisStatus,
+                    description: asset.description,
+                })),
         };
 
         // Compact, not pretty-printed — the 2-space indentation on a nested
@@ -607,7 +744,7 @@ USER REQUEST:
                                             "auto_captions",
                                             // Long-form intelligence engine
                                             "long_form_edit", "analyze_structure", "find_hook",
-                                            "remove_repetition", "build_from_rushes", "reorder_segment",
+                                            "remove_repetition", "build_from_rushes", "create_video_from_assets", "reorder_segment",
                                             // Talking-head / interview / clip intelligence
                                             "rhythm_zoom", "split_speakers", "organize_clips",
                                             "compound_clean_dynamic",
@@ -748,6 +885,13 @@ USER REQUEST:
 
         // Normalize CRL envelope to existing pipeline format
         if (raw.type === 'CLARIFICATION') {
+            const inferredSourceEdit = inferSingleSourceClipEdit(prompt, enrichedContext);
+            const inferredBinAssembly = inferMediaBinAssembly(prompt, enrichedContext);
+            const inferredEdit = inferredSourceEdit || inferredBinAssembly;
+            if (inferredEdit) {
+                console.log('[CRL] Replacing unnecessary source-media clarification with Media Bin defaults:', inferredEdit.parameters);
+                return res.json({ ...inferredEdit, originalPrompt: prompt });
+            }
             return res.json({
                 intent: 'clarification_required',
                 message: raw.message,
@@ -756,6 +900,57 @@ USER REQUEST:
         }
 
         if (raw.type === 'READY' && raw.intent) {
+            const inferredBinAssembly = inferMediaBinAssembly(prompt, enrichedContext);
+            if (inferredBinAssembly && (raw.intent.operation === 'create_video_from_assets'
+                || /\b(?:media bin|uploaded|upload|my media|these clips|these images|these photos)\b/i.test(prompt))) {
+                const modelParameters = raw.intent.parameters || {};
+                const eligibleIds = new Set(inferredBinAssembly.parameters.assetIds);
+                const modelAssetIds = Array.isArray(modelParameters.assetIds)
+                    ? [...new Set(modelParameters.assetIds.map(id => String(id || '').trim()).filter(id => eligibleIds.has(id)))]
+                    : [];
+                const selectedIds = new Set(modelAssetIds.length ? modelAssetIds : inferredBinAssembly.parameters.assetIds);
+                const normalizeRoleIds = (value, fallback = []) => Array.isArray(value)
+                    ? [...new Set(value.map(id => String(id || '').trim()).filter(id => selectedIds.has(id)))]
+                    : fallback.filter(id => selectedIds.has(id));
+                const proposedOverlayIds = normalizeRoleIds(modelParameters.overlayAssetIds, inferredBinAssembly.parameters.overlayAssetIds || []);
+                const baseAssetIds = normalizeRoleIds(modelParameters.baseAssetIds,
+                    (inferredBinAssembly.parameters.baseAssetIds || []).filter(id => !proposedOverlayIds.includes(id)));
+                const baseIdSet = new Set(baseAssetIds);
+                const overlayAssetIds = proposedOverlayIds
+                    .filter(id => !baseIdSet.has(id));
+                const modelPlacements = Array.isArray(modelParameters.overlayPlacements)
+                    ? modelParameters.overlayPlacements.filter(placement => placement && selectedIds.has(String(placement.assetId || ''))
+                        && overlayAssetIds.includes(String(placement.assetId || '')))
+                        .slice(0, 12).map(placement => ({
+                            assetId: String(placement.assetId),
+                            ...(placement.start != null && placement.start !== '' && Number.isFinite(Number(placement.start)) && Number(placement.start) >= 0 ? { start: Number(placement.start) } : {}),
+                            ...(placement.duration != null && placement.duration !== '' && Number.isFinite(Number(placement.duration)) && Number(placement.duration) > 0 ? { duration: Number(placement.duration) } : {}),
+                            kind: ['graphic', 'cutaway'].includes(placement.kind)
+                                ? placement.kind
+                                : context?.MediaInventory?.find(asset => String(asset.id) === String(placement.assetId))?.suggestedUse === 'overlay_cutaway' ? 'cutaway' : 'graphic',
+                            ...(placement.layout && ['fullscreen', 'split', 'pip'].includes(placement.layout) ? { layout: placement.layout } : {}),
+                            ...(placement.x != null && placement.x !== '' && Number.isFinite(Number(placement.x)) ? { x: Math.max(0, Math.min(100, Number(placement.x))) } : {}),
+                            ...(placement.y != null && placement.y !== '' && Number.isFinite(Number(placement.y)) ? { y: Math.max(0, Math.min(100, Number(placement.y))) } : {}),
+                            ...(placement.scale != null && placement.scale !== '' && Number.isFinite(Number(placement.scale)) ? { scale: Math.max(0.1, Math.min(8, Number(placement.scale))) } : {}),
+                        }))
+                    : [];
+                return res.json({
+                    ...inferredBinAssembly,
+                    ...raw.intent,
+                    intent: 'edit',
+                    operation: 'create_video_from_assets',
+                    parameters: {
+                        ...inferredBinAssembly.parameters,
+                        ...modelParameters,
+                        assetIds: modelAssetIds.length ? modelAssetIds : inferredBinAssembly.parameters.assetIds,
+                        baseAssetIds,
+                        overlayAssetIds,
+                        ...(modelPlacements.length ? { overlayPlacements: modelPlacements } : {}),
+                        reorder: inferredBinAssembly.parameters.reorder === true || modelParameters.reorder === true,
+                    },
+                    originalPrompt: prompt,
+                });
+            }
             return res.json(raw.intent);
         }
 

@@ -19,6 +19,7 @@ import { isHandAppliableEffect } from '../effects/handAppliable.js';
 import { PARAM_TYPES } from '../effects/EffectNode.js';
 import { COMPONENT_IDS } from '../motion/ComponentLibrary.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
+import { buildAssetManifest } from './AssetManifest.js';
 import { validateMotionExpression } from '../motion/MotionExpression.js';
 import { currentAutoRunId } from './autoRunContext.js';
 
@@ -524,7 +525,7 @@ export const TOOL_DEFINITIONS = [
     { name: 'cut_segment', description: 'Cut a selected source or timeline range.', parameters: { type: 'object', properties: { start: { type: 'number' }, end: { type: 'number' }, clipId: { type: 'string' } }, required: ['start', 'end'] } },
     { name: 'identify_quotable_moments', description: 'Analyze the transcript for strong quotable moments and return timestamped candidates.', parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } } },
     { name: 'create_video_from_script', description: 'Build a video from a supplied script using matched visual assets and motion design.', parameters: { type: 'object', properties: { script: { type: 'string' }, style: { type: 'string' }, includeImages: { type: 'boolean' } }, required: ['script'] } },
-    { name: 'create_video_from_assets', description: 'Create a montage from uploaded source footage and images in the media bin. Reference assets are excluded.', parameters: { type: 'object', properties: { includeImages: { type: 'boolean' }, style: { type: 'string' } } } },
+    { name: 'create_video_from_assets', description: 'Assemble uploaded source footage and images from the media bin into editable timeline clips. Reference and stock assets are excluded. Select relevant source IDs and put them in assetIds in the intended order. Use reorder=true only when the user asks for an order change. Supports targetDuration, shotDuration, imageDuration, speedFactor, and style.', parameters: { type: 'object', properties: { assetIds: { type: 'array', items: { type: 'string' } }, reorder: { type: 'boolean' }, includeImages: { type: 'boolean' }, style: { type: 'string' }, targetDuration: { type: 'number' }, sourceDuration: { type: 'number' }, shotDuration: { type: 'number' }, imageDuration: { type: 'number' }, speedFactor: { type: 'number' } } } },
     { name: 'layout_split_screen', description: 'Arrange the selected speaker and visual asset in a split-screen composition.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, ratio: { type: 'number' } } } },
     { name: 'layout_picture_in_picture', description: 'Place the selected visual asset in a picture-in-picture frame.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, position: { type: 'string' }, scale: { type: 'number' } } } },
     { name: 'layout_fullscreen', description: 'Show the selected visual asset full-frame for the requested range.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' } } } },
@@ -3955,69 +3956,296 @@ export class VideoEditorTools {
     /** Build a visual montage from uploaded media when no narration is needed. */
     createVideoFromAssets(args = {}) {
         const initial = useTimelineStore.getState();
-        const visualTrackClips = (initial.tracks || []).filter(track => track.type === 'video')
+        const allVisualTrackClips = (initial.tracks || []).filter(track => track.type === 'video')
             .flatMap(track => (track.clips || []).map(clip => ({ track, clip })))
             .filter(({ clip }) => ['video', 'image'].includes(clip.type))
             .sort((a, b) => (Number(a.clip.start) || 0) - (Number(b.clip.start) || 0));
         const uploadedVisuals = (initial.assets || []).filter(asset =>
-            ['video', 'image'].includes(asset.type) && !asset.provider && !isReferenceAsset(asset) && (asset.userUploaded || asset.file || /^asset-/.test(String(asset.id)))
+            ['video', 'image'].includes(String(asset.type || '').toLowerCase())
+            && !asset.provider && !asset.isStock && !asset.stockProvider
+            && !asset.isGenerated && asset.generated !== true
+            && !isReferenceAsset(asset)
+            && (asset.userUploaded || asset.file || /^asset-/.test(String(asset.id)))
         );
-        const videoAssets = uploadedVisuals.filter(asset => asset.type === 'video');
-        const sourceAssets = args.includeImages === false && videoAssets.length
-            ? videoAssets
-            : uploadedVisuals;
-
-        if (!visualTrackClips.length && !sourceAssets.length) {
-            return { success: false, message: 'There are no uploaded images or videos to assemble. Import visual assets into the Media Bin first.' };
+        const videoAssets = uploadedVisuals.filter(asset => String(asset.type || '').toLowerCase() === 'video');
+        const allowedAssets = args.includeImages === false ? videoAssets : uploadedVisuals;
+        const requestedIds = Array.isArray(args.assetIds)
+            ? [...new Set(args.assetIds.map(id => String(id || '').trim()).filter(Boolean))]
+            : [];
+        const assetById = new Map(allowedAssets.map(asset => [String(asset.id), asset]));
+        const missingIds = requestedIds.filter(id => !assetById.has(id));
+        if (missingIds.length) {
+            return { success: false, message: `I couldn't find ${missingIds.length} selected source asset(s) in this project's editable Media Bin. No reference or stock media was placed.` };
+        }
+        const sourceAssets = requestedIds.length
+            ? requestedIds.map(id => assetById.get(id))
+            : allowedAssets;
+        const suggestedUseById = new Map(buildAssetManifest(sourceAssets).map(asset => [asset.id, asset.suggestedUse]));
+        const selectedIdSet = new Set(sourceAssets.map(asset => String(asset.id)));
+        const requestedBaseIds = Array.isArray(args.baseAssetIds)
+            ? [...new Set(args.baseAssetIds.map(id => String(id || '').trim()).filter(Boolean))]
+            : null;
+        const requestedOverlayIds = Array.isArray(args.overlayAssetIds)
+            ? [...new Set(args.overlayAssetIds.map(id => String(id || '').trim()).filter(Boolean))]
+            : null;
+        const roleIds = [...(requestedBaseIds || []), ...(requestedOverlayIds || [])];
+        const invalidRoleIds = roleIds.filter(id => !selectedIdSet.has(id));
+        if (invalidRoleIds.length) {
+            return { success: false, message: 'A planned main-track or overlay asset is not in the selected editable Media Bin assets. No timeline changes were made.' };
+        }
+        if (requestedBaseIds && requestedOverlayIds
+            && requestedBaseIds.some(id => requestedOverlayIds.includes(id))) {
+            return { success: false, message: 'An asset cannot be both main footage and an overlay in the same placement plan.' };
+        }
+        const selectedById = new Map(sourceAssets.map(asset => [String(asset.id), asset]));
+        const requestedOverlayIdSet = new Set(requestedOverlayIds || []);
+        const baseAssets = requestedBaseIds
+            ? requestedBaseIds.map(id => selectedById.get(id)).filter(Boolean)
+            : sourceAssets.filter(asset => !requestedOverlayIdSet.has(String(asset.id)));
+        const overlayAssets = requestedOverlayIds
+            ? requestedOverlayIds.map(id => selectedById.get(id)).filter(Boolean)
+            : requestedBaseIds
+                ? sourceAssets.filter(asset => !requestedBaseIds.includes(String(asset.id)))
+                : [];
+        const overlayIdSet = new Set(overlayAssets.map(asset => String(asset.id)));
+        if ((requestedBaseIds || requestedOverlayIds)
+            && baseAssets.length + overlayAssets.length !== sourceAssets.length) {
+            return { success: false, message: 'The asset placement plan did not assign every selected item to the main track or an overlay. No timeline changes were made.' };
         }
 
-        const style = initial.editingStyle || 'talking_head';
-        const transition = ['podcast', 'interview', 'vlog'].includes(style) ? 'dip' : 'whip-left';
+        if (!allVisualTrackClips.length && !baseAssets.length) {
+            return { success: false, message: 'There are no uploaded images or videos to assemble. Import visual assets into the Media Bin first.' };
+        }
+        if (!baseAssets.length && overlayAssets.length && !allVisualTrackClips.length) {
+            return { success: false, message: 'I found overlay assets, but no main footage to place underneath them. Add or select a main video/photo first.' };
+        }
+
+        const style = args.style || initial.editingStyle || 'talking_head';
+        const transition = ['podcast', 'interview', 'vlog', 'cinematic'].includes(style) ? 'dip' : 'whip-left';
+        // A single uploaded source can be edited directly before it has been
+        // placed on the timeline. Segment the requested output into coherent
+        // shot lengths while keeping source offsets and playback speed explicit.
+        let assetsToPlace = baseAssets.filter(asset => !allVisualTrackClips.some(({ clip }) => String(clip.assetId || '') === String(asset.id)));
+        const targetDuration = Number(args.targetDuration);
+        const requestedSpeedFactor = Number(args.speedFactor);
+        const montageSpeed = Number.isFinite(requestedSpeedFactor) && requestedSpeedFactor > 0
+            ? Math.max(0.25, Math.min(2, requestedSpeedFactor))
+            : 1;
+        if (!allVisualTrackClips.length && baseAssets.length === 1 && String(baseAssets[0].type || '').toLowerCase() === 'video'
+            && Number.isFinite(targetDuration) && targetDuration > 0) {
+            const source = baseAssets[0];
+            const fullSourceDuration = Number(source.duration || source.sourceDuration || args.sourceDuration) || 0;
+            if (!fullSourceDuration) {
+                return { success: false, message: 'I could not confirm the source video duration, so I did not create an edit with unverified source ranges.' };
+            }
+            const speed = Math.max(0.5, Math.min(1, Number(args.speedFactor) || 1));
+            const usableOutputDuration = fullSourceDuration / speed;
+            if (targetDuration > usableOutputDuration + 0.05) {
+                return { success: false, message: `The source is ${fullSourceDuration.toFixed(1)} seconds long. At ${speed}× speed it can provide up to ${usableOutputDuration.toFixed(1)} seconds; I did not create a shorter-than-requested edit.` };
+            }
+            const outputDuration = Math.min(targetDuration, usableOutputDuration);
+            const shotDuration = Math.max(1, Math.min(12, Number(args.shotDuration) || 3.5));
+            assetsToPlace = [];
+            for (let outputStart = 0; outputStart < outputDuration - 0.001;) {
+                const segmentDuration = Math.min(shotDuration, outputDuration - outputStart);
+                assetsToPlace.push({
+                    ...source,
+                    duration: segmentDuration,
+                    sourceDuration: fullSourceDuration || targetDuration * speed,
+                    sourceOffset: outputStart * speed,
+                    speed,
+                    name: `${source.name || 'Source'} · Shot ${assetsToPlace.length + 1}`,
+                });
+                outputStart += segmentDuration;
+            }
+        }
+        const unplayableAssets = assetsToPlace.filter(asset => !(asset.proxyUrl || asset.url || asset.sourceUrl));
+        if (unplayableAssets.length) {
+            return { success: false, message: `I couldn't load ${unplayableAssets.length} selected Media Bin asset(s), so I left the timeline unchanged. Refresh the media or choose another source.` };
+        }
         let created = 0;
         let animatedStills = 0;
         let transitions = 0;
+        let appliedCount = 0;
+        let reordered = false;
+        let canReorderWholeSequence = false;
+        let overlaysCreated = 0;
+        let overlayTrackId = null;
         initial.beginHistoryGroup();
         try {
-            let targets = visualTrackClips;
-            if (!targets.length) {
+            if (assetsToPlace.length) {
                 let state = useTimelineStore.getState();
                 let track = state.tracks.find(item => item.type === 'video');
                 const trackId = track?.id || state.addTrack('video', { skipHistory: true });
-                let cursor = 0;
-                targets = [];
-                for (const asset of sourceAssets) {
+                const currentTrack = useTimelineStore.getState().tracks.find(item => item.id === trackId);
+                let cursor = (currentTrack?.clips || []).reduce((end, clip) => {
+                    const hasPlayableSource = clip.url || clip.sourceUrl || clip.proxyUrl;
+                    return hasPlayableSource ? Math.max(end, (Number(clip.start) || 0) + (Number(clip.duration) || 0)) : end;
+                }, 0);
+                let outputRemaining = Number.isFinite(targetDuration) && targetDuration > 0
+                    ? Math.max(0, targetDuration - cursor)
+                    : Infinity;
+                for (const asset of assetsToPlace) {
                     const url = asset.proxyUrl || asset.url || asset.sourceUrl;
                     if (!url) continue;
-                    const duration = asset.type === 'image'
+                    const assetType = String(asset.type || '').toLowerCase();
+                    let duration = assetType === 'image'
                         ? Math.max(2, Math.min(6, Number(args.imageDuration) || 4))
                         : Math.max(0.5, Number(asset.duration || asset.sourceDuration) || 5);
+                    if (Number.isFinite(outputRemaining)) {
+                        if (outputRemaining <= 0.05) break;
+                        const clipSpeed = assetType === 'video' ? (Number(asset.speed) || 1) : 1;
+                        const sourceBudget = outputRemaining * (assetType === 'video' ? montageSpeed / clipSpeed : 1);
+                        duration = Math.min(duration, sourceBudget);
+                        outputRemaining -= duration * clipSpeed / (assetType === 'video' ? montageSpeed : 1);
+                    }
                     const clipId = `clip_montage_${Date.now()}_${created}_${Math.random().toString(36).slice(2, 7)}`;
                     const clip = {
                         id: clipId,
                         assetId: asset.id,
-                        type: asset.type,
+                        type: assetType,
                         name: asset.name || `Shot ${created + 1}`,
                         url,
                         sourceUrl: asset.sourceUrl || asset.proxyUrl || url,
-                        sourceDuration: Number(asset.duration || asset.sourceDuration) || duration,
+                        sourceDuration: Number(asset.sourceDuration || asset.duration) || duration,
+                        offset: Number(asset.sourceOffset) || 0,
+                        speed: Number(asset.speed) || 1,
                         start: cursor,
                         duration,
-                        volume: asset.type === 'video' ? 1 : 0,
+                        volume: assetType === 'video' ? 1 : 0,
                     };
                     useTimelineStore.getState().addClip(trackId, clip, { skipHistory: true });
                     const placedClip = useTimelineStore.getState().tracks
                         .find(item => item.id === trackId)?.clips
                         ?.find(item => item.clipId === clipId);
                     if (!placedClip) continue;
-                    if (asset.type === 'image') {
+                    if (assetType === 'image') {
                         // The legacy addClip placement defaults `volume: 0` back
                         // to 1, so explicitly mute stills after placement.
                         useTimelineStore.getState().updateClip(trackId, placedClip.id, { volume: 0 }, { skipHistory: true });
                     }
-                    targets.push({ track: { id: trackId }, clip: placedClip });
                     created++;
                     cursor += duration;
                 }
+            }
+
+            // Place explicitly classified overlays on the compositor's
+            // overlay layer. Graphics are small, persistent corner elements;
+            // cutaways are short full-frame/PiP clips distributed over the
+            // base sequence unless the model supplied precise placements.
+            if (overlayAssets.length) {
+                const current = useTimelineStore.getState();
+                const baseTracks = (current.tracks || []).filter(track => track.type === 'video');
+                const baseEnd = baseTracks.flatMap(track => track.clips || [])
+                    .filter(clip => ['video', 'image'].includes(clip.type))
+                    .reduce((end, clip) => Math.max(end, (Number(clip.start) || 0) + (Number(clip.duration) || 0)), 0);
+                const placementById = new Map();
+                for (const placement of Array.isArray(args.overlayPlacements) ? args.overlayPlacements : []) {
+                    const id = String(placement?.assetId || '');
+                    if (overlayIdSet.has(id) && !placementById.has(id)) placementById.set(id, placement);
+                }
+                const cutaways = overlayAssets.filter(asset => {
+                    const placement = placementById.get(String(asset.id));
+                    return placement ? placement.kind !== 'graphic' : ['overlay_cutaway'].includes(suggestedUseById.get(String(asset.id)))
+                        || /\b(b[ -]?roll|cutaway|insert|reaction)\b/i.test(`${asset.name || ''} ${asset.suggestedUse || ''}`);
+                });
+                let cutawayIndex = 0;
+                for (const asset of overlayAssets) {
+                    const url = asset.proxyUrl || asset.url || asset.sourceUrl;
+                    if (!url) continue;
+                    const placement = placementById.get(String(asset.id)) || {};
+                    const isCutaway = cutaways.includes(asset) || placement.kind === 'cutaway';
+                    const assetType = String(asset.type || '').toLowerCase();
+                    const duration = Math.max(0.5, Number(placement.duration) || (isCutaway
+                        ? Math.min(assetType === 'image' ? 3.5 : 4, Number(asset.duration) || 4)
+                        : baseEnd || Number(targetDuration) || Number(asset.duration) || 5));
+                    const start = placement.start != null && placement.start !== '' && Number.isFinite(Number(placement.start))
+                        ? Math.max(0, Number(placement.start))
+                        : isCutaway && cutaways.length > 1 && baseEnd > 0
+                            ? Math.max(0, (baseEnd - duration) * cutawayIndex / (cutaways.length - 1))
+                            : 0;
+                    if (isCutaway) cutawayIndex++;
+                    const duplicate = (useTimelineStore.getState().tracks || []).some(track => track.type === 'overlay'
+                        && (track.clips || []).some(clip => String(clip.assetId || '') === String(asset.id)
+                            && Math.abs((Number(clip.start) || 0) - start) < 0.05));
+                    if (duplicate) continue;
+                    const trackId = useTimelineStore.getState().addOverlayClip({ ...asset, url }, {
+                        start,
+                        duration,
+                        kind: isCutaway ? (assetType === 'image' ? 'image' : 'video') : 'sticker',
+                        x: placement.x != null && placement.x !== '' && Number.isFinite(Number(placement.x)) ? Number(placement.x) : (isCutaway ? 50 : 78),
+                        y: placement.y != null && placement.y !== '' && Number.isFinite(Number(placement.y)) ? Number(placement.y) : (isCutaway ? 50 : 18),
+                        scale: placement.scale != null && placement.scale !== '' && Number.isFinite(Number(placement.scale)) ? Number(placement.scale) : (isCutaway ? 4 : 0.8),
+                        skipHistory: true,
+                    });
+                    if (!trackId) continue;
+                    overlayTrackId = trackId;
+                    const placed = (useTimelineStore.getState().tracks.find(track => track.id === trackId)?.clips || [])
+                        .find(clip => String(clip.assetId || '') === String(asset.id) && Math.abs((Number(clip.start) || 0) - start) < 0.05);
+                    if (placed && isCutaway) {
+                        const layout = ['fullscreen', 'split', 'pip'].includes(placement.layout) ? placement.layout : 'fullscreen';
+                        useTimelineStore.getState().applyLayout(trackId, placed.id, layout);
+                    }
+                    overlaysCreated++;
+                }
+            }
+
+            // Pull fresh clips after inserting bin sources. When the planner
+            // provided an order, reorder only that explicitly selected asset
+            // sequence and keep unrelated timeline material in place.
+            const liveState = useTimelineStore.getState();
+            const selectedIds = new Set(baseAssets.map(asset => String(asset.id)));
+            let targets = (liveState.tracks || []).filter(track => track.type === 'video')
+                .flatMap(track => (track.clips || []).map(clip => ({ track, clip })))
+                .filter(({ clip }) => ['video', 'image'].includes(clip.type)
+                    && (!requestedIds.length || selectedIds.has(String(clip.assetId || ''))))
+                .sort((a, b) => (Number(a.clip.start) || 0) - (Number(b.clip.start) || 0));
+
+            const currentVisualAssetIds = new Set(allVisualTrackClips.map(({ clip }) => String(clip.assetId || '')));
+            canReorderWholeSequence = requestedIds.length > 0
+                && [...currentVisualAssetIds].every(id => selectedIds.has(id));
+            if (args.reorder === true && canReorderWholeSequence) {
+                const requestedBaseOrder = requestedBaseIds || requestedIds.filter(id => selectedIds.has(id));
+                const orderedTargets = requestedBaseOrder.flatMap(assetId => targets
+                    .filter(({ clip }) => String(clip.assetId || '') === assetId)
+                    .sort((a, b) => (Number(a.clip.start) || 0) - (Number(b.clip.start) || 0)));
+                const trackIds = new Set(orderedTargets.map(({ track }) => track.id));
+                if (trackIds.size === 1 && orderedTargets.length) {
+                    let cursor = Math.min(...orderedTargets.map(({ clip }) => Number(clip.start) || 0));
+                    for (const { track, clip } of orderedTargets) {
+                        useTimelineStore.getState().updateClip(track.id, clip.id, { start: cursor }, { skipHistory: true });
+                        cursor += Math.max(0, Number(clip.duration) || 0);
+                    }
+                    reordered = true;
+                    const reorderedIds = new Set(orderedTargets.map(({ clip }) => clip.id));
+                    targets = useTimelineStore.getState().tracks
+                        .filter(track => trackIds.has(track.id))
+                        .flatMap(track => (track.clips || []).filter(clip => reorderedIds.has(clip.id)).map(clip => ({ track, clip })))
+                        .sort((a, b) => (Number(a.clip.start) || 0) - (Number(b.clip.start) || 0));
+                }
+            }
+
+            // Use the timeline's speed operation so playback rate, source
+            // range, and downstream clip positions remain consistent. A raw
+            // `speed` field update changes playback without preserving the
+            // selected source range and can leave overlaps or stale timing.
+            if (montageSpeed !== 1) {
+                const speed = montageSpeed;
+                for (const { track, clip } of targets) {
+                    if (clip.type !== 'video') continue;
+                    const current = useTimelineStore.getState().tracks
+                        .find(item => item.id === track.id)?.clips
+                        ?.find(item => item.id === clip.id);
+                    if (current && Math.abs((Number(current.speed) || 1) - speed) > 0.001) {
+                        useTimelineStore.getState().setClipSpeed(track.id, clip.id, speed);
+                    }
+                }
+                const spedState = useTimelineStore.getState();
+                targets = spedState.tracks.filter(track => track.type === 'video')
+                    .flatMap(track => (track.clips || []).map(clip => ({ track, clip })))
+                    .filter(({ clip }) => ['video', 'image'].includes(clip.type)
+                        && (!requestedIds.length || selectedIds.has(String(clip.assetId || ''))))
+                    .sort((a, b) => (Number(a.clip.start) || 0) - (Number(b.clip.start) || 0));
             }
 
             const liveTargets = targets.map(({ track, clip }) => {
@@ -4040,18 +4268,33 @@ export class VideoEditorTools {
                     useTimelineStore.getState().addTransition(clip.id, transition, duration);
                     transitions++;
                 }
+                if (clip.type === 'video' && style === 'cinematic') {
+                    useTimelineStore.getState().updateClip(trackId, clip.id, {
+                        filter: 'contrast(1.12) saturate(1.08) brightness(0.96)',
+                    }, { skipHistory: true });
+                }
             }
+            appliedCount = liveTargets.length;
         } finally {
             useTimelineStore.getState().endHistoryGroup();
         }
 
-        const count = visualTrackClips.length || created;
+        const count = appliedCount || created || overlaysCreated;
+        const mainTrackCount = created || appliedCount;
+        const resultParts = [];
+        if (mainTrackCount) resultParts.push(`assembled ${mainTrackCount} main-track shot(s)`);
+        if (overlaysCreated) resultParts.push(`placed ${overlaysCreated} overlay asset(s)`);
+        if (reordered) resultParts.push('in the requested order');
+        else if (args.reorder === true && requestedIds.length && !canReorderWholeSequence) resultParts.push('existing unrelated clips kept in place');
+        if (animatedStills) resultParts.push(`added gentle motion to ${animatedStills} still image(s)`);
+        if (transitions) resultParts.push(`applied ${transitions} transitions`);
+        if (montageSpeed !== 1) resultParts.push(`at ${montageSpeed}× speed`);
         return {
             success: count > 0,
             message: count > 0
-                ? `Assembled ${count} visual shot(s)${animatedStills ? `, added gentle motion to ${animatedStills} still image(s)` : ''}${transitions ? `, and applied ${transitions} transitions` : ''}. One undo reverts the montage.`
+                ? `${resultParts.join(', ')}. One undo reverts the montage.`
                 : 'I could not find any uploaded images or videos with playable media in the Media Bin.',
-            details: { created, usedTimelineClips: visualTrackClips.length, animatedStills, transitions },
+            details: { created, overlaysCreated, overlayTrackId, usedTimelineClips: allVisualTrackClips.length, selectedAssetIds: sourceAssets.map(asset => asset.id), baseAssetIds: baseAssets.map(asset => asset.id), overlayAssetIds: overlayAssets.map(asset => asset.id), reordered, animatedStills, transitions },
         };
     }
 
