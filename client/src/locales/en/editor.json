@@ -468,7 +468,12 @@
     "rotate": "Rotate",
     "rotateHint": "Drag to rotate (Shift: 15° steps)",
     "textWidthLeft": "Adjust text width from the left",
-    "textWidthRight": "Adjust text width from the right"
+    "textWidthRight": "Adjust text width from the right",
+    "cropLeft": "Crop left edge",
+    "cropRight": "Crop right edge",
+    "cropTop": "Crop top edge",
+    "cropBottom": "Crop bottom edge",
+    "cropHint": "Drag to adjust the crop"
   },
   "approvalDialog": {
     "whyNeedsApproval": "Why this needs approval:",

@@ -468,7 +468,12 @@
     "rotate": "Pivoter",
     "rotateHint": "Glissez pour pivoter (Maj : pas de 15°)",
     "textWidthLeft": "Ajuster la largeur du texte à gauche",
-    "textWidthRight": "Ajuster la largeur du texte à droite"
+    "textWidthRight": "Ajuster la largeur du texte à droite",
+    "cropLeft": "Recadrer le bord gauche",
+    "cropRight": "Recadrer le bord droit",
+    "cropTop": "Recadrer le bord supérieur",
+    "cropBottom": "Recadrer le bord inférieur",
+    "cropHint": "Faites glisser pour ajuster le recadrage"
   },
   "approvalDialog": {
     "whyNeedsApproval": "Pourquoi cela nécessite une approbation :",

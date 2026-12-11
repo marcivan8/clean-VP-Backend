@@ -237,8 +237,11 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                     // {cropX, cropY, cropW, cropH} are UV fractions of the source
                     // frame (see R14, render-lambda/revideo/src/scenes/timeline.tsx).
                     const vc = clip.virtualCam;
-                    const hasVc = vc && typeof vc.cropW === 'number' && vc.cropW > 0 && vc.cropW < 0.999;
-                    const vcZoom = hasVc ? 1 / vc.cropW : 1;
+                    const vcCropH = typeof vc?.cropH === 'number' && vc.cropH > 0 ? vc.cropH : 1;
+                    const hasVc = vc && typeof vc.cropW === 'number' && vc.cropW > 0
+                        && (vc.cropW < 0.999 || vcCropH < 0.999);
+                    const vcZoomX = hasVc ? 1 / vc.cropW : 1;
+                    const vcZoomY = hasVc ? 1 / vcCropH : 1;
                     // Camera pan is image motion, so the crop window follows in
                     // the opposite direction. Keep this in source-frame units
                     // to match VideoPlayer's composed UV crop and FFmpeg export.
@@ -264,7 +267,7 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                                 motionLayer ? 1 : (clip.scaleX ?? clip.scale ?? 1),
                             )
                                 * (motionLayer ? motion.scaleX : 1)
-                                * evaluateKF(kf.scaleX, clipLocalTime(playback.time, clip.start), 1) * vcZoom;
+                                * evaluateKF(kf.scaleX, clipLocalTime(playback.time, clip.start), 1) * vcZoomX;
                     };
                     const totalScaleY = () => {
                         const motion = motionOffsets(motionLayer, playback.time, canvasWidth, canvasHeight);
@@ -277,7 +280,7 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                                 motionLayer ? 1 : (clip.scaleY ?? clip.scale ?? 1),
                             )
                                 * (motionLayer ? motion.scaleY : 1)
-                                * evaluateKF(kf.scaleY, clipLocalTime(playback.time, clip.start), 1) * vcZoom;
+                                * evaluateKF(kf.scaleY, clipLocalTime(playback.time, clip.start), 1) * vcZoomY;
                     };
 
                     const posX = () => {

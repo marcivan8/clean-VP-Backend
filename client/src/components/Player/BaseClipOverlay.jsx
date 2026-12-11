@@ -1,5 +1,6 @@
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { useTranslation } from 'react-i18next';
 import useTimelineStore from '../../store/useTimelineStore';
 import { getPlayerDimensions } from '../../utils/playerDimensions.js';
 import { baseClipScreenBox, screenDeltaToCanvasDelta } from '../../motion/BaseClipGeometry.js';
@@ -32,8 +33,10 @@ import ResizeHandle from './ResizeHandle.jsx';
  * finger can't yank the drag's start reference out from under it.
  */
 const BaseClipOverlay = () => {
+    const { t } = useTranslation('editor');
     const containerRef = React.useRef(null);
     const gestureRef = React.useRef({});
+    const cropGestureRef = React.useRef({});
     const clipElRefs = React.useRef({});
 
     const { currentTime, tracks, activeClipId, updateClip, setActiveClip, saveToHistory, aspectRatio } = useTimelineStore(useShallow(state => ({
@@ -116,6 +119,81 @@ const BaseClipOverlay = () => {
         if (Object.keys(state.pointers).length === 0) delete gs[clip.id];
     };
 
+    const handleCropPointerDown = (e, clip, trackId, side, box) => {
+        e.stopPropagation();
+        e.preventDefault();
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointer capture is best-effort */ }
+        saveToHistory();
+
+        const crop = clip.virtualCam || {};
+        const initial = {
+            cropX: Math.max(0, Math.min(1, Number(crop.cropX) || 0)),
+            cropY: Math.max(0, Math.min(1, Number(crop.cropY) || 0)),
+            cropW: Math.max(0.05, Math.min(1, Number(crop.cropW) || 1)),
+            cropH: Math.max(0.05, Math.min(1, Number(crop.cropH) || 1)),
+        };
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (!rect?.width || !rect?.height) return;
+        cropGestureRef.current[clip.id] = {
+            pointerId: e.pointerId,
+            trackId,
+            side,
+            startX: e.clientX,
+            startY: e.clientY,
+            initial,
+            metadata: crop,
+            width: Math.max(1, (box.widthPct / 100) * rect.width),
+            height: Math.max(1, (box.heightPct / 100) * rect.height),
+            rotation: (Number(clip.rotation) || 0) * Math.PI / 180,
+            directionX: Number(clip.scaleX ?? clip.scale ?? 1) < 0 ? -1 : 1,
+            directionY: Number(clip.scaleY ?? clip.scale ?? 1) < 0 ? -1 : 1,
+        };
+    };
+
+    const handleCropPointerMove = (e, clip) => {
+        const state = cropGestureRef.current[clip.id];
+        if (!state || state.pointerId !== e.pointerId) return;
+        e.stopPropagation();
+
+        const screenX = e.clientX - state.startX;
+        const screenY = e.clientY - state.startY;
+        const localX = (screenX * Math.cos(state.rotation) + screenY * Math.sin(state.rotation)) * state.directionX;
+        const localY = (-screenX * Math.sin(state.rotation) + screenY * Math.cos(state.rotation)) * state.directionY;
+        const { initial, side, width, height } = state;
+        const next = { ...initial };
+        const minCrop = 0.05;
+
+        if (side === 'left') {
+            const right = initial.cropX + initial.cropW;
+            next.cropW = Math.max(minCrop, Math.min(right, initial.cropW - (localX / width) * initial.cropW));
+            next.cropX = right - next.cropW;
+        } else if (side === 'right') {
+            next.cropW = Math.max(minCrop, Math.min(1 - initial.cropX, initial.cropW + (localX / width) * initial.cropW));
+        } else if (side === 'top') {
+            const bottom = initial.cropY + initial.cropH;
+            next.cropH = Math.max(minCrop, Math.min(bottom, initial.cropH - (localY / height) * initial.cropH));
+            next.cropY = bottom - next.cropH;
+        } else if (side === 'bottom') {
+            next.cropH = Math.max(minCrop, Math.min(1 - initial.cropY, initial.cropH + (localY / height) * initial.cropH));
+        }
+
+        updateClip(state.trackId, clip.id, {
+            virtualCam: {
+                ...state.metadata,
+                angle: state.metadata.angle || 'custom',
+                ...next,
+                scale: 1 / Math.min(next.cropW, next.cropH),
+            },
+        }, { skipHistory: true });
+    };
+
+    const handleCropPointerUp = (e, clip) => {
+        const state = cropGestureRef.current[clip.id];
+        if (!state || state.pointerId !== e.pointerId) return;
+        e.stopPropagation();
+        delete cropGestureRef.current[clip.id];
+    };
+
     return (
         <div ref={containerRef} className="absolute inset-0 pointer-events-none overflow-hidden z-[1]">
             {activeClips.map(({ clip, trackId }) => {
@@ -130,6 +208,12 @@ const BaseClipOverlay = () => {
                 const rotation = Number(clip.rotation) || 0;
                 const transform = ['translate(-50%, -50%)', rotation ? `rotate(${rotation}deg)` : ''].filter(Boolean).join(' ');
                 const setRef = (el) => { if (el) clipElRefs.current[clip.id] = el; else delete clipElRefs.current[clip.id]; };
+                const cropSides = [
+                    { side: 'left', style: { left: 0, top: '50%', width: 44, height: 44, transform: 'translate(-50%, -50%)', cursor: 'ew-resize' } },
+                    { side: 'right', style: { right: 0, top: '50%', width: 44, height: 44, transform: 'translate(50%, -50%)', cursor: 'ew-resize' } },
+                    { side: 'top', style: { left: '50%', top: 0, width: 44, height: 44, transform: 'translate(-50%, -50%)', cursor: 'ns-resize' } },
+                    { side: 'bottom', style: { left: '50%', bottom: 0, width: 44, height: 44, transform: 'translate(-50%, 50%)', cursor: 'ns-resize' } },
+                ];
 
                 return (
                     <div
@@ -157,13 +241,51 @@ const BaseClipOverlay = () => {
                         }}
                     >
                         {isActive && (
-                            <ResizeHandle
-                                getElement={() => clipElRefs.current[clip.id]}
-                                scale={Number(clip.scale) || 1}
-                                onStart={() => saveToHistory()}
-                                onLive={(s) => updateClip(trackId, clip.id, { scale: s }, { skipHistory: true })}
-                                onCommit={(s) => updateClip(trackId, clip.id, { scale: s }, { skipHistory: true })}
-                            />
+                            <>
+                                <ResizeHandle
+                                    getElement={() => clipElRefs.current[clip.id]}
+                                    scale={Number(clip.scale) || 1}
+                                    onStart={() => saveToHistory()}
+                                    onLive={(s) => updateClip(trackId, clip.id, { scale: s }, { skipHistory: true })}
+                                    onCommit={(s) => updateClip(trackId, clip.id, { scale: s }, { skipHistory: true })}
+                                />
+                                {cropSides.map(({ side, style }) => (
+                                    <div
+                                        key={`crop-${side}`}
+                                        role="slider"
+                                        aria-label={t(`player.crop${side[0].toUpperCase()}${side.slice(1)}`, `Crop ${side} edge`)}
+                                        aria-valuenow={Math.round((side === 'left' || side === 'right'
+                                            ? Number(clip.virtualCam?.cropW) || 1
+                                            : Number(clip.virtualCam?.cropH) || 1) * 100)}
+                                        aria-valuemin={5}
+                                        aria-valuemax={100}
+                                        title={t('player.cropHint', `Drag to crop ${side} edge`)}
+                                        onPointerDown={(e) => handleCropPointerDown(e, clip, trackId, side, box)}
+                                        onPointerMove={(e) => handleCropPointerMove(e, clip)}
+                                        onPointerUp={(e) => handleCropPointerUp(e, clip)}
+                                        onPointerCancel={(e) => handleCropPointerUp(e, clip)}
+                                        style={{
+                                            position: 'absolute',
+                                            ...style,
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            touchAction: 'none',
+                                            pointerEvents: 'auto',
+                                            zIndex: 2,
+                                        }}
+                                    >
+                                        <span aria-hidden="true" style={{
+                                            width: side === 'left' || side === 'right' ? 5 : 22,
+                                            height: side === 'left' || side === 'right' ? 22 : 5,
+                                            borderRadius: 999,
+                                            background: 'var(--accent, #00E5FF)',
+                                            border: '1px solid rgba(255,255,255,0.95)',
+                                            boxShadow: '0 1px 5px rgba(0,0,0,0.55)',
+                                        }} />
+                                    </div>
+                                ))}
+                            </>
                         )}
                     </div>
                 );
