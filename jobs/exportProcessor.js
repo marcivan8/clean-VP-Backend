@@ -506,6 +506,8 @@ function hasBaseClipTransform(clip) {
     const scaleY = optionalFiniteNumber(clip.scaleY);
     const rotation = optionalFiniteNumber(clip.rotation);
     const opacity = optionalFiniteNumber(clip.opacity);
+    const frameCrop = clip.frameCrop || {};
+    const hasFrameCrop = ['left', 'right', 'top', 'bottom'].some(edge => Number(frameCrop[edge]) > 1e-6);
     const animatedOpacity = Array.isArray(clip.keyframes?.opacity) && clip.keyframes.opacity.length > 0;
     const animatedRotation = Array.isArray(clip.keyframes?.rotation) && clip.keyframes.rotation.length > 0;
     const x = Number(clip.x) || 0;
@@ -517,6 +519,7 @@ function hasBaseClipTransform(clip) {
         || (Number.isFinite(opacity) && opacity < 1 - 1e-6)
         || animatedOpacity
         || animatedRotation
+        || hasFrameCrop
         || Math.abs(x) > 0.5 || Math.abs(y) > 0.5;
 }
 
@@ -3773,6 +3776,28 @@ module.exports = async function processExportJob(job) {
             const vc = clip.virtualCam;
             const hasCrop = vc && typeof vc.cropW === 'number' && typeof vc.cropH === 'number'
                 && (vc.cropW < 0.999 || vc.cropH < 0.999);
+            // Side-handle crop is a transparent clip mask at the original
+            // media size. Crop the pixels, then pad transparently back to the
+            // original bounds so neither clip.scale nor the output framing
+            // changes. This intentionally stays separate from virtualCam,
+            // whose job is to reframe/zoom multicam shots.
+            const frameCrop = clip.frameCrop || {};
+            const frameCropInsets = {
+                left: Math.max(0, Math.min(0.95, Number(frameCrop.left) || 0)),
+                right: Math.min(Math.max(0, Number(frameCrop.right) || 0), 0.95 - Math.max(0, Math.min(0.95, Number(frameCrop.left) || 0))),
+                top: Math.max(0, Math.min(0.95, Number(frameCrop.top) || 0)),
+                bottom: Math.min(Math.max(0, Number(frameCrop.bottom) || 0), 0.95 - Math.max(0, Math.min(0.95, Number(frameCrop.top) || 0))),
+            };
+            const hasFrameCrop = frameCropInsets.left + frameCropInsets.right
+                + frameCropInsets.top + frameCropInsets.bottom > 1e-6;
+            const frameCropFilter = hasFrameCrop
+                ? (() => {
+                    const { left, right, top, bottom } = frameCropInsets;
+                    const visibleW = (1 - left - right).toFixed(6);
+                    const visibleH = (1 - top - bottom).toFixed(6);
+                    return `crop=iw*${visibleW}:ih*${visibleH}:iw*${left.toFixed(6)}:ih*${top.toFixed(6)},format=rgba,pad=iw/${visibleW}:ih/${visibleH}:iw*${left.toFixed(6)}/${visibleW}:ih*${top.toFixed(6)}/${visibleH}:color=black@0`;
+                })()
+                : null;
             // R100: calculate transform fit against the post-crop media bounds,
             // matching the preview order (virtual camera crop, then layer transform).
             const hasBaseTransform = hasBaseClipTransform(clip);
@@ -3810,6 +3835,8 @@ module.exports = async function processExportJob(job) {
             const speedFirst = !isImage && speed !== 1.0 && hasZoomKfs;
             if (speedRetime) vFilters.push(speedRetime.videoFilter);
             else if (speedFirst) vFilters.push(`setpts=${(1 / speed).toFixed(4)}*PTS`);
+
+            if (frameCropFilter) vFilters.push(frameCropFilter);
 
             const isAspectChangingCrop = hasCrop && (vc.reframe || Math.abs((vc.cropW ?? 1) - (vc.cropH ?? 1)) >= 0.05);
 

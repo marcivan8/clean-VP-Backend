@@ -5000,7 +5000,10 @@ export class MediaExecutionEngine {
                 rcStore._saveHistory?.();
                 for (const t of rcTracks) {
                     for (const c of (t.clips || [])) {
-                        if (c.virtualCam) { rcStore.updateClip(t.id, c.id, { virtualCam: null }); cleared++; }
+                        if (c.virtualCam || c.frameCrop) {
+                            rcStore.updateClip(t.id, c.id, { virtualCam: null, frameCrop: null });
+                            cleared++;
+                        }
                     }
                 }
                 return {

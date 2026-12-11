@@ -1054,6 +1054,7 @@ export class TimelineStateManager {
                         opacity: clip.opacity,
                         // Virtual multicam crop metadata
                         virtualCam: clip.virtualCam,
+                        frameCrop: clip.frameCrop ?? null,
                         // After Effects engine capabilities
                         trackMatte: clip.trackMatte ?? null,
                         parentId: clip.parentId ?? null,
@@ -1194,6 +1195,7 @@ export class TimelineStateManager {
                                 transition: legacyClip.transition,
                                 // Virtual multicam crop metadata
                                 virtualCam: legacyClip.virtualCam,
+                                frameCrop: legacyClip.frameCrop ?? null,
                                 // After Effects engine capabilities
                                 trackMatte: legacyClip.trackMatte ?? null,
                                 parentId: legacyClip.parentId ?? null,

@@ -1,6 +1,6 @@
 /** @jsxImportSource @revideo/2d/lib */
 import { makeProject, DependencyContext } from '@revideo/core';
-import { makeScene2D, Video, Audio, Img, Txt, Node } from '@revideo/2d';
+import { makeScene2D, Video, Audio, Img, Txt, Node, Layout } from '@revideo/2d';
 import { waitFor, useScene, all, any, createRef } from '@revideo/core';
 import { clipToMotionLayer } from '../motion/ClipAdapter.js';
 import { resolveMotionAt, sampleKeyframeTrack } from '../motion/MotionResolver.js';
@@ -223,6 +223,14 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                     const srcW = clip.metadata?.resolution?.w || clip.sourceWidth || canvasWidth;
                     const srcH = clip.metadata?.resolution?.h || clip.sourceHeight || canvasHeight;
                     const fitted = fitSize(srcW, srcH);
+                    // Manual crop is a clipping window over the original-size
+                    // media. Unlike virtualCam it never zooms or changes scale.
+                    const fc = clip.frameCrop || {};
+                    const fcLeft = Math.max(0, Math.min(0.95, Number(fc.left) || 0));
+                    const fcRight = Math.min(Math.max(0, Number(fc.right) || 0), 0.95 - fcLeft);
+                    const fcTop = Math.max(0, Math.min(0.95, Number(fc.top) || 0));
+                    const fcBottom = Math.min(Math.max(0, Number(fc.bottom) || 0), 0.95 - fcTop);
+                    const hasFrameCrop = fcLeft + fcRight + fcTop + fcBottom > 0.0001;
 
                     // Read grading once at render time (static snapshot).
                     // Reactive callbacks calling tracksSignal() inside filter lambdas
@@ -309,35 +317,53 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                             : evaluateKF(kf.y, clipLocalTime(playback.time, clip.start), clip.y || 0) + rhythmAnchorDy(kf, clipLocalTime(playback.time, clip.start), canvasHeight);
                         return baseY - vcCy * fitted.h * totalScaleY();
                     };
+                    const clipRotation = () => motionLayer
+                        ? motionOffsets(motionLayer, playback.time, canvasWidth, canvasHeight).rotation
+                            + evaluateKF(kf.rotation, clipLocalTime(playback.time, clip.start), clip.rotation || 0) - (clip.rotation || 0)
+                        : evaluateKF(kf.rotation, clipLocalTime(playback.time, clip.start), clip.rotation || 0);
+                    const clipOpacity = () => motionLayer
+                        ? motionOffsets(motionLayer, playback.time, canvasWidth, canvasHeight).opacity
+                            + evaluateKF(kf.opacity, clipLocalTime(playback.time, clip.start), clip.opacity ?? 1) - (clip.opacity ?? 1)
+                        : evaluateKF(kf.opacity, clipLocalTime(playback.time, clip.start), clip.opacity ?? 1);
 
-                    layerRefs[track.id]().add(
-                        <Node ref={wrapperRef} shaders={g ? createColorGradeShader(g) : undefined}>
-                            <Video
-                                ref={mediaRef}
+                    const videoNode = (
+                        <Video
+                            ref={mediaRef}
                             src={resolvedUrl}
                             width={fitted.w}
                             height={fitted.h}
-                            // Speed: the clip shows duration × speed seconds of
-                            // source from `offset` (timeline/speedChange.js).
                             time={() => (playback.time - clip.start) * (clip.speed || 1) + (clip.offset || 0)}
                             playbackRate={clip.speed || 1}
                             play={true}
                             volume={(clip.volume ?? 1) * (clip.globalVolume ?? 1)}
                             allowVolumeAmplificationInPreview={true}
-                            x={posX}
-                            y={posY}
-                            scaleX={totalScaleX}
-                            scaleY={totalScaleY}
-                            rotation={() => motionLayer
-                                ? motionOffsets(motionLayer, playback.time, canvasWidth, canvasHeight).rotation
-                                    + evaluateKF(kf.rotation, clipLocalTime(playback.time, clip.start), clip.rotation || 0) - (clip.rotation || 0)
-                                : evaluateKF(kf.rotation, clipLocalTime(playback.time, clip.start), clip.rotation || 0)}
-                            opacity={() => motionLayer
-                                ? motionOffsets(motionLayer, playback.time, canvasWidth, canvasHeight).opacity
-                                    + evaluateKF(kf.opacity, clipLocalTime(playback.time, clip.start), clip.opacity ?? 1) - (clip.opacity ?? 1)
-                                : evaluateKF(kf.opacity, clipLocalTime(playback.time, clip.start), clip.opacity ?? 1)}
+                            x={hasFrameCrop ? (fcRight - fcLeft) * fitted.w / 2 : posX}
+                            y={hasFrameCrop ? (fcBottom - fcTop) * fitted.h / 2 : posY}
+                            scaleX={hasFrameCrop ? 1 : totalScaleX}
+                            scaleY={hasFrameCrop ? 1 : totalScaleY}
+                            rotation={hasFrameCrop ? 0 : clipRotation}
+                            opacity={hasFrameCrop ? 1 : clipOpacity}
                             filters={effectFilters}
                         />
+                    );
+
+                    layerRefs[track.id]().add(
+                        <Node ref={wrapperRef} shaders={g ? createColorGradeShader(g) : undefined}>
+                            {hasFrameCrop ? (
+                                <Layout
+                                    x={() => posX() + (fcLeft - fcRight) * fitted.w * totalScaleX() / 2}
+                                    y={() => posY() + (fcTop - fcBottom) * fitted.h * totalScaleY() / 2}
+                                    width={fitted.w * (1 - fcLeft - fcRight)}
+                                    height={fitted.h * (1 - fcTop - fcBottom)}
+                                    scaleX={totalScaleX}
+                                    scaleY={totalScaleY}
+                                    rotation={clipRotation}
+                                    opacity={clipOpacity}
+                                    clip={true}
+                                >
+                                    {videoNode}
+                                </Layout>
+                            ) : videoNode}
                         </Node>
                     );
                 } else if (clip.type === 'audio') {

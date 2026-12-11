@@ -1335,6 +1335,9 @@ const useTimelineStore = create(
                 if (updates.groupId !== undefined) clipUpdates.groupId = updates.groupId;
                 // Virtual multicam crop metadata
                 if (updates.virtualCam !== undefined) clipUpdates.virtualCam = updates.virtualCam;
+                // Manual crop bounds mask the original-size clip in place;
+                // keep them separate from the virtual-camera reframe.
+                if (updates.frameCrop !== undefined) clipUpdates.frameCrop = updates.frameCrop;
                 // R67 — Object Intelligence (SAM2). `null` is legitimate for both
                 // (clearing a separation / a target), same `!== undefined` rule
                 // as groupId above.

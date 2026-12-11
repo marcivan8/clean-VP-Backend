@@ -51,7 +51,6 @@ const BaseClipOverlay = () => {
 
     const dims = getPlayerDimensions(aspectRatio);
     const videoTracks = tracks.filter(t => t.type === 'video');
-    if (videoTracks.length === 0) return null;
 
     const activeClips = videoTracks.flatMap(track =>
         (track.clips || [])
@@ -59,7 +58,27 @@ const BaseClipOverlay = () => {
                 && currentTime >= clip.start && currentTime < clip.start + clip.duration)
             .map(clip => ({ clip, trackId: track.id }))
     );
-    if (activeClips.length === 0) return null;
+
+    // Older versions stored manual side-handle crops in virtualCam, which
+    // reframes by zooming. Migrate those custom crops into the new in-place
+    // crop mask once so they stop behaving like the scale/zoom tool.
+    React.useEffect(() => {
+        videoTracks.forEach(track => (track.clips || []).forEach(clip => {
+            const legacy = clip.virtualCam;
+            if (legacy?.angle !== 'custom' || clip.frameCrop) return;
+            const x = Math.max(0, Math.min(1, Number(legacy.cropX) || 0));
+            const y = Math.max(0, Math.min(1, Number(legacy.cropY) || 0));
+            const width = Math.max(0.05, Math.min(1 - x, Number(legacy.cropW) || 1));
+            const height = Math.max(0.05, Math.min(1 - y, Number(legacy.cropH) || 1));
+            updateClip(track.id, clip.id, {
+                frameCrop: { left: x, right: 1 - x - width, top: y, bottom: 1 - y - height },
+                virtualCam: null,
+            }, { skipHistory: true });
+        }));
+    }, [tracks, updateClip]);
+
+    // Hooks above must run on every render; only bail out after them.
+    if (videoTracks.length === 0 || activeClips.length === 0) return null;
 
     const handlePointerDown = (e, clip, trackId) => {
         e.stopPropagation();
@@ -125,12 +144,14 @@ const BaseClipOverlay = () => {
         try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointer capture is best-effort */ }
         saveToHistory();
 
-        const crop = clip.virtualCam || {};
+        const crop = clip.frameCrop || {};
+        const left = Math.max(0, Math.min(0.95, Number(crop.left) || 0));
+        const top = Math.max(0, Math.min(0.95, Number(crop.top) || 0));
         const initial = {
-            cropX: Math.max(0, Math.min(1, Number(crop.cropX) || 0)),
-            cropY: Math.max(0, Math.min(1, Number(crop.cropY) || 0)),
-            cropW: Math.max(0.05, Math.min(1, Number(crop.cropW) || 1)),
-            cropH: Math.max(0.05, Math.min(1, Number(crop.cropH) || 1)),
+            left,
+            right: Math.min(Math.max(0, Number(crop.right) || 0), 0.95 - left),
+            top,
+            bottom: Math.min(Math.max(0, Number(crop.bottom) || 0), 0.95 - top),
         };
         const rect = containerRef.current?.getBoundingClientRect();
         if (!rect?.width || !rect?.height) return;
@@ -141,12 +162,11 @@ const BaseClipOverlay = () => {
             startX: e.clientX,
             startY: e.clientY,
             initial,
-            metadata: crop,
-            width: Math.max(1, (box.widthPct / 100) * rect.width),
-            height: Math.max(1, (box.heightPct / 100) * rect.height),
             rotation: (Number(clip.rotation) || 0) * Math.PI / 180,
             directionX: Number(clip.scaleX ?? clip.scale ?? 1) < 0 ? -1 : 1,
             directionY: Number(clip.scaleY ?? clip.scale ?? 1) < 0 ? -1 : 1,
+            baseWidth: Math.max(1, (box.widthPct / 100) * rect.width),
+            baseHeight: Math.max(1, (box.heightPct / 100) * rect.height),
         };
     };
 
@@ -159,51 +179,17 @@ const BaseClipOverlay = () => {
         const screenY = e.clientY - state.startY;
         const localX = (screenX * Math.cos(state.rotation) + screenY * Math.sin(state.rotation)) * state.directionX;
         const localY = (-screenX * Math.sin(state.rotation) + screenY * Math.cos(state.rotation)) * state.directionY;
-        const { initial, side, width, height } = state;
+        const { initial, side, baseWidth, baseHeight } = state;
         const next = { ...initial };
-        const minCrop = 0.05;
-        // Keep the crop window's pixel aspect fixed while a side moves. The
-        // renderers then need only a uniform zoom, so footage never stretches.
-        const cropAspect = initial.cropW / initial.cropH;
-        const centerX = initial.cropX + initial.cropW / 2;
-        const centerY = initial.cropY + initial.cropH / 2;
         const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-        const minW = Math.max(minCrop, minCrop * cropAspect);
-        const minH = Math.max(minCrop, minCrop / cropAspect);
-
-        if (side === 'left') {
-            const right = initial.cropX + initial.cropW;
-            const maxW = Math.min(right, cropAspect * 2 * Math.min(centerY, 1 - centerY));
-            next.cropW = clamp(initial.cropW - (localX / width) * initial.cropW, minW, maxW);
-            next.cropX = right - next.cropW;
-            next.cropH = next.cropW / cropAspect;
-            next.cropY = centerY - next.cropH / 2;
-        } else if (side === 'right') {
-            const maxW = Math.min(1 - initial.cropX, cropAspect * 2 * Math.min(centerY, 1 - centerY));
-            next.cropW = clamp(initial.cropW + (localX / width) * initial.cropW, minW, maxW);
-            next.cropH = next.cropW / cropAspect;
-            next.cropY = centerY - next.cropH / 2;
-        } else if (side === 'top') {
-            const bottom = initial.cropY + initial.cropH;
-            const maxH = Math.min(bottom, 2 * Math.min(centerX, 1 - centerX) / cropAspect);
-            next.cropH = clamp(initial.cropH - (localY / height) * initial.cropH, minH, maxH);
-            next.cropY = bottom - next.cropH;
-            next.cropW = next.cropH * cropAspect;
-            next.cropX = centerX - next.cropW / 2;
-        } else if (side === 'bottom') {
-            const maxH = Math.min(1 - initial.cropY, 2 * Math.min(centerX, 1 - centerX) / cropAspect);
-            next.cropH = clamp(initial.cropH + (localY / height) * initial.cropH, minH, maxH);
-            next.cropW = next.cropH * cropAspect;
-            next.cropX = centerX - next.cropW / 2;
-        }
+        const minVisible = 0.05;
+        if (side === 'left') next.left = clamp(initial.left + (localX / baseWidth), 0, 1 - initial.right - minVisible);
+        else if (side === 'right') next.right = clamp(initial.right - (localX / baseWidth), 0, 1 - initial.left - minVisible);
+        else if (side === 'top') next.top = clamp(initial.top + (localY / baseHeight), 0, 1 - initial.bottom - minVisible);
+        else if (side === 'bottom') next.bottom = clamp(initial.bottom - (localY / baseHeight), 0, 1 - initial.top - minVisible);
 
         updateClip(state.trackId, clip.id, {
-            virtualCam: {
-                ...state.metadata,
-                angle: state.metadata.angle || 'custom',
-                ...next,
-                scale: 1 / Math.min(next.cropW, next.cropH),
-            },
+            frameCrop: next,
         }, { skipHistory: true });
     };
 
@@ -220,11 +206,23 @@ const BaseClipOverlay = () => {
                 const isActive = clip.id === activeClipId;
                 const srcW = clip.metadata?.resolution?.w || clip.sourceWidth || dims.width;
                 const srcH = clip.metadata?.resolution?.h || clip.sourceHeight || dims.height;
-                const box = baseClipScreenBox({
+                const baseBox = baseClipScreenBox({
                     clipX: clip.x, clipY: clip.y, scale: clip.scale,
                     scaleX: clip.scaleX, scaleY: clip.scaleY,
                     srcW, srcH, canvasWidth: dims.width, canvasHeight: dims.height,
                 });
+                const frameCrop = clip.frameCrop || {};
+                const cropLeft = Math.max(0, Math.min(0.95, Number(frameCrop.left) || 0));
+                const cropRight = Math.min(Math.max(0, Number(frameCrop.right) || 0), 0.95 - cropLeft);
+                const cropTop = Math.max(0, Math.min(0.95, Number(frameCrop.top) || 0));
+                const cropBottom = Math.min(Math.max(0, Number(frameCrop.bottom) || 0), 0.95 - cropTop);
+                const box = {
+                    ...baseBox,
+                    leftPct: baseBox.leftPct + cropLeft * baseBox.widthPct,
+                    topPct: baseBox.topPct + cropTop * baseBox.heightPct,
+                    widthPct: baseBox.widthPct * (1 - cropLeft - cropRight),
+                    heightPct: baseBox.heightPct * (1 - cropTop - cropBottom),
+                };
                 const rotation = Number(clip.rotation) || 0;
                 const transform = ['translate(-50%, -50%)', rotation ? `rotate(${rotation}deg)` : ''].filter(Boolean).join(' ');
                 const setRef = (el) => { if (el) clipElRefs.current[clip.id] = el; else delete clipElRefs.current[clip.id]; };
@@ -275,12 +273,12 @@ const BaseClipOverlay = () => {
                                         role="slider"
                                         aria-label={t(`player.crop${side[0].toUpperCase()}${side.slice(1)}`, `Crop ${side} edge`)}
                                         aria-valuenow={Math.round((side === 'left' || side === 'right'
-                                            ? Number(clip.virtualCam?.cropW) || 1
-                                            : Number(clip.virtualCam?.cropH) || 1) * 100)}
+                                            ? 1 - cropLeft - cropRight
+                                            : 1 - cropTop - cropBottom) * 100)}
                                         aria-valuemin={5}
                                         aria-valuemax={100}
                                         title={t('player.cropHint', `Drag to crop ${side} edge`)}
-                                        onPointerDown={(e) => handleCropPointerDown(e, clip, trackId, side, box)}
+                                        onPointerDown={(e) => handleCropPointerDown(e, clip, trackId, side, baseBox)}
                                         onPointerMove={(e) => handleCropPointerMove(e, clip)}
                                         onPointerUp={(e) => handleCropPointerUp(e, clip)}
                                         onPointerCancel={(e) => handleCropPointerUp(e, clip)}
