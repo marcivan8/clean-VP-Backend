@@ -197,14 +197,12 @@ export default makeScene2D('timeline', function* (view) {
                     const vcCropH = typeof vc?.cropH === 'number' && vc.cropH > 0 ? vc.cropH : 1;
                     const hasVc = vc && typeof vc.cropW === 'number' && vc.cropW > 0
                         && (vc.cropW < 0.999 || vcCropH < 0.999);
-                    const vcZoomX = hasVc ? 1 / vc.cropW : 1;
-                    const vcZoomY = hasVc ? 1 / vcCropH : 1;
+                    const vcZoom = hasVc ? 1 / Math.min(vc.cropW, vcCropH) : 1;
                     const vcCx = hasVc ? (vc.cropX + vc.cropW / 2) - 0.5 : 0; // crop center, -0.5..0.5 rel frame center
                     const vcCy = hasVc ? (vc.cropY + vc.cropH / 2) - 0.5 : 0;
 
                     const kfScale = () => evaluateKF(kf.scaleX ?? kf.scale, clipLocalTime(playback.time, clip.start), clip.scaleX ?? clip.scale ?? 1);
-                    const totalScaleX = () => kfScale() * vcZoomX;
-                    const totalScaleY = () => evaluateKF(kf.scaleY ?? kf.scale, clipLocalTime(playback.time, clip.start), clip.scaleY ?? clip.scale ?? 1) * vcZoomY;
+                    const totalScale = () => kfScale() * vcZoom;
 
                     const g = clip.grading;
                     const videoFilters = g ? [
@@ -224,10 +222,10 @@ export default makeScene2D('timeline', function* (view) {
                             time={() => playback.time - clip.start + (clip.offset || 0)}
                             play={true}
                             volume={(clip.volume ?? 1) * (clip.globalVolume ?? 1)}
-                            x={() => evaluateKF(kf.x, clipLocalTime(playback.time, clip.start), clip.x || 0) - vcCx * fitted.w * totalScaleX()}
-                            y={() => evaluateKF(kf.y, clipLocalTime(playback.time, clip.start), clip.y || 0) - vcCy * fitted.h * totalScaleY()}
-                            scaleX={() => totalScaleX()}
-                            scaleY={() => totalScaleY()}
+                            x={() => evaluateKF(kf.x, clipLocalTime(playback.time, clip.start), clip.x || 0) - vcCx * fitted.w * totalScale()}
+                            y={() => evaluateKF(kf.y, clipLocalTime(playback.time, clip.start), clip.y || 0) - vcCy * fitted.h * totalScale()}
+                            scaleX={() => totalScale()}
+                            scaleY={() => (evaluateKF(kf.scaleY ?? kf.scale, clipLocalTime(playback.time, clip.start), clip.scaleY ?? clip.scale ?? 1)) * vcZoom}
                             rotation={() => evaluateKF(kf.rotation, clipLocalTime(playback.time, clip.start), clip.rotation || 0)}
                             opacity={() => evaluateKF(kf.opacity, clipLocalTime(playback.time, clip.start), clip.opacity ?? 1)}
                             filters={videoFilters}

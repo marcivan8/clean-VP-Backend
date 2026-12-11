@@ -162,19 +162,39 @@ const BaseClipOverlay = () => {
         const { initial, side, width, height } = state;
         const next = { ...initial };
         const minCrop = 0.05;
+        // Keep the crop window's pixel aspect fixed while a side moves. The
+        // renderers then need only a uniform zoom, so footage never stretches.
+        const cropAspect = initial.cropW / initial.cropH;
+        const centerX = initial.cropX + initial.cropW / 2;
+        const centerY = initial.cropY + initial.cropH / 2;
+        const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+        const minW = Math.max(minCrop, minCrop * cropAspect);
+        const minH = Math.max(minCrop, minCrop / cropAspect);
 
         if (side === 'left') {
             const right = initial.cropX + initial.cropW;
-            next.cropW = Math.max(minCrop, Math.min(right, initial.cropW - (localX / width) * initial.cropW));
+            const maxW = Math.min(right, cropAspect * 2 * Math.min(centerY, 1 - centerY));
+            next.cropW = clamp(initial.cropW - (localX / width) * initial.cropW, minW, maxW);
             next.cropX = right - next.cropW;
+            next.cropH = next.cropW / cropAspect;
+            next.cropY = centerY - next.cropH / 2;
         } else if (side === 'right') {
-            next.cropW = Math.max(minCrop, Math.min(1 - initial.cropX, initial.cropW + (localX / width) * initial.cropW));
+            const maxW = Math.min(1 - initial.cropX, cropAspect * 2 * Math.min(centerY, 1 - centerY));
+            next.cropW = clamp(initial.cropW + (localX / width) * initial.cropW, minW, maxW);
+            next.cropH = next.cropW / cropAspect;
+            next.cropY = centerY - next.cropH / 2;
         } else if (side === 'top') {
             const bottom = initial.cropY + initial.cropH;
-            next.cropH = Math.max(minCrop, Math.min(bottom, initial.cropH - (localY / height) * initial.cropH));
+            const maxH = Math.min(bottom, 2 * Math.min(centerX, 1 - centerX) / cropAspect);
+            next.cropH = clamp(initial.cropH - (localY / height) * initial.cropH, minH, maxH);
             next.cropY = bottom - next.cropH;
+            next.cropW = next.cropH * cropAspect;
+            next.cropX = centerX - next.cropW / 2;
         } else if (side === 'bottom') {
-            next.cropH = Math.max(minCrop, Math.min(1 - initial.cropY, initial.cropH + (localY / height) * initial.cropH));
+            const maxH = Math.min(1 - initial.cropY, 2 * Math.min(centerX, 1 - centerX) / cropAspect);
+            next.cropH = clamp(initial.cropH + (localY / height) * initial.cropH, minH, maxH);
+            next.cropW = next.cropH * cropAspect;
+            next.cropX = centerX - next.cropW / 2;
         }
 
         updateClip(state.trackId, clip.id, {
