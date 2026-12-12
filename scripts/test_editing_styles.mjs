@@ -314,8 +314,10 @@ await check('Auto mode builds from a video in the Media Bin and excludes a brand
         run: async prompt => { prompts.push(prompt); return { success: true }; },
     });
     assert.equal(r.success, true);
-    assert.equal(prompts[0], 'Create a video from the uploaded video clips only');
-    assert.ok(!prompts[0].includes('brand-logo'));
+    assert.match(prompts[0], /^Build an editable montage from the uploaded video clips only as the first stage of this request\./);
+    // The logo may be named, but only as guidance: never as source footage.
+    assert.ok(!/brand-logo/.test(prompts[0].split('Reference media supplied by the user for guidance only')[0]));
+    assert.match(prompts[0], /Reference media is guidance only and must never be placed on the timeline/);
 });
 await check('no style picked: Talking head, said so; clarifications skipped; a throw does not stop the run', async () => {
     setTimeline(150, { captions: [] });

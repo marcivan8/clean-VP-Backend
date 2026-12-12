@@ -916,6 +916,7 @@ export class EditPlanner {
                         ...(overlayAssetIds.length ? { overlayAssetIds } : {}),
                         ...(overlayPlacements.length ? { overlayPlacements } : {}),
                         ...(sourceSegments.length ? { sourceSegments } : {}),
+                        ...(request ? { selectionBrief: request } : {}),
                         ...(constraints.rebuildTimeline === true ? { rebuildTimeline: true } : {}),
                         ...(constraints.reorder === true ? { reorder: true } : {}),
                         includeImages,

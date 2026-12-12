@@ -177,13 +177,18 @@ export async function runAutopilot(request, opts = {}) {
         // Auto leaves it undefined and keeps its existing playbooks.
         shortTargetSeconds: opts.shortTargetSeconds,
     });
+    const userDirection = String(opts.userDirection || '').trim();
     if (!visualClips.length && visualAssets.length && steps.length && steps[0].key !== 'montage') {
+        const originalBrief = [request, userDirection].filter(Boolean).join('\n');
         steps = [{
             key: 'montage',
-            prompt: videoOnly ? 'Create a video from the uploaded video clips only' : 'Create a video from the uploaded images and event footage',
+            // Preserve the actual outcome request through source assembly.
+            // The former generic first step caused ROKA to lose the story,
+            // references, shot length, and cleanup instructions before it ever
+            // chose which source moments belonged on the timeline.
+            prompt: `Build an editable montage from the uploaded ${videoOnly ? 'video clips only' : 'video and image assets'} as the first stage of this request. Use the user's brief to choose relevant source moments, sequence them, and trim each shot: ${originalBrief.slice(0, 6000)}. Reference media is guidance only and must never be placed on the timeline.`,
         }, ...steps];
     }
-    const userDirection = String(opts.userDirection || '').trim();
 
     // ── Make the playbook state-aware (EditPolicy) ───────────────────────────
     //
@@ -307,6 +312,21 @@ export async function runAutopilot(request, opts = {}) {
                 skipped.push(`${label} (needs clarification: ${reason})`);
                 stepReports.push({ key: step.key, label, status: 'skipped', message: reason });
                 try { opts.onStep?.({ index: i, state: 'failed', label, message: reason }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
+                if (step.key === 'montage') {
+                    // Later style/edit steps depend on the source montage being
+                    // on the timeline. Continuing after the source step asks
+                    // unrelated clip-selection questions and reports a second
+                    // failure that hides the real blocker.
+                    for (let j = i + 1; j < steps.length; j++) {
+                        const dependent = steps[j];
+                        const dependentLabel = STEP_LABEL[dependent.key] || dependent.key;
+                        const message = 'Waiting for the source montage to be created.';
+                        skipped.push(`${dependentLabel} (blocked: source montage did not complete)`);
+                        stepReports.push({ key: dependent.key, label: dependentLabel, status: 'blocked', message });
+                        try { opts.onStep?.({ index: j, state: 'failed', label: dependentLabel, message }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
+                    }
+                    break;
+                }
                 continue;
             }
             const label = STEP_LABEL[step.key] || step.key;
@@ -351,6 +371,17 @@ export async function runAutopilot(request, opts = {}) {
                 });
             } catch (err) {
                 console.warn('[StyleAutopilot] progress callback failed:', err);
+            }
+            if (step.key === 'montage' && !res?.success) {
+                for (let j = i + 1; j < steps.length; j++) {
+                    const dependent = steps[j];
+                    const dependentLabel = STEP_LABEL[dependent.key] || dependent.key;
+                    const message = 'Waiting for the source montage to be created.';
+                    skipped.push(`${dependentLabel} (blocked: source montage did not complete)`);
+                    stepReports.push({ key: dependent.key, label: dependentLabel, status: 'blocked', message });
+                    try { opts.onStep?.({ index: j, state: 'failed', label: dependentLabel, message }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
+                }
+                break;
             }
         }
     } finally {

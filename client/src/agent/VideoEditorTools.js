@@ -20,6 +20,7 @@ import { PARAM_TYPES } from '../effects/EffectNode.js';
 import { COMPONENT_IDS } from '../motion/ComponentLibrary.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { buildAssetManifest } from './AssetManifest.js';
+import { planSourceMoments } from './SourceMomentPlanner.js';
 import { validateMotionExpression } from '../motion/MotionExpression.js';
 import { currentAutoRunId } from './autoRunContext.js';
 
@@ -525,7 +526,7 @@ export const TOOL_DEFINITIONS = [
     { name: 'cut_segment', description: 'Cut a selected source or timeline range.', parameters: { type: 'object', properties: { start: { type: 'number' }, end: { type: 'number' }, clipId: { type: 'string' } }, required: ['start', 'end'] } },
     { name: 'identify_quotable_moments', description: 'Analyze the transcript for strong quotable moments and return timestamped candidates.', parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } } },
     { name: 'create_video_from_script', description: 'Build a video from a supplied script using matched visual assets and motion design.', parameters: { type: 'object', properties: { script: { type: 'string' }, style: { type: 'string' }, includeImages: { type: 'boolean' } }, required: ['script'] } },
-    { name: 'create_video_from_assets', description: 'Assemble uploaded source footage and images from the media bin into editable timeline clips. Reference and stock assets are excluded. For contextual edits, select timed source windows using the asset transcript/visual evidence: sourceSegments [{assetId,start,end,reason?}]. Supports targetDuration, shotDuration, imageDuration, speedFactor, and style.', parameters: { type: 'object', properties: { assetIds: { type: 'array', items: { type: 'string' } }, reorder: { type: 'boolean' }, includeImages: { type: 'boolean' }, style: { type: 'string' }, targetDuration: { type: 'number' }, sourceDuration: { type: 'number' }, shotDuration: { type: 'number' }, imageDuration: { type: 'number' }, speedFactor: { type: 'number' }, sourceSegments: { type: 'array', items: { type: 'object', properties: { assetId: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, reason: { type: 'string' } }, required: ['assetId', 'start', 'end'] } } } } },
+    { name: 'create_video_from_assets', description: 'Assemble uploaded source footage and images from the media bin into editable timeline clips. Reference and stock assets are excluded. Choose relevant source windows and playback order from timed transcript and visual evidence when available; the engine validates every selected ID and time range. Supports targetDuration, shotDuration, imageDuration, speedFactor, and style.', parameters: { type: 'object', properties: { assetIds: { type: 'array', items: { type: 'string' } }, reorder: { type: 'boolean' }, includeImages: { type: 'boolean' }, style: { type: 'string' }, selectionBrief: { type: 'string' }, targetDuration: { type: 'number' }, sourceDuration: { type: 'number' }, shotDuration: { type: 'number' }, imageDuration: { type: 'number' }, speedFactor: { type: 'number' }, sourceSegments: { type: 'array', items: { type: 'object', properties: { assetId: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, reason: { type: 'string' } }, required: ['assetId', 'start', 'end'] } } } } },
     { name: 'layout_split_screen', description: 'Arrange the selected speaker and visual asset in a split-screen composition.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, ratio: { type: 'number' } } } },
     { name: 'layout_picture_in_picture', description: 'Place the selected visual asset in a picture-in-picture frame.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, position: { type: 'string' }, scale: { type: 'number' } } } },
     { name: 'layout_fullscreen', description: 'Show the selected visual asset full-frame for the requested range.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' } } } },
@@ -4030,11 +4031,16 @@ export class VideoEditorTools {
             ? [...baseAssets]
             : baseAssets.filter(asset => !allVisualTrackClips.some(({ clip }) => String(clip.assetId || '') === String(asset.id)));
         const targetDuration = Number(args.targetDuration);
+        const hasRequestedSourceSegments = Array.isArray(args.sourceSegments) && args.sourceSegments.length > 0;
         const requestedSpeedFactor = Number(args.speedFactor);
         const montageSpeed = Number.isFinite(requestedSpeedFactor) && requestedSpeedFactor > 0
             ? Math.max(0.25, Math.min(2, requestedSpeedFactor))
             : 1;
-        if ((!allVisualTrackClips.length || rebuildTimeline) && Number.isFinite(targetDuration) && targetDuration > 0 && baseAssets.length) {
+        let sourceSelection = 'conservative-source-order';
+        let sourceSegmentsApplied = 0;
+        if ((!allVisualTrackClips.length || rebuildTimeline)
+            && ((Number.isFinite(targetDuration) && targetDuration > 0) || hasRequestedSourceSegments)
+            && baseAssets.length) {
             const shotDuration = Math.max(1, Math.min(12, Number(args.shotDuration) || 3.5));
             const videoSources = baseAssets.filter(asset => String(asset.type || '').toLowerCase() === 'video');
             const stillSources = baseAssets.filter(asset => String(asset.type || '').toLowerCase() === 'image');
@@ -4059,9 +4065,48 @@ export class VideoEditorTools {
                     const sourceOffset = requestedStart + Math.max(0, (end - requestedStart - desiredSourceDuration) / 2);
                     return { source, sourceOffset, sourceDuration: total, duration: desiredSourceDuration / speed };
                 }).filter(Boolean);
+            const effectiveTargetDuration = Number.isFinite(targetDuration) && targetDuration > 0
+                ? targetDuration
+                : sourceSegments.reduce((sum, segment) => sum + segment.duration, 0);
+
+            // The AI planner is authoritative when it returns validated
+            // transcript/visual ranges. When it cannot, select windows from
+            // source-time evidence already attached to these uploads instead
+            // of defaulting every clip to 00:00. No transcript words or IDs are
+            // interpreted as instructions here; they are used only for scoring.
+            const selectedSourceSeconds = sourceSegments.reduce((sum, segment) => sum + segment.duration, 0);
+            const supplementalRanges = planSourceMoments({
+                assets: videoSources,
+                transcripts: initial.transcripts || {},
+                transcriptVerified: initial.transcriptVerified || {},
+                brief: args.selectionBrief || args.brief || '',
+                targetDuration: Math.max(0, effectiveTargetDuration - selectedSourceSeconds),
+                shotDuration,
+                speedFactor: speed,
+                excludeSegments: sourceSegments.map(segment => ({
+                    assetId: segment.source.id,
+                    start: segment.sourceOffset,
+                    end: segment.sourceOffset + segment.duration * speed,
+                })),
+            });
+            const supplementalSegments = supplementalRanges.map(segment => {
+                const source = sourceById.get(String(segment.assetId));
+                const total = source ? durationOf(source) : 0;
+                if (!source || !(total > 0)) return null;
+                const start = Math.max(0, Math.min(total, Number(segment.start) || 0));
+                const end = Math.max(start, Math.min(total, Number(segment.end) || 0));
+                const sourceWindow = Math.min(shotDuration * speed, end - start);
+                if (sourceWindow <= 0.05) return null;
+                return { source, sourceOffset: start, sourceDuration: total, duration: sourceWindow / speed };
+            }).filter(Boolean);
+            const evidenceSegments = [...sourceSegments, ...supplementalSegments];
+            sourceSelection = sourceSegments.length && supplementalSegments.length ? 'ai-plus-source-evidence'
+                : sourceSegments.length ? 'ai-evidence'
+                    : evidenceSegments.length ? 'transcript-or-visual-evidence' : 'conservative-source-order';
+            sourceSegmentsApplied = evidenceSegments.length;
 
             const shots = [];
-            let outputRemaining = targetDuration;
+            let outputRemaining = effectiveTargetDuration;
             const addShot = ({ source, sourceOffset, sourceDuration, duration }) => {
                 if (outputRemaining <= 0.05 || !source) return;
                 const timelineDuration = Math.min(shotDuration, duration, outputRemaining);
@@ -4086,14 +4131,14 @@ export class VideoEditorTools {
 
             // Honor evidence-backed moments first, in the story order selected
             // by the planner. Invalid IDs/ranges are ignored, never guessed.
-            for (const shot of sourceSegments) addShot(shot);
+            for (const shot of evidenceSegments) addShot(shot);
 
             // Fill any remaining duration with non-overlapping short windows
             // from the selected videos, interleaved by asset. This provides a
             // usable montage when the planner returns too few moments, without
             // silently consuming one entire source before considering others.
             const usedRangesById = new Map(videoSources.map(asset => [String(asset.id), []]));
-            for (const segment of sourceSegments) {
+            for (const segment of evidenceSegments) {
                 const id = String(segment.source.id);
                 usedRangesById.get(id)?.push({ start: segment.sourceOffset, end: segment.sourceOffset + segment.duration * speed });
             }
@@ -4148,7 +4193,7 @@ export class VideoEditorTools {
 
             if (outputRemaining > 0.05) {
                 const usable = shots.reduce((sum, shot) => sum + shot.duration, 0);
-                return { success: false, message: `The selected source ranges provide ${usable.toFixed(1)} seconds, short of the requested ${targetDuration} seconds at ${speed}× speed. I left the timeline unchanged instead of repeating or inventing footage.` };
+                return { success: false, message: `The selected source ranges provide ${usable.toFixed(1)} seconds, short of the requested ${effectiveTargetDuration.toFixed(1)} seconds at ${speed}× speed. I left the timeline unchanged instead of repeating or inventing footage.` };
             }
             assetsToPlace = shots;
         }
@@ -4393,12 +4438,15 @@ export class VideoEditorTools {
         if (animatedStills) resultParts.push(`added gentle motion to ${animatedStills} still image(s)`);
         if (transitions) resultParts.push(`applied ${transitions} transitions`);
         if (montageSpeed !== 1) resultParts.push(`at ${montageSpeed}× speed`);
+        if (['ai-plus-source-evidence', 'transcript-or-visual-evidence'].includes(sourceSelection) && sourceSegmentsApplied > 0) {
+            resultParts.push(`selected ${sourceSegmentsApplied} source moment(s) from transcript or visual evidence`);
+        }
         return {
             success: count > 0,
             message: count > 0
                 ? `${resultParts.join(', ')}. One undo reverts the montage.`
                 : 'I could not find any uploaded images or videos with playable media in the Media Bin.',
-            details: { created, overlaysCreated, overlayTrackId, usedTimelineClips: allVisualTrackClips.length, selectedAssetIds: sourceAssets.map(asset => asset.id), baseAssetIds: baseAssets.map(asset => asset.id), overlayAssetIds: overlayAssets.map(asset => asset.id), reordered, animatedStills, transitions },
+            details: { created, overlaysCreated, overlayTrackId, usedTimelineClips: allVisualTrackClips.length, selectedAssetIds: sourceAssets.map(asset => asset.id), baseAssetIds: baseAssets.map(asset => asset.id), overlayAssetIds: overlayAssets.map(asset => asset.id), sourceSelection, sourceSegmentsApplied, reordered, animatedStills, transitions },
         };
     }
 
