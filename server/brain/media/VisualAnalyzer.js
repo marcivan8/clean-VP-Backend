@@ -11,6 +11,7 @@
 
 const { execFile } = require('child_process');
 const { getAIFor, isAIConfigured, describeAIError } = require('../../../services/AIProvider');
+const { repairAndParseJSON } = require('../../../services/motionProvider');
 const { promisify } = require('util');
 const fs = require('fs');
 const path = require('path');
@@ -43,6 +44,57 @@ const RETRYABLE_VISION_STATUSES = new Set([429, 500, 502, 503, 504]);
 const RETRYABLE_VISION_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN']);
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Parse one JSON object from a provider response, tolerating text after it. */
+function parseVisionResponse(raw) {
+    const text = typeof raw === 'string'
+        ? raw.trim()
+        : Array.isArray(raw)
+            ? raw.filter(part => part && typeof part.text === 'string').map(part => part.text).join('\n').trim()
+            : '';
+    if (!text) return null;
+
+    try {
+        const parsed = JSON.parse(text);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+        // Providers occasionally append a short sentence despite JSON mode.
+    }
+
+    const firstObject = text.indexOf('{');
+    if (firstObject !== -1) {
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        for (let index = firstObject; index < text.length; index += 1) {
+            const char = text[index];
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (char === '\\') escaped = true;
+                else if (char === '"') inString = false;
+                continue;
+            }
+            if (char === '"') inString = true;
+            else if (char === '{') depth += 1;
+            else if (char === '}') {
+                depth -= 1;
+                if (depth === 0) {
+                    try {
+                        const parsed = JSON.parse(text.slice(firstObject, index + 1));
+                        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+                    } catch {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    const repaired = repairAndParseJSON(text);
+    return repaired?.ok && repaired.data && typeof repaired.data === 'object' && !Array.isArray(repaired.data)
+        ? repaired.data
+        : null;
+}
 
 function isRetryableVisionError(err) {
     const status = Number(err?.status || err?.statusCode);
@@ -577,7 +629,11 @@ Return ONLY the JSON object, no explanation.`;
             const raw = response.choices[0]?.message?.content;
             if (!raw) return ERROR_RESULT;
 
-            const parsed = JSON.parse(raw);
+            const parsed = parseVisionResponse(raw);
+            if (!parsed) {
+                console.warn('[VisualAnalyzer] Vision response did not contain a valid JSON object.');
+                return ERROR_RESULT;
+            }
             return {
                 error: false,
                 sceneType:          parsed.sceneType          || 'unknown',

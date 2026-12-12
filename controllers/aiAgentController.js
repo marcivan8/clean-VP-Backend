@@ -323,13 +323,29 @@ function inferMediaBinAssembly(prompt, context) {
     };
 }
 
+/** Recover a clear Media Bin assembly request without depending on provider output. */
+function recoverMediaBinAssembly(prompt, context) {
+    const inventory = Array.isArray(context?.MediaInventory) && context.MediaInventory.length
+        ? context.MediaInventory
+        : Array.isArray(context?.AssetManifest?.assets)
+            ? context.AssetManifest.assets
+            : [];
+    return inferMediaBinAssembly(prompt, {
+        ...(context && typeof context === 'object' ? context : {}),
+        MediaInventory: inventory,
+    });
+}
+
 const parseIntentHandler = async (req, res) => {
+    let recoveryPrompt = '';
+    let recoveryContext = null;
     try {
         const promptValue = req.body?.prompt ?? req.body?.command ?? '';
         if (typeof promptValue !== 'string' || !promptValue.trim()) {
             return res.status(400).json({ error: 'A text prompt is required.' });
         }
         const prompt = promptValue.trim().slice(0, 8000);
+        recoveryPrompt = prompt;
         const { context: requestContext, conversationHistory = [], matchUserLanguage = false } = req.body;
         const activeEditingSkills = await loadActiveEditingSkills(req.user?.id);
         const context = {
@@ -341,11 +357,17 @@ const parseIntentHandler = async (req, res) => {
                 activeEditingSkills,
             },
         };
+        recoveryContext = context;
         console.log("📝 [CRL] Parsing intent:", prompt);
 
 
         if (!openai) {
             console.warn("⚠️ No OpenAI Key. Using local intent parser.");
+            const recoveredAssembly = recoverMediaBinAssembly(prompt, context);
+            if (recoveredAssembly) {
+                console.warn('[CRL] No AI provider is configured; recovering the explicit Media Bin montage request locally.');
+                return res.json({ ...recoveredAssembly, originalPrompt: prompt, _fallback: true, _fallbackReason: 'provider_unavailable' });
+            }
             return res.json(localParseIntent(prompt, context));
         }
 
@@ -938,6 +960,11 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                 } catch {
                     // Plain text response - treat as clarification or conversational reply
                     console.log("ℹ️ [CRL] Model returned text message without tool call:", trimmed);
+                    const recoveredAssembly = recoverMediaBinAssembly(prompt, enrichedContext);
+                    if (recoveredAssembly) {
+                        console.warn('[CRL] Model text did not contain an edit plan; recovering the explicit Media Bin montage request locally.');
+                        return res.json({ ...recoveredAssembly, originalPrompt: prompt, _fallback: true, _fallbackReason: 'provider_returned_text' });
+                    }
                     return res.json({
                         intent: 'clarification_required',
                         message: trimmed,
@@ -948,6 +975,11 @@ You MUST respond by calling the execute_video_edit function — never as plain t
         }
 
         if (!raw) {
+            const recoveredAssembly = recoverMediaBinAssembly(prompt, enrichedContext);
+            if (recoveredAssembly) {
+                console.warn('[CRL] Provider returned no structured function call; recovering the explicit Media Bin montage request locally.');
+                return res.json({ ...recoveredAssembly, originalPrompt: prompt, _fallback: true, _fallbackReason: 'provider_missing_tool_call' });
+            }
             throw new Error("Model failed to call the execute_video_edit function.");
         }
 
@@ -1123,6 +1155,12 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                              error?.status === 413 ||
                              error?.code === 'insufficient_quota' ||
                              /quota|rate limit|tokens per minute|tpm/i.test(error?.message || '');
+
+        const recoveredAssembly = recoverMediaBinAssembly(recoveryPrompt, recoveryContext);
+        if (recoveredAssembly) {
+            console.warn('[CRL] Provider failed before returning a plan; recovering the explicit Media Bin montage request locally.');
+            return res.json({ ...recoveredAssembly, originalPrompt: recoveryPrompt, _fallback: true, _fallbackReason: 'provider_error' });
+        }
 
         try {
             const localResult = localParseIntent(prompt, req.body.context);
