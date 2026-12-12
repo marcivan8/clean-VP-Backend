@@ -501,6 +501,19 @@ class VisualAnalyzer {
      */
     async analyzeWithVision(frames, mediaKind = 'video', { styleReference = false, durationSec = null } = {}) {
         try {
+            let visionClient = this.openai;
+            let visionModel = this.visionModel;
+            let visionProvider = this.visionProvider;
+            // Reference footage is used to infer visual grammar, where the
+            // stronger OpenAI vision model is preferred whenever configured.
+            if (styleReference && visionProvider !== 'openai' && isAIConfigured({ provider: 'openai' })) {
+                const openAIVision = getAIFor('vision', 'gpt-4o', { provider: 'openai' });
+                if (openAIVision.client) {
+                    visionClient = openAIVision.client;
+                    visionModel = openAIVision.model;
+                    visionProvider = 'openai';
+                }
+            }
             const imageMessages = frames.map(f => ({
                 type: 'image_url',
                 image_url: {
@@ -584,7 +597,7 @@ For fontFamily choose only from: Inter, Anton, Montserrat, Poppins, DM Sans, Pla
 Return ONLY the JSON object, no explanation.`;
 
             const request = {
-                model: this.visionModel,
+                model: visionModel,
                 max_tokens: styleReference ? 3600 : 400,
                 temperature: 0,
                 response_format: { type: 'json_object' },
@@ -606,24 +619,51 @@ Return ONLY the JSON object, no explanation.`;
 
             let response;
             try {
-                response = await completeVisionWithRetry(this.openai, request);
+                response = await completeVisionWithRetry(visionClient, request);
             } catch (primaryError) {
-                // A second Gemini model can absorb temporary capacity spikes
-                // without changing the prompt, sampled frames, or provider key.
-                // Invalid requests and auth/configuration failures still fail fast.
-                const fallbackModel = this.visionProvider === 'gemini'
-                    ? (process.env.GEMINI_VISION_FALLBACK_MODEL || 'gemini-3.1-flash-lite').trim()
-                    : '';
-                if (!fallbackModel || fallbackModel === this.visionModel || !isRetryableVisionError(primaryError)) {
-                    throw primaryError;
+                let openAIFallbackError;
+                if (visionProvider !== 'openai'
+                    && isAIConfigured({ provider: 'openai' })
+                    && isRetryableVisionError(primaryError)) {
+                    try {
+                        const openAIVision = getAIFor('vision', 'gpt-4o', { provider: 'openai' });
+                        if (openAIVision.client) {
+                            console.warn(
+                                `[VisualAnalyzer] ${visionProvider} vision failed transiently ` +
+                                `(${describeAIError(primaryError)}); trying OpenAI vision fallback`
+                            );
+                            response = await completeVisionWithRetry(openAIVision.client, {
+                                ...request,
+                                model: openAIVision.model,
+                            }, { attempts: 2 });
+                            console.info('[VisualAnalyzer] Vision analysis completed with OpenAI fallback');
+                        }
+                    } catch (openAIErr) {
+                        openAIFallbackError = openAIErr;
+                        console.warn('[VisualAnalyzer] OpenAI vision fallback failed:', describeAIError(openAIErr));
+                    }
                 }
 
-                console.warn(
-                    `[VisualAnalyzer] ${this.visionModel} failed transiently (${describeAIError(primaryError)}); ` +
-                    `trying Gemini vision fallback ${fallbackModel}`
-                );
-                response = await completeVisionWithRetry(this.openai, { ...request, model: fallbackModel }, { attempts: 2 });
-                console.info(`[VisualAnalyzer] Vision analysis completed with fallback model ${fallbackModel}`);
+                if (response) {
+                    // The configured vision provider recovered through OpenAI.
+                } else {
+                    // A second Gemini model can absorb temporary capacity spikes
+                    // without changing the prompt, sampled frames, or provider key.
+                    // Invalid requests and auth/configuration failures still fail fast.
+                    const fallbackModel = visionProvider === 'gemini'
+                        ? (process.env.GEMINI_VISION_FALLBACK_MODEL || 'gemini-3.1-flash-lite').trim()
+                        : '';
+                    if (!fallbackModel || fallbackModel === visionModel || !isRetryableVisionError(primaryError)) {
+                        throw openAIFallbackError || primaryError;
+                    }
+
+                    console.warn(
+                        `[VisualAnalyzer] ${visionModel} failed transiently (${describeAIError(primaryError)}); ` +
+                        `trying Gemini vision fallback ${fallbackModel}`
+                    );
+                    response = await completeVisionWithRetry(visionClient, { ...request, model: fallbackModel }, { attempts: 2 });
+                    console.info(`[VisualAnalyzer] Vision analysis completed with fallback model ${fallbackModel}`);
+                }
             }
 
             const raw = response.choices[0]?.message?.content;

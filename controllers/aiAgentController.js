@@ -360,9 +360,18 @@ const parseIntentHandler = async (req, res) => {
         recoveryContext = context;
         console.log("📝 [CRL] Parsing intent:", prompt);
 
+        const configuredProvider = resolveProvider({ capability: 'chat' });
+        const isMediaBinAssembly = Boolean(recoverMediaBinAssembly(prompt, context));
+        const activeProvider = isMediaBinAssembly && isAIConfigured({ provider: 'openai' })
+            ? 'openai'
+            : configuredProvider;
+        const primaryAI = activeProvider === configuredProvider
+            ? openai
+            : getAIClient({ provider: activeProvider, capability: 'chat' });
 
-        if (!openai) {
-            console.warn("⚠️ No OpenAI Key. Using local intent parser.");
+
+        if (!primaryAI) {
+            console.warn("⚠️ No configured AI client. Using local intent parser.");
             const recoveredAssembly = recoverMediaBinAssembly(prompt, context);
             if (recoveredAssembly) {
                 console.warn('[CRL] No AI provider is configured; recovering the explicit Media Bin montage request locally.');
@@ -887,7 +896,6 @@ You MUST respond by calling the execute_video_edit function — never as plain t
             }
         ];
 
-        const activeProvider = resolveProvider({ capability: 'chat' });
         // Non-OpenAI providers (e.g. Groq, Gemini) may fail with 400 tool_use_failed if tool_choice is forced
         // and the model outputs natural language. Use 'auto' for non-OpenAI models.
         const toolChoice = activeProvider === 'openai'
@@ -895,13 +903,14 @@ You MUST respond by calling the execute_video_edit function — never as plain t
             : 'auto';
 
         let completion;
+        let completionProvider = activeProvider;
         try {
-            completion = await openai.chat.completions.create({
+            completion = await primaryAI.chat.completions.create({
                 messages: [
                     { role: "system", content: systemPrompt + (matchUserLanguage === true ? LANGUAGE_RULE : '') },
                     { role: "user", content: userMessage }
                 ],
-                model: resolveModel('gpt-4o', 'chat'),
+                model: resolveModel('gpt-4o', { provider: activeProvider, capability: 'chat' }),
                 tools: tools,
                 tool_choice: toolChoice,
                 temperature: 0.15,
@@ -909,11 +918,33 @@ You MUST respond by calling the execute_video_edit function — never as plain t
             }, { timeout: 15000 }); // 15s strict timeout to trigger fallback fast on network errors
         } catch (callErr) {
             const isQuotaOrLimit = callErr.status === 429 || callErr.status === 413 || callErr.status === 400 || /quota|rate limit|tokens per minute|tpm|validate json|failed_generation/i.test(callErr.message || '');
-            if (isQuotaOrLimit && isAIConfigured({ provider: 'gemini' })) {
+            if (isQuotaOrLimit && activeProvider !== 'openai' && isAIConfigured({ provider: 'openai' })) {
+                try {
+                    const openAiFailover = getAIClient({ provider: 'openai', capability: 'chat' });
+                    if (openAiFailover) {
+                        console.warn(`[CRL] ${activeProvider} limit reached - attempting OpenAI failover for intent parsing`);
+                        completion = await openAiFailover.chat.completions.create({
+                            messages: [
+                                { role: "system", content: systemPrompt + (matchUserLanguage === true ? LANGUAGE_RULE : '') },
+                                { role: "user", content: userMessage }
+                            ],
+                            model: resolveModel('gpt-4o', { provider: 'openai', capability: 'chat' }),
+                            tools,
+                            tool_choice: { type: "function", function: { name: "execute_video_edit" } },
+                            temperature: 0.15,
+                            max_tokens: 2000,
+                        }, { timeout: 30000 });
+                        completionProvider = 'openai';
+                    }
+                } catch (openAiErr) {
+                    console.warn('[CRL] OpenAI failover failed:', openAiErr.message);
+                }
+            }
+            if (!completion && isQuotaOrLimit && isAIConfigured({ provider: 'gemini' })) {
                 try {
                     const geminiAi = getAIClient({ provider: 'gemini', capability: 'chat' });
                     if (geminiAi) {
-                        console.warn('[CRL] Groq/primary limit reached - attempting Gemini failover for intent parsing');
+                        console.warn(`[CRL] ${activeProvider} limit reached - attempting Gemini failover for intent parsing`);
                         completion = await createGeminiChatCompletionWithFailover(geminiAi, {
                             messages: [
                                 { role: "system", content: systemPrompt + (matchUserLanguage === true ? LANGUAGE_RULE : '') },
@@ -925,6 +956,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                             temperature: 0.15,
                             max_tokens: 2000,
                         });
+                        completionProvider = 'gemini';
                     }
                 } catch (geminiErr) {
                     console.warn('[CRL] Gemini failover failed:', geminiErr.message);
@@ -933,8 +965,8 @@ You MUST respond by calling the execute_video_edit function — never as plain t
             if (!completion) throw callErr;
         }
 
-        const choice = completion.choices?.[0];
-        const message = choice?.message;
+        let choice = completion.choices?.[0];
+        let message = choice?.message;
         const toolCall = message?.tool_calls?.[0];
 
         let raw = null;
@@ -960,16 +992,62 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                 } catch {
                     // Plain text response - treat as clarification or conversational reply
                     console.log("ℹ️ [CRL] Model returned text message without tool call:", trimmed);
-                    const recoveredAssembly = recoverMediaBinAssembly(prompt, enrichedContext);
-                    if (recoveredAssembly) {
-                        console.warn('[CRL] Model text did not contain an edit plan; recovering the explicit Media Bin montage request locally.');
-                        return res.json({ ...recoveredAssembly, originalPrompt: prompt, _fallback: true, _fallbackReason: 'provider_returned_text' });
+                    if (completionProvider === 'openai') {
+                        const recoveredAssembly = recoverMediaBinAssembly(prompt, enrichedContext);
+                        if (recoveredAssembly) {
+                            console.warn('[CRL] OpenAI returned text instead of an edit plan; recovering the explicit Media Bin montage request locally.');
+                            return res.json({ ...recoveredAssembly, originalPrompt: prompt, _fallback: true, _fallbackReason: 'provider_returned_text' });
+                        }
+                        return res.json({
+                            intent: 'clarification_required',
+                            message: trimmed,
+                            intentDraft: null
+                        });
                     }
-                    return res.json({
-                        intent: 'clarification_required',
-                        message: trimmed,
-                        intentDraft: null
-                    });
+                }
+            }
+        }
+
+        if (!raw) {
+            if (completionProvider !== 'openai' && isAIConfigured({ provider: 'openai' })) {
+                try {
+                    const openAiFailover = getAIClient({ provider: 'openai', capability: 'chat' });
+                    if (openAiFailover) {
+                        console.warn(`[CRL] ${completionProvider} returned no structured intent; retrying intent parsing with OpenAI`);
+                        completion = await openAiFailover.chat.completions.create({
+                            messages: [
+                                { role: "system", content: systemPrompt + (matchUserLanguage === true ? LANGUAGE_RULE : '') },
+                                { role: "user", content: userMessage }
+                            ],
+                            model: resolveModel('gpt-4o', { provider: 'openai', capability: 'chat' }),
+                            tools,
+                            tool_choice: { type: "function", function: { name: "execute_video_edit" } },
+                            temperature: 0.15,
+                            max_tokens: 2000,
+                        }, { timeout: 30000 });
+                        completionProvider = 'openai';
+                        choice = completion.choices?.[0];
+                        message = choice?.message;
+                        const openAIToolArgs = message?.tool_calls?.[0]?.function?.arguments;
+                        if (openAIToolArgs) {
+                            try {
+                                raw = JSON.parse(openAIToolArgs);
+                                console.log("✅ [CRL] OpenAI structured intent response:", raw);
+                            } catch (parseErr) {
+                                console.warn('[CRL] OpenAI returned invalid tool arguments:', parseErr.message);
+                            }
+                        }
+                        if (!raw && typeof message?.content === 'string') {
+                            try {
+                                const parsedContent = JSON.parse(message.content.trim());
+                                if (parsedContent && typeof parsedContent === 'object' && !Array.isArray(parsedContent)) raw = parsedContent;
+                            } catch {
+                                // Keep the constrained local recovery as the final fallback.
+                            }
+                        }
+                    }
+                } catch (openAiErr) {
+                    console.warn('[CRL] OpenAI structured-intent retry failed:', openAiErr.message);
                 }
             }
         }
@@ -979,6 +1057,9 @@ You MUST respond by calling the execute_video_edit function — never as plain t
             if (recoveredAssembly) {
                 console.warn('[CRL] Provider returned no structured function call; recovering the explicit Media Bin montage request locally.');
                 return res.json({ ...recoveredAssembly, originalPrompt: prompt, _fallback: true, _fallbackReason: 'provider_missing_tool_call' });
+            }
+            if (completionProvider === 'openai' && typeof message?.content === 'string' && message.content.trim()) {
+                return res.json({ intent: 'clarification_required', message: message.content.trim().slice(0, 1200), intentDraft: null });
             }
             throw new Error("Model failed to call the execute_video_edit function.");
         }
