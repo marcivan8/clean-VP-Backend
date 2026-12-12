@@ -400,7 +400,7 @@ console.log('\n── transcription respects the Whisper size limit ──');
     check('the temp file is always cleaned up',
         /finally \{[\s\S]{0,200}unlinkSync\(tempPath\)/.test(pipe));
     check('transcription uses the audio capability (stays on the real API)',
-        /getAIClient\(\{ capability: 'audio' \}\)/.test(pipe),
+        /getAIClient\(\{ capability: 'audio'(?:, \.\.\.\(provider \? \{ provider \} : \{\}\))? \}\)/.test(pipe),
         'Ollama has no audio API — R45');
 }
 

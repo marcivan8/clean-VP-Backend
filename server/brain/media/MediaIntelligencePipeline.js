@@ -258,11 +258,11 @@ class MediaIntelligencePipeline {
         }
     }
 
-    /** Analyze/cache the visual grammar for an existing video or image reference. */
+    /** Analyze/cache the visual grammar and spoken content for a reference. */
     async analyzeStyleReference(assetId, userId) {
         const { data: asset, error } = await supabaseAdmin
             .from('media_assets')
-            .select('id, user_id, gcs_path, name, is_reference, visual_style_profile')
+            .select('id, user_id, gcs_path, name, is_reference, visual_style_profile, transcript_text, has_spoken_word')
             .eq('id', assetId)
             .eq('user_id', userId)
             .maybeSingle();
@@ -271,26 +271,54 @@ class MediaIntelligencePipeline {
         // Old reference profiles stored only broad labels and cannot direct
         // scene typography/placement/motion. Re-analyse those once with the
         // timestamped, detailed profile schema.
-        if (Number(asset.visual_style_profile?.profileVersion) >= 4) return asset.visual_style_profile;
-        if (!asset.gcs_path) return null;
+        let styleProfile = Number(asset.visual_style_profile?.profileVersion) >= 5
+            ? asset.visual_style_profile
+            : null;
+        let transcriptText = String(asset.transcript_text || '').trim();
+        if (!asset.gcs_path) return styleProfile ? { profile: styleProfile, transcriptText: transcriptText || null } : null;
+        if (styleProfile && transcriptText) return { profile: styleProfile, transcriptText };
 
         const { localPath, cleanupPath } = await this._resolveToLocalFile(asset.gcs_path, asset.id);
         if (!localPath) throw new Error('Reference video is not available for style analysis yet.');
         try {
             const isImage = /\.(?:jpe?g|png|webp|gif)$/i.test(asset.name || asset.gcs_path);
-            const profile = isImage
-                ? await this.visualAnalyzer.analyzeImageBase64(fs.readFileSync(localPath).toString('base64'), { styleReference: true })
-                : await this.visualAnalyzer.analyze(localPath, null, { styleReference: true });
-            const styleProfile = profile?.visualStyleProfile || null;
-            if (styleProfile) {
+            if (!styleProfile) {
+                const profile = isImage
+                    ? await this.visualAnalyzer.analyzeImageBase64(fs.readFileSync(localPath).toString('base64'), { styleReference: true })
+                    : await this.visualAnalyzer.analyze(localPath, null, { styleReference: true });
+                styleProfile = profile?.visualStyleProfile || null;
+            }
+            // Reference uploads bypass the ordinary asset-analysis queue, so
+            // they previously had no speech transcript available to guide
+            // narrative matching. Reuse the existing Whisper path and cache
+            // its text beside the visual profile; this is reference context,
+            // never a source of edit instructions.
+            if (!isImage && !transcriptText) {
+                const audio = await this.audioClassifier.classify(localPath).catch(err => {
+                    console.warn(`[MediaPipeline] Reference audio classify failed for ${assetId}:`, err.message);
+                    return { hasSpokenWord: false };
+                });
+                if (audio.hasSpokenWord) {
+                    transcriptText = String(await this._transcribe(localPath, assetId, { provider: 'openai' }).catch(err => {
+                        console.warn(`[MediaPipeline] Reference transcription failed for ${assetId}:`, err.message);
+                        return '';
+                    }) || '').trim().slice(0, 6000);
+                }
+            }
+            if (styleProfile || transcriptText) {
+                const update = {
+                    is_reference: true,
+                    ...(styleProfile ? { visual_style_profile: styleProfile } : {}),
+                    ...(transcriptText ? { transcript_text: transcriptText, has_spoken_word: true } : {}),
+                };
                 const { error: updateError } = await supabaseAdmin
                     .from('media_assets')
-                    .update({ is_reference: true, visual_style_profile: styleProfile })
+                    .update(update)
                     .eq('id', asset.id)
                     .eq('user_id', userId);
                 if (updateError) throw updateError;
             }
-            return styleProfile;
+            return styleProfile || transcriptText ? { profile: styleProfile, transcriptText: transcriptText || null } : null;
         } finally {
             if (cleanupPath) {
                 try { fs.unlinkSync(cleanupPath); } catch { /* best-effort cleanup */ }
@@ -618,17 +646,17 @@ class MediaIntelligencePipeline {
     }
 
     /** @private */
-    async _transcribe(filePath, assetId) {
+    async _transcribe(filePath, assetId, { provider = null } = {}) {
         // Pattern: use OpenAI Whisper if available
         // (mirrors the pattern used in captionRoutes.js)
-        if (!isAIConfigured()) return null;
+        if (!isAIConfigured(provider ? { provider } : {})) return null;
 
         const fs = require('fs');
         // capability:'audio' — ollama/gemini have no reachable audio API, so
         // this always falls back to openai under those providers (R45). Under
         // AI_PROVIDER=groq, this IS served — free, OpenAI-compatible
         // whisper-large-v3 — see services/AIProvider.js.
-        const openai = getAIClient({ capability: 'audio' });
+        const openai = getAIClient({ capability: 'audio', ...(provider ? { provider } : {}) });
         if (!openai) return null;
 
         // Whisper rejects anything over 25 MB with a 413. This function used to
@@ -678,7 +706,7 @@ class MediaIntelligencePipeline {
 
             const transcription = await openai.audio.transcriptions.create({
                 file:  fs.createReadStream(uploadPath),
-                model: resolveModel('whisper-1', 'audio'),
+                model: resolveModel('whisper-1', { capability: 'audio', ...(provider ? { provider } : {}) }),
             });
 
             return transcription?.text || null;

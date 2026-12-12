@@ -18,7 +18,11 @@ export function getReferenceStyleProfile(assetId, signal) {
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result?.error || `Reference analysis failed (${response.status})`);
-        return result?.profile || null;
+        if (!result?.profile && !result?.referenceAudioSummary) return null;
+        return {
+            profile: result?.profile || null,
+            referenceAudioSummary: String(result?.referenceAudioSummary || '').trim().slice(0, 1800) || null,
+        };
     })();
     inFlight.set(id, request);
     request.finally(() => {

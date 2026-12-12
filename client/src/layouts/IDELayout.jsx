@@ -1385,9 +1385,10 @@ const IDELayout = ({ mode = 'editor' }) => {
                         // starts before analysis completes.
                         useTimelineStore.getState().updateAsset(assetId, { referenceAnalysisStatus: 'analyzing' });
                         warmReferenceStyleProfile(assetId, {
-                            onReady: profile => useTimelineStore.getState().updateAsset(assetId, {
-                                visualStyleProfile: profile || null,
-                                referenceAnalysisStatus: profile ? 'ready' : 'unavailable',
+                            onReady: analysis => useTimelineStore.getState().updateAsset(assetId, {
+                                visualStyleProfile: analysis?.profile || null,
+                                referenceAudioSummary: analysis?.referenceAudioSummary || null,
+                                referenceAnalysisStatus: analysis?.profile || analysis?.referenceAudioSummary ? 'ready' : 'unavailable',
                             }),
                             onError: error => {
                                 useTimelineStore.getState().updateAsset(assetId, { referenceAnalysisStatus: 'failed' });

@@ -146,7 +146,7 @@ const analyzer = read('server/brain/media/VisualAnalyzer.js');
 const pipeline = read('server/brain/media/MediaIntelligencePipeline.js');
 const routes = read('server/routes/brainRoutes.js');
 const worker = read('worker.js');
-assert.match(analyzer, /\? Array\.from\(\{ length: 17 \}, \(_, index\) => 0\.03 \+ index \* \(0\.94 \/ 16\)\)/);
+assert.match(analyzer, /\? Array\.from\(\{ length: 25 \}, \(_, index\) => 0\.02 \+ index \* \(0\.96 \/ 24\)\)/);
 assert.match(pipeline, /visual_style_profile: visualAnalysis\.visualStyleProfile/);
 assert.match(routes, /router\.post\('\/analyze-style-reference'/);
 assert.match(routes, /\.eq\('user_id', req\.user\.id\)/);

@@ -757,9 +757,14 @@ router.post('/analyze-style-reference', authenticateUser, async (req, res) => {
     try {
         const assetId = String(req.body?.assetId || '').trim();
         if (!assetId) return res.status(400).json({ error: 'assetId is required' });
-        const profile = await mediaIntel.analyzeStyleReference(assetId, req.user.id);
-        if (!profile) return res.status(422).json({ error: 'No video style profile could be extracted from this reference.' });
-        return res.json({ success: true, assetId, profile });
+        const analysis = await mediaIntel.analyzeStyleReference(assetId, req.user.id);
+        if (!analysis) return res.status(422).json({ error: 'No visual or spoken reference profile could be extracted.' });
+        return res.json({
+            success: true,
+            assetId,
+            profile: analysis.profile || null,
+            referenceAudioSummary: analysis.transcriptText || null,
+        });
     } catch (err) {
         console.error('[brainRoutes] /analyze-style-reference error:', err.message);
         return res.status(err.message === 'Reference asset was not found.' ? 404 : 500).json({ error: err.message });

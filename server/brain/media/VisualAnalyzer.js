@@ -179,7 +179,7 @@ function normalizeVisualStyleProfile(raw, { mediaKind, frames, duration }) {
         const nearest = sampleTimes.reduce((best, candidate) => Math.abs(candidate - value) < Math.abs(best - value) ? candidate : best, sampleTimes[0]);
         return Math.abs(nearest - value) <= Math.max(1.5, Number(duration || 0) * 0.08) ? Math.max(0, Math.min(Number(duration) || value, value)) : null;
     };
-    const sceneDirections = (Array.isArray(raw.sceneDirections) ? raw.sceneDirections : []).slice(0, 17).map(item => {
+    const sceneDirections = (Array.isArray(raw.sceneDirections) ? raw.sceneDirections : []).slice(0, 25).map(item => {
         if (!item || typeof item !== 'object') return null;
         const time = validSampleTime(item.time);
         const confidence = Number.isFinite(Number(item.confidence)) ? Math.max(0, Math.min(1, Number(item.confidence))) : null;
@@ -226,7 +226,7 @@ function normalizeVisualStyleProfile(raw, { mediaKind, frames, duration }) {
         && item.endSec !== undefined && item.endSec >= item.startSec
         && item.confidence >= 0.55);
     return {
-        profileVersion: 4,
+        profileVersion: 5,
         mediaKind,
         confidence,
         sampleCount: sampleTimes.length,
@@ -243,6 +243,17 @@ function normalizeVisualStyleProfile(raw, { mediaKind, frames, duration }) {
         titleStyle: normalizeTextStyle(raw.titleStyle),
         captionStyle: normalizeTextStyle(raw.captionStyle),
         transitionTypes: [...new Set((Array.isArray(raw.transitionTypes) ? raw.transitionTypes : []).filter(value => STYLE_TRANSITIONS.has(value) && value !== 'unknown'))].slice(0, 6),
+        referenceEditMap: (Array.isArray(raw.referenceEditMap) ? raw.referenceEditMap : []).slice(0, 25).map(item => {
+            if (!item || typeof item !== 'object') return null;
+            const time = validSampleTime(item.time);
+            const confidence = Number.isFinite(Number(item.confidence)) ? Math.max(0, Math.min(1, Number(item.confidence))) : 0;
+            const shotType = ['talking_head', 'broll', 'product', 'screen', 'graphic', 'unknown'].includes(item.shotType)
+                ? item.shotType : 'unknown';
+            const mainShot = String(item.mainShot || '').trim().slice(0, 140);
+            const overlay = String(item.overlay || '').trim().slice(0, 140);
+            if (time === null || confidence < 0.4 || (!mainShot && !overlay)) return null;
+            return { time, shotType, mainShot: mainShot || null, overlay: overlay || null, confidence };
+        }).filter(Boolean),
         sceneDirections,
         motionCues,
     };
@@ -296,11 +307,11 @@ class VisualAnalyzer {
             // default (inside extractFrames) if ffprobe itself fails.
             const realDuration = duration || await this.probeDuration(filePath);
 
-            // A style reference needs enough temporal coverage to distinguish
-            // persistent typography from one-off cards and to compare motion
-            // across adjacent moments. Keep the ordinary asset pass cheap.
+            // A style reference needs temporal coverage for broad shot/overlay
+            // structure as well as persistent typography. This remains a
+            // representative sample rather than a frame-by-frame decode.
             const samplePositions = styleReference
-                ? Array.from({ length: 17 }, (_, index) => 0.03 + index * (0.94 / 16))
+                ? Array.from({ length: 25 }, (_, index) => 0.02 + index * (0.96 / 24))
                 : undefined;
             const frames = await this.extractFrames(filePath, realDuration, tempFiles, samplePositions);
             if (!frames.length) return ERROR_RESULT;
@@ -541,6 +552,13 @@ class VisualAnalyzer {
 }${styleReference ? `
 Also return "visualStyleProfile" describing only the visible editing/design grammar (do not infer the story content): {
   "confidence": <0 to 1; lower if frames do not show enough overlays>,
+  "referenceEditMap": [{
+    "time": <sample timestamp in seconds from its label>,
+    "shotType": "talking_head|broll|product|screen|graphic|unknown",
+    "mainShot": "brief factual description of the visible main full-frame shot, or empty if absent",
+    "overlay": "brief factual description of visible overlay text/graphic/cutaway, or empty if absent",
+    "confidence": 0-1
+  }],
   "motionEnergy": "low|medium|high|unknown",
   "captionTreatment": "none|minimal|clean|bold|word_highlight|boxed|kinetic|unknown",
   "titleTreatment": "none|minimal|top_card|centered|large_kinetic|lower_third|editorial_serif|unknown",
@@ -592,13 +610,13 @@ Also return "visualStyleProfile" describing only the visible editing/design gram
     "confidence": 0-1
   }]
 }
-For captionTreatment, use these visual definitions: "boxed" means caption words sit on a visible solid or translucent filled panel; "clean" means plain text without a panel; "word_highlight" means one spoken word is singled out with a distinct color or shape; "bold" means consistently heavy caption text without a panel; "kinetic" means the words visibly change position or scale. Choose the treatment repeated most consistently across the sampled frames. A one-off title card is not the caption treatment. If the frames do not show enough captions, use "unknown". For titleTreatment, use "editorial_serif" when the reference repeatedly uses a high-contrast serif display face for its main titles, even if captions use sans-serif; reserve "minimal" for restrained sans-serif titles.
-For fontFamily choose only from: Inter, Anton, Montserrat, Poppins, DM Sans, Playfair Display, Cormorant Garamond, Rajdhani, JetBrains Mono, Oswald, Bebas Neue. Describe the closest visual match, not a claimed exact font identification. Measure x/y as the text block's center in frame percentages (origin top-left); use null when it is not visible. Color values must be sampled visually and may be null. sceneDirections must correspond to labeled samples, be chronological, and contain at most 17 entries. motionCues should summarize at most 12 recurring or clearly changing elements across adjacent labeled samples; use the first/last observed sample times, not invented precision. For from/to, report only a visible position/scale change, otherwise null. Infer animation type only when the sampled sequence supports it; a still alone is not proof. transitionAfter may only name a transition when adjacent samples show evidence; otherwise use unknown. Keep low-confidence items out. Do not infer story content or transcribe text. Motifs may describe visible patterns such as social proof metrics, comment or DM cards, product or document cards, archive-photo layouts, split-screen comparisons, large two-tone headlines, speaker cutouts, or phone frames. Do not claim to see sound effects from still frames.` : ''}
+For referenceEditMap, return one entry for each labeled sample in chronological order. Describe only what is visible at that sampled instant: separate the primary full-frame shot from any overlaid text, graphic, picture-in-picture, or cutaway. Use an empty string when a layer is not visible; do not infer continuity between samples or invent exact cut boundaries. This map is approximate sample evidence, not a frame-accurate edit decision list. For captionTreatment, use these visual definitions: "boxed" means caption words sit on a visible solid or translucent filled panel; "clean" means plain text without a panel; "word_highlight" means one spoken word is singled out with a distinct color or shape; "bold" means consistently heavy caption text without a panel; "kinetic" means the words visibly change position or scale. Choose the treatment repeated most consistently across the sampled frames. A one-off title card is not the caption treatment. If the frames do not show enough captions, use "unknown". For titleTreatment, use "editorial_serif" when the reference repeatedly uses a high-contrast serif display face for its main titles, even if captions use sans-serif; reserve "minimal" for restrained sans-serif titles.
+For fontFamily choose only from: Inter, Anton, Montserrat, Poppins, DM Sans, Playfair Display, Cormorant Garamond, Rajdhani, JetBrains Mono, Oswald, Bebas Neue. Describe the closest visual match, not a claimed exact font identification. Measure x/y as the text block's center in frame percentages (origin top-left); use null when it is not visible. Color values must be sampled visually and may be null. referenceEditMap, sceneDirections, and motionCues must correspond to labeled samples; sceneDirections may contain at most 25 entries. motionCues should summarize at most 12 recurring or clearly changing elements across adjacent labeled samples; use the first/last observed sample times, not invented precision. For from/to, report only a visible position/scale change, otherwise null. Infer animation type only when the sampled sequence supports it; a still alone is not proof. transitionAfter may only name a transition when adjacent samples show evidence; otherwise use unknown. Keep low-confidence items out. Do not infer story content or transcribe text. Motifs may describe visible patterns such as social proof metrics, comment or DM cards, product or document cards, archive-photo layouts, split-screen comparisons, large two-tone headlines, speaker cutouts, or phone frames. Do not claim to see sound effects from still frames.` : ''}
 Return ONLY the JSON object, no explanation.`;
 
             const request = {
                 model: visionModel,
-                max_tokens: styleReference ? 3600 : 400,
+                max_tokens: styleReference ? 4600 : 400,
                 temperature: 0,
                 response_format: { type: 'json_object' },
                 messages: [

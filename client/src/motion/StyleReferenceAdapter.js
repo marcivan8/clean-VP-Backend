@@ -109,6 +109,16 @@ export function buildStyleReferencePlan(raw) {
             confidence,
         };
     }).filter(Boolean);
+    const referenceEditMap = Array.isArray(raw.referenceEditMap) ? raw.referenceEditMap.slice(0, 25).map(item => {
+        if (!item || typeof item !== 'object') return null;
+        const time = bounded(item.time, 0, referenceDuration || 24 * 60 * 60);
+        const confidence = bounded(item.confidence, 0, 1);
+        const shotType = validEnum(item.shotType, new Set(['talking_head', 'broll', 'product', 'screen', 'graphic', 'unknown']));
+        const mainShot = String(item.mainShot || '').trim().slice(0, 140);
+        const overlay = String(item.overlay || '').trim().slice(0, 140);
+        if (time === null || confidence === null || confidence < 0.4 || (!mainShot && !overlay)) return null;
+        return { time, shotType: shotType || 'unknown', mainShot: mainShot || null, overlay: overlay || null, confidence };
+    }).filter(Boolean) : [];
     const evidenceCount = [motionEnergy, captionTreatment, titleTreatment, graphicsDensity, transitionPacing, visualTone]
         .filter(Boolean).length + (colors.length ? 1 : 0) + (motifs.length ? 1 : 0)
         + (titleStyle ? 1 : 0) + (captionStyle ? 1 : 0) + (transitionTypes.length ? 1 : 0)
@@ -183,6 +193,7 @@ export function buildStyleReferencePlan(raw) {
         transitionTypes,
         sceneDirections,
         motionCues,
+        referenceEditMap,
         evidence: {
             mediaKind: raw.mediaKind || 'unknown',
             sampleCount: Number.isFinite(Number(raw.sampleCount)) ? Number(raw.sampleCount) : null,

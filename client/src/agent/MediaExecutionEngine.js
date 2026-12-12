@@ -88,21 +88,31 @@ async function styleReferenceProfileFor(state, visualProfiles = [], signal) {
     // profile explicitly.
     const references = (state?.assets || []).filter(isReferenceAsset).reverse();
     const ids = new Set(references.map(asset => String(asset.id)));
+    const reference = references.find(asset => asset?.id);
+    const attachAudioSummary = profile => ({
+        ...(profile || {}),
+        ...(reference?.referenceAudioSummary ? { referenceAudioSummary: String(reference.referenceAudioSummary).slice(0, 1800) } : {}),
+    });
     const cached = visualProfiles.find(profile =>
         profile?.isReference && ids.has(String(profile.assetId)) && profile?.visualStyleProfile
-        && Number(profile.visualStyleProfile.profileVersion) >= 4
+        && Number(profile.visualStyleProfile.profileVersion) >= 5
     )?.visualStyleProfile;
-    if (cached) return cached;
-    const localProfile = references.find(asset => Number(asset?.visualStyleProfile?.profileVersion) >= 4)?.visualStyleProfile;
-    if (localProfile) return localProfile;
-    const reference = references.find(asset => asset?.id);
+    if (cached && reference?.referenceAudioSummary) return attachAudioSummary(cached);
+    const localProfile = reference?.visualStyleProfile?.profileVersion >= 5 ? reference.visualStyleProfile : null;
+    if (localProfile && reference?.referenceAudioSummary) return attachAudioSummary(localProfile);
     if (!reference) return null;
     try {
-        return await getReferenceStyleProfile(reference.id, signal);
+        const analysis = await getReferenceStyleProfile(reference.id, signal);
+        if (!analysis) return localProfile || cached || null;
+        const profile = analysis.profile || localProfile || cached || {};
+        return {
+            ...profile,
+            ...(analysis.referenceAudioSummary ? { referenceAudioSummary: analysis.referenceAudioSummary } : {}),
+        };
     } catch (err) {
         if (signal?.aborted) throw err;
         console.warn('[reference-style] analysis unavailable; using the selected editing style:', err.message);
-        return null;
+        return (localProfile || cached) ? attachAudioSummary(localProfile || cached) : null;
     }
 }
 
