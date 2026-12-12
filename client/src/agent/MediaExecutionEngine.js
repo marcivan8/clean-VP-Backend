@@ -150,7 +150,10 @@ const TIMEOUTS = {
     STORE_ACTION:  5000,
     API_CALL:      360000,  // 6 min for the initial API request/response
     FILLER_ANALYSIS: 10 * 60 * 1000,
-    FILLER_EXECUTION: 11 * 60 * 1000,
+    // Match JobStateMachine's 13-minute execution ceiling. The 10-minute
+    // filler poll is only one part of a multi-step cleanup; pause and frame
+    // refinement must still have time to apply and verify the resulting edit.
+    FILLER_EXECUTION: 13 * 60 * 1000,
     FFMPEG_JOB:    300000,
     VERIFICATION:  10000
 };

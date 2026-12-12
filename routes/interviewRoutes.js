@@ -2792,14 +2792,18 @@ router.post('/classify-pauses', ...authAndGate, async (req, res) => {
     if (!Array.isArray(pauses) || pauses.length === 0) {
         return res.status(400).json({ error: 'pauses array is required' });
     }
-    if (!isAIConfigured()) {
+    if (!isAIConfigured({ provider: 'openai' })) {
         const decisions = classifyPausesHeuristically(pauses);
-        console.log(`[interviewRoutes] classify-pauses: AI not configured — classified ${pauses.length} pause(s) via heuristics`);
+        console.log(`[interviewRoutes] classify-pauses: OpenAI not configured — classified ${pauses.length} pause(s) via heuristics`);
         return res.json({ decisions, fallback: true, source: 'heuristics' });
     }
 
     try {
-        const openai = getAIClient({ timeout: 20_000 });
+        const openai = getAIClient({ provider: 'openai', capability: 'chat', timeout: 20_000, maxRetries: 0 });
+        if (!openai) {
+            const decisions = classifyPausesHeuristically(pauses);
+            return res.json({ decisions, fallback: true, source: 'heuristics' });
+        }
 
         // Compact per-pause objects — cap context length to keep the prompt small
         const compact = pauses.slice(0, 120).map(p => ({
@@ -2809,9 +2813,8 @@ router.post('/classify-pauses', ...authAndGate, async (req, res) => {
             after:  String(p.after  || '').slice(0, 140),
         }));
 
-        const provider = resolveProvider({ capability: 'chat' });
         const requestParams = {
-            model: resolveModel('gpt-4o-mini', 'chat'),
+            model: resolveModel('gpt-4o-mini', { provider: 'openai', capability: 'chat' }),
             messages: [{
                 role: 'user',
                 content:
@@ -2833,85 +2836,49 @@ Pauses: ${JSON.stringify(compact)}`,
             }],
             temperature: 0.1,
             max_tokens: 1500,
+            response_format: { type: 'json_object' },
         };
-        if (provider !== 'groq' && !/gemma/i.test(requestParams.model)) {
-            requestParams.response_format = { type: 'json_object' };
-        }
 
         let completion;
         try {
-            completion = await openai.chat.completions.create(requestParams);
+            completion = await openai.chat.completions.create(requestParams, { timeout: 20_000, maxRetries: 0 });
         } catch (callErr) {
-            if (requestParams.response_format && (callErr.status === 400 || /validate json/i.test(callErr.message))) {
-                console.warn('[interviewRoutes] classify-pauses: JSON mode rejected by model, retrying without response_format');
+            if (callErr.status === 400 || /json|response format/i.test(callErr.message || '')) {
+                console.warn('[interviewRoutes] classify-pauses: OpenAI rejected JSON mode; retrying once without response_format');
                 const noFormatParams = { ...requestParams };
                 delete noFormatParams.response_format;
                 try {
-                    completion = await openai.chat.completions.create(noFormatParams);
+                    completion = await openai.chat.completions.create(noFormatParams, { timeout: 20_000, maxRetries: 0 });
                 } catch (retryErr) {
-                    console.warn('[interviewRoutes] classify-pauses: retry without response_format failed:', retryErr.message);
-                }
-            }
-            if (!completion && isAIConfigured({ provider: 'gemini' })) {
-                try {
-                    const geminiAi = getAIClient({ provider: 'gemini', capability: 'chat' });
-                    if (geminiAi) {
-                        console.warn('[interviewRoutes] classify-pauses: Groq/primary failed, failing over to Gemini...');
-                        const geminiPayload = {
-                            model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-                            messages: requestParams.messages,
-                            response_format: { type: 'json_object' },
-                            temperature: 0.1,
-                            max_tokens: 1500,
-                        };
-                        completion = await createGeminiChatCompletionWithFailover(geminiAi, geminiPayload);
-                    }
-                } catch (gErr) {
-                    console.warn('[interviewRoutes] classify-pauses: Gemini failover failed:', gErr.message);
+                    console.warn('[interviewRoutes] classify-pauses: OpenAI retry without JSON mode failed:', retryErr.message);
                 }
             }
             if (!completion) throw callErr;
         }
 
-        let decisions = [];
-        let raw = completion?.choices?.[0]?.message?.content || '';
-        let parsed = repairAndParseJSON(raw);
-        let payload = parsed?.data ?? parsed;
-        if ((!payload || parsed?.error) && isAIConfigured({ provider: 'gemini' })) {
-            try {
-                const geminiAi = getAIClient({ provider: 'gemini', capability: 'chat' });
-                if (geminiAi) {
-                    console.warn('[interviewRoutes] classify-pauses: output unparseable, failing over to Gemini...');
-                    const geminiPayload = {
-                        model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-                        messages: requestParams.messages,
-                        response_format: { type: 'json_object' },
-                        temperature: 0.1,
-                        max_tokens: 1500,
-                    };
-                    const geminiCompletion = await createGeminiChatCompletionWithFailover(geminiAi, geminiPayload);
-                    raw = geminiCompletion?.choices?.[0]?.message?.content || '';
-                    parsed = repairAndParseJSON(raw);
-                    payload = parsed?.data ?? parsed;
-                }
-            } catch (gErr) {
-                console.warn('[interviewRoutes] classify-pauses: Gemini parse failover failed:', gErr.message);
-            }
-        }
+        const raw = completion?.choices?.[0]?.message?.content || '';
+        const parsed = repairAndParseJSON(raw);
+        const payload = parsed?.data ?? parsed;
         if (!payload || parsed?.error) {
             console.warn(`[interviewRoutes] classify-pauses: parse failure — falling back to heuristics`);
-            decisions = classifyPausesHeuristically(pauses);
+            const decisions = classifyPausesHeuristically(pauses);
             return res.json({ decisions, fallback: true, source: 'heuristics' });
         }
         const dArray = payload.d || payload.decisions || (Array.isArray(payload) ? payload : []);
-        decisions = dArray.map(d => ({
-            i:      d.i,
-            action: ['cut', 'keep', 'shorten'].includes(d.a || d.action) ? (d.a || d.action) : 'keep',
-        }));
+        const parsedDecisions = new Map(dArray.filter(d => Number.isInteger(Number(d?.i))).map(d => [Number(d.i), d]));
+        const heuristics = new Map(classifyPausesHeuristically(pauses).map(d => [Number(d.i), d.action]));
+        const decisions = pauses.map(pause => {
+            const result = parsedDecisions.get(Number(pause.i));
+            const action = result?.a || result?.action;
+            return {
+                i: pause.i,
+                action: ['cut', 'keep', 'shorten'].includes(action) ? action : (heuristics.get(Number(pause.i)) || 'keep'),
+            };
+        });
 
         const counts = { cut: 0, keep: 0, shorten: 0 };
         decisions.forEach(d => { counts[d.action] = (counts[d.action] || 0) + 1; });
-        console.log(`[interviewRoutes] classify-pauses: ${pauses.length} pauses → ${counts.cut || 0} cut / ${counts.keep || 0} keep / ${counts.shorten || 0} shorten`);
+        console.log(`[interviewRoutes] classify-pauses: OpenAI classified ${pauses.length} pauses → ${counts.cut || 0} cut / ${counts.keep || 0} keep / ${counts.shorten || 0} shorten`);
 
         res.json({ decisions, fallback: false });
     } catch (err) {
