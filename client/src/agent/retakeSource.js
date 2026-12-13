@@ -19,20 +19,38 @@ function mainVideoTrack(tracks) {
 /** The asset the retake pass should work on. */
 export function pickRetakeAsset(store, { assetId = null, filePath = null } = {}) {
     const assets = store.assets || [];
+    const clips = mainVideoTrack(store.tracks)?.clips || [];
+    const timelineAssetIds = new Set(clips.map(c => c.assetId).filter(Boolean));
+
+    // An explicit target is authoritative, even if it is not currently on the
+    // timeline. Callers that supply one are asking for that exact source.
     if (assetId) return assets.find(a => a.id === assetId) || null;
+
     const base = basename(filePath);
     if (base) {
         const hit = assets.find(a => {
             const names = [basename(a.gcsPath), basename(a.name), basename(a.path)].filter(Boolean);
             return names.some(n => n === base || stripStamp(n) === stripStamp(base));
         });
-        if (hit) return hit;
+        // After Auto builds a montage, `$uploaded_file` can still resolve to
+        // the original upload, while the montage contains clips from other
+        // source assets. Applying source-time cuts to an asset absent from the
+        // timeline cannot change anything. Keep the filename match only when
+        // its asset is actually represented in the main track.
+        if (hit && timelineAssetIds.has(hit.id)) return hit;
     }
-    // Most-used asset on the main track (the primary recording).
+
+    // Implicit Auto cleanup follows the source asset used most on the main
+    // track, preferring one with its own source-time transcript. This keeps
+    // retake detection aligned with clips the montage actually placed and
+    // avoids accidentally targeting reference-only or unused Media Bin items.
     const counts = {};
-    for (const c of mainVideoTrack(store.tracks)?.clips || []) if (c.assetId) counts[c.assetId] = (counts[c.assetId] || 0) + 1;
-    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0];
-    return assets.find(a => a.id === top) || null;
+    for (const c of clips) if (c.assetId) counts[c.assetId] = (counts[c.assetId] || 0) + 1;
+    const ranked = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    const placedAssets = ranked.map(([id]) => assets.find(a => a.id === id)).filter(Boolean);
+    return placedAssets.find(a => findTranscript(store, a))
+        || placedAssets[0]
+        || null;
 }
 
 /**
@@ -56,7 +74,19 @@ export function findTranscript(store, asset, firstKeys = [], lastKeys = []) {
  */
 export function resolveRetakeSource(store, opts = {}) {
     const asset = pickRetakeAsset(store, opts);
-    let words = findTranscript(store, asset, [basename(opts.filePath)], [basename(store.uploadedFilePath)]);
+    const requestedBase = basename(opts.filePath);
+    const assetNames = [basename(asset?.gcsPath), basename(asset?.name), basename(asset?.path)].filter(Boolean);
+    const requestedAssetMatches = !!requestedBase && assetNames.some(name =>
+        name === requestedBase || stripStamp(name) === stripStamp(requestedBase));
+    const uploadedBase = basename(store.uploadedFilePath);
+    const uploadedAssetMatches = !!uploadedBase && assetNames.some(name =>
+        name === uploadedBase || stripStamp(name) === stripStamp(uploadedBase));
+    let words = findTranscript(
+        store,
+        asset,
+        requestedAssetMatches ? [requestedBase] : [],
+        uploadedAssetMatches ? [uploadedBase] : [],
+    );
     if (!words) {
         // Captions are TIMELINE time; they equal source time only while the
         // video is one untouched clip starting at 0.
