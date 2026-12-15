@@ -1520,16 +1520,22 @@ export function polishShort(built, profile, opts = {}) {
         for (const t of tracks) {
             if (t.type !== 'video') continue;
             for (const c of t.clips) {
-                if (c.type && c.type !== 'video') continue;
+                // A video track can contain stills and normalized montage
+                // segments as well as raw `video` clips. Those are visual
+                // shots too; only skip explicitly non-visual entries.
+                const clipType = String(c.type || c.mediaType || '').toLowerCase();
+                if (clipType && !['video', 'image', 'segment', 'footage'].includes(clipType)) continue;
                 // Stacked two-speaker split (DuoSplit.js): this clip is hidden
                 // under two static halves, a move on it would never show.
                 if (c.duoSplit) continue;
                 const d = Number(c.duration) || 0;
                 // Floor at 0.3s for motion application
                 if (d < 0.3) continue;
-                const shortClipScale = d < 0.8 ? Math.max(0.35, d / 0.8) : 1;
-                // Baseline: subtle, smooth Ken Burns push-in across spoken clip (scale 1.0 -> 1.06)
-                const beats = [{ verb: 'push-in', at: 0, duration: d, energy: Math.max(0.3, look.cameraEnergy * 0.55) * shortClipScale }];
+                // Keep the push visible on the short montage segments Auto
+                // creates after cleanup. Scaling energy by segment duration
+                // made sub-second shots nearly static, while the motion engine
+                // already bounds each animation to its clip duration.
+                const beats = [{ verb: 'push-in', at: 0, duration: d, energy: Math.max(0.42, Math.min(0.9, look.cameraEnergy * 0.72)) }];
                 // Dynamic punch-in zoom on emphasis moments and cadence beats
                 for (const m of moments) {
                     const at = Number(m.timelineTime) - (Number(c.start) || 0);
@@ -1542,7 +1548,7 @@ export function polishShort(built, profile, opts = {}) {
                 if (animations.length) { c.animations = [...(c.animations || []).filter(a => a?.source !== COMPOSED), ...animations]; moved += 1; }
             }
         }
-        if (moved) applied.push(`camera moves (${punchesCount || moments.length} punch-in${(punchesCount || moments.length) === 1 ? '' : 's'})`);
+        if (moved) applied.push(`camera moves (${moved} shot${moved === 1 ? '' : 's'}, ${punchesCount} punch-in${punchesCount === 1 ? '' : 's'})`);
     }
 
     // Feed a full transcript storyboard through the same composed template

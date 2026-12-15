@@ -898,7 +898,19 @@ export class MediaExecutionEngine {
             const data = await res.json();
             const events = (Array.isArray(data?.plan) ? data.plan : [])
                 .filter(p => p && Number.isFinite(Number(p.timelineTime)))
-                .map(p => ({ eventType: p.eventType, timelineTime: Number(p.timelineTime) }));
+                // Keep the resolved motion data as well as the event time.
+                // Pro Finish uses the times for editorial planning, and must
+                // also apply the actual preset choices returned by the motion
+                // engine to their target clips.
+                .map(p => ({
+                    eventType: p.eventType,
+                    timelineTime: Number(p.timelineTime),
+                    ...(p.clipId ? { clipId: p.clipId } : {}),
+                    ...(p.trackId ? { trackId: p.trackId } : {}),
+                    ...(p.presetId ? { presetId: p.presetId } : {}),
+                    ...(p.secondaryPresetId ? { secondaryPresetId: p.secondaryPresetId } : {}),
+                    ...(Number.isFinite(Number(p.intensity)) ? { intensity: Number(p.intensity) } : {}),
+                }));
             // ok:true with count:0 is a real answer — this video has no
             // detected moments — and is NOT the same as a failure.
             this._lastEventFetch = { ok: true, reason: 'ok', count: events.length };
@@ -2927,6 +2939,34 @@ export class MediaExecutionEngine {
                     : (isReel ? reelLayers : undefined);
                 const polished = polishShort({ tracks: sourceTracks, duration: total, aspectRatio: st.aspectRatio },
                     profile, { words, events, plan, scenePlan, referenceStyleProfile, captionStyle, assets: st.assets || [], layers });
+                // The semantic-motion endpoint returns concrete preset IDs,
+                // but the original Pro Finish path kept only event timestamps
+                // for its local camera planner. Apply the resolved motion
+                // presets to the same live source clips after the designed
+                // finish is composed, so both motion systems are retained.
+                const semanticMotionPlan = selectAnimateMoments(events, total)
+                    .filter(item => item?.clipId && item?.presetId);
+                const semanticMotionClipIds = new Set();
+                for (const item of semanticMotionPlan) {
+                    const targetTrack = item.trackId
+                        ? polished.tracks.find(track => track.id === item.trackId)
+                        : null;
+                    const targets = targetTrack
+                        ? targetTrack.clips.filter(clip => clip.id === item.clipId)
+                        : polished.tracks.flatMap(track => track.clips || []).filter(clip => clip.id === item.clipId);
+                    const clip = targets[0];
+                    if (!clip || !(Number(clip.duration) > 0)) continue;
+                    const updates = applyPresetToClip(clip, item.presetId, {
+                        intensity: item.intensity,
+                        secondaryPresetId: item.secondaryPresetId,
+                        source: AUTO_ANIMATE,
+                        at: Math.max(0, Number(item.timelineTime) - (Number(clip.start) || 0)),
+                    });
+                    if (!Array.isArray(updates.animations) || updates.animations.length === (clip.animations || []).length) continue;
+                    clip.animations = updates.animations;
+                    semanticMotionClipIds.add(String(clip.id));
+                }
+                const semanticMotionLayers = semanticMotionClipIds.size;
                 st._saveHistory?.();
                 // Remove the previous finish layers, then write the changes clip by clip.
                 for (const t of (useTimelineStore.getState().tracks || [])) {
@@ -2968,6 +3008,23 @@ export class MediaExecutionEngine {
                         }
                     }
                 }
+                const hasCameraMotion = clip => (clip.animations || []).some(animation =>
+                    animation?.source === COMPOSED
+                    && (animation.keyframes || []).some(keyframe =>
+                        Object.keys(keyframe?.properties || {}).some(property => ['scale', 'scaleX', 'scaleY', 'x', 'y'].includes(property)),
+                    ),
+                );
+                const expectedCameraClipIds = new Set(polished.tracks
+                    .filter(track => track.type === 'video')
+                    .flatMap(track => track.clips || [])
+                    .filter(clip => origById.has(clip.id) && hasCameraMotion(clip))
+                    .map(clip => String(clip.id)));
+                const liveAfterFinish = useTimelineStore.getState();
+                const storedCameraClipIds = new Set((liveAfterFinish.tracks || [])
+                    .filter(track => track.type === 'video')
+                    .flatMap(track => track.clips || [])
+                    .filter(clip => expectedCameraClipIds.has(String(clip.id)) && hasCameraMotion(clip))
+                    .map(clip => String(clip.id)));
                 let brollNote = '';
                 let brollPlaced = 0;
                 let brollFailure = null;
@@ -3048,6 +3105,18 @@ export class MediaExecutionEngine {
                         ? ' Visual review was unavailable; the generated edit remains in place.'
                         : '';
                 const motionCraft = polished.quality?.motionCraft;
+                const motionEngineNote = semanticMotionLayers > 0
+                    ? ` Motion engine presets applied to ${semanticMotionLayers} clip${semanticMotionLayers === 1 ? '' : 's'}.`
+                    : semanticMotionPlan.length > 0
+                        ? ' Motion engine presets were planned but no eligible timeline clips remained to receive them.'
+                        : ' The motion engine found no eligible moments for preset animation.';
+                const cameraMotionNote = layers?.camera === true
+                    ? storedCameraClipIds.size > 0
+                        ? ` Camera movement stored on ${storedCameraClipIds.size} shot${storedCameraClipIds.size === 1 ? '' : 's'}.`
+                        : expectedCameraClipIds.size > 0
+                            ? ' Camera movement was composed but did not persist to the timeline clips.'
+                            : ' No eligible video shots received camera movement.'
+                    : '';
                 const motionCraftNote = motionCraft?.checked && motionCraft.scenes > 0
                     ? ` Motion craft checks: ${motionCraft.score}/100 across ${motionCraft.scenes} scene(s), ${motionCraft.findings?.length || 0} suggestion(s).`
                     : '';
@@ -3063,7 +3132,7 @@ export class MediaExecutionEngine {
                                 : '';
                 return {
                     action, success: true,
-                    message: `Finished for ${profile.label}: ${by}${polished.applied.join(', ')}${brollNote}${sfxNote}. One undo reverts it.${sceneNote}${motionCraftNote}${referenceStatusNote}${visualReviewNote}`,
+                    message: `Finished for ${profile.label}: ${by}${polished.applied.join(', ')}${brollNote}${sfxNote}. One undo reverts it.${sceneNote}${cameraMotionNote}${motionEngineNote}${motionCraftNote}${referenceStatusNote}${visualReviewNote}`,
                     details: {
                         applied: polished.applied,
                         platform,
@@ -3077,6 +3146,17 @@ export class MediaExecutionEngine {
                                 .map(([name]) => name),
                         },
                         techniques: usedTechniques,
+                        cameraMotion: {
+                            requested: layers?.camera === true,
+                            generated: expectedCameraClipIds.size,
+                            stored: storedCameraClipIds.size,
+                            status: storedCameraClipIds.size > 0 ? 'stored' : expectedCameraClipIds.size > 0 ? 'not_persisted' : 'no_eligible_shots',
+                        },
+                        motionEngine: {
+                            planned: semanticMotionPlan.length,
+                            applied: semanticMotionLayers,
+                            status: semanticMotionLayers > 0 ? 'applied' : semanticMotionPlan.length > 0 ? 'no_eligible_targets' : 'no_moments',
+                        },
                         quality: polished.quality || { checked: false, repairs: [], issues: [] },
                         visualReview,
                         referenceStyleAnalysis: {
