@@ -156,6 +156,10 @@ async function gcsRetry(fn, label, attempts = 5) {
 // transient GCS reset without handing the browser a truncated 206 response.
 // The response is capped to 8 MiB; clients can request the following range.
 const MAX_MEDIA_RANGE_BYTES = 8 * 1024 * 1024;
+// Transient GCS range reads can fail after metadata has succeeded. A fifth
+// bounded attempt gives short storage/network hiccups more time to recover
+// before the browser receives a failed media response.
+const MAX_RANGE_READ_ATTEMPTS = 5;
 
 function parseMediaRange(header, size) {
     const match = /^bytes=(\d*)-(\d*)$/.exec(String(header || '').trim());
@@ -188,9 +192,9 @@ function readGcsRange(file, start, end, gcsPath, attempt = 1) {
             if (bytes !== expected) {
                 const err = new Error(`Incomplete GCS range for ${gcsPath}: expected ${expected} bytes, received ${bytes}`);
                 err.code = 'ERR_GCS_INCOMPLETE_RANGE';
-                if (attempt < 4) {
+                if (attempt < MAX_RANGE_READ_ATTEMPTS) {
                     const delay = 250 * (2 ** (attempt - 1));
-                    console.warn(`[proxy/gcs-media] Range read attempt ${attempt}/4 incomplete for ${gcsPath}: ${bytes}/${expected} bytes — retrying in ${delay}ms`);
+                    console.warn(`[proxy/gcs-media] Range read attempt ${attempt}/${MAX_RANGE_READ_ATTEMPTS} incomplete for ${gcsPath}: ${bytes}/${expected} bytes — retrying in ${delay}ms`);
                     return setTimeout(() => readGcsRange(file, start, end, gcsPath, attempt + 1).then(resolve, reject), delay);
                 }
                 return reject(err);
@@ -199,9 +203,9 @@ function readGcsRange(file, start, end, gcsPath, attempt = 1) {
         });
         stream.on('error', err => {
             stream.destroy();
-            if (attempt >= 4) return reject(err);
+            if (attempt >= MAX_RANGE_READ_ATTEMPTS) return reject(err);
             const delay = 250 * (2 ** (attempt - 1));
-            console.warn(`[proxy/gcs-media] Range read attempt ${attempt}/4 failed for ${gcsPath}: ${err.message} — retrying in ${delay}ms`);
+            console.warn(`[proxy/gcs-media] Range read attempt ${attempt}/${MAX_RANGE_READ_ATTEMPTS} failed for ${gcsPath}: ${err.message} — retrying in ${delay}ms`);
             setTimeout(() => readGcsRange(file, start, end, gcsPath, attempt + 1).then(resolve, reject), delay);
         });
     });

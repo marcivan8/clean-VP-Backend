@@ -652,6 +652,12 @@ export class IntentParser {
         const applyTargets = this.tryApplyTargetRanges(prompt);
         if (applyTargets) return this.validateAndNormalize(applyTargets, prompt);
 
+        // A filename lookup is a read-only Media Bin search, not an edit or a
+        // frame scan. Resolve explicit name/filename requests locally so they
+        // remain reliable even if the intent provider is unavailable.
+        const assetNameSearch = this.tryUploadedAssetSearch(prompt);
+        if (assetNameSearch) return this.validateAndNormalize(assetNameSearch, prompt);
+
         const visualTargetSearch = this.tryVisualTargetSearch(prompt);
         if (visualTargetSearch) return this.validateAndNormalize(visualTargetSearch, prompt);
 
@@ -1342,14 +1348,20 @@ export class IntentParser {
         const text = String(prompt || '').trim();
         const lower = text.toLowerCase();
         const locatorPrefix = /^(?:please\s+)?(?:find|locate|show|identify|detect|search for)\b/i;
+        const explicitAssetTarget = /^(?:(?:please\s+)?(?:find|locate|show(?:\s+me)?|identify|detect|search(?:\s+the\s+media\s+bin\s+)?for)|(?:trouve|chercher|recherche|recherchez|montre(?:-moi)?|affiche|identifie))\s+(?:(?:the|a|an|any|all|which|what|le|la|les|un|une|des|quel|quelle|quels|quelles)\s+)?(?:(?:uploaded|media bin|project|téléchargé|importe|importé)\s+)?(?:assets?|files?|clips?|videos?|footage|images?|photos?|fichiers?|clips?|vidéos?|images?|photos?)\s+(?:(?:that|which|qui|que)\s+)?(?:contains?|contain|shows?|show|has|have|features?|featuring|with|of|contient|contiennent|montre|montrant|présente|présentant|avec|de)\s+(.+?)\s*[?.!]*$/i;
+        const mediaBinTarget = /^(?:please\s+)?(?:search|look)\s+(?:the\s+)?media\s+bin\s+for\s+(.+?)\s*[?.!]*$|^(?:cherche|recherche|recherchez|trouve)\s+(?:dans\s+)?(?:le\s+)?(?:media\s+bin|bac\s+media)\s+(?:pour|le|la)?\s*(.+?)\s*[?.!]*$/i;
         const whenPattern = /^(?:when|where)\s+(?:does|do|is|are)\s+(.+?)\s+(?:appear|visible|shown|on screen|in frame)\b/i;
         const actionTargetPattern = /\b(?:part|parts|moment|moments|scene|scenes|time|times)\s+(?:where|when)\s+(.+?)\s+(?:appears?|is visible|shows? up|is on screen)\b/i;
         const whenMatch = lower.match(whenPattern);
         const actionMatch = lower.match(actionTargetPattern);
-        if (!locatorPrefix.test(text) && !whenMatch && !actionMatch) return null;
+        const assetMatch = text.match(explicitAssetTarget);
+        const mediaBinMatch = text.match(mediaBinTarget);
+        if (!locatorPrefix.test(text) && !whenMatch && !actionMatch && !assetMatch && !mediaBinMatch) return null;
 
-        let query = whenMatch?.[1] || actionMatch?.[1] || text.replace(locatorPrefix, '');
+        let query = assetMatch?.[1] || mediaBinMatch?.[1] || mediaBinMatch?.[2] || whenMatch?.[1] || actionMatch?.[1] || text.replace(locatorPrefix, '');
         query = query
+            .replace(/^(?:(?:me|which|what)\s+)?(?:(?:the|a|an|uploaded|media bin|project)\s+)*(?:assets?|files?|clips?|videos?|footage|images?|photos?)\s+(?:where|when|that|which)\s+/i, '')
+            .replace(/^(?:the|a|an|uploaded|media bin|project)\s+/i, '')
             .replace(/^(?:all|every|each)\s+(?:(?:time|moment|scene|frame|instance)s?\s+(?:where|when)\s+)?/i, '')
             .replace(/^(?:the\s+)?(?:moments?|times?|scenes?|frames?|instances?)\s+(?:where|when)\s+/i, '')
             .replace(/^(?:a|an|the)\s+/i, '')
@@ -1360,9 +1372,33 @@ export class IntentParser {
 
         const timeline = ContextGenerator.getTimelineContext();
         const active = timeline.clips.find(c => c.id === timeline.activeClipId);
+        const explicitlyScopedToActiveAsset = /\b(?:this|that|selected|current)\s+(?:video\s+)?(?:clip|asset)\b/i.test(text);
         return {
             intent: 'edit', operation: 'locate_visual_targets',
-            constraints: { query, ...(active?.assetId ? { asset_id: active.assetId } : {}) },
+            constraints: { query, ...(explicitlyScopedToActiveAsset && active?.assetId ? { asset_id: active.assetId } : {}) },
+            confidence: 'HIGH', missingParameters: [],
+        };
+    }
+
+    static tryUploadedAssetSearch(prompt) {
+        const text = String(prompt || '').trim();
+        const patterns = [
+            /^(?:please\s+)?(?:find|search\s+for|locate|show(?:\s+me)?|identify)\s+(?:(?:the|an?|all|any)\s+)?(?:uploaded\s+)?(?:media\s+)?(?:assets?|files?|clips?|videos?|images?|photos?)\s+(?:named|called|with\s+(?:the\s+)?(?:file\s+)?name|whose\s+(?:file\s+)?name\s+is)\s+(.+?)\s*[?.!]*$/i,
+            /^(?:which|what)\s+(?:uploaded\s+)?(?:media\s+)?(?:assets?|files?|clips?|videos?|images?|photos?)\s+(?:is|are)\s+(?:named|called)\s+(.+?)\s*[?.!]*$/i,
+            /^(?:trouve|cherche|recherche|recherchez|affiche|identifie)\s+(?:(?:le|la|les|un|une|des)\s+)?(?:fichier|asset|clip|vidéo|image|photo)s?\s+(?:nommé|nommée|nommés|nommées|appelé|appelée|appelés|appelées)\s+(.+?)\s*[?.!]*$/i,
+            /^(?:search|look)\s+(?:the\s+)?(?:media\s+bin|uploaded\s+assets?|project\s+assets?)\s+by\s+name\s+(?:for\s+)?(.+?)\s*[?.!]*$/i,
+        ];
+        let query = '';
+        for (const pattern of patterns) {
+            const match = text.match(pattern);
+            if (match?.[1]) { query = match[1].trim(); break; }
+        }
+        if (!query) return null;
+        query = query.replace(/^["'`]+|["'`]+$/g, '').trim();
+        if (query.length < 2) return null;
+        return {
+            intent: 'edit', operation: 'search_uploaded_assets',
+            constraints: { query },
             confidence: 'HIGH', missingParameters: [],
         };
     }

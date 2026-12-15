@@ -55,7 +55,7 @@ import { applyPresetToClip, AUTO_ANIMATE } from '../motion/ClipAdapter.js';
 // R92 — motion written by the AI (with a rules fallback)
 import { composeMotion, planMotionFromBrief, COMPOSED } from '../motion/MotionComposer.js';
 import { normalizeMatte } from '../motion/MatteSettings.js';
-import { sfxLevel, sfxVolume, collectSfxCues, mergeSfxCues, SFX_QUERIES } from './sfxCues.js'; // R92 round A
+import { sfxLevel, sfxVolume, collectSfxCues, collectSceneSfxCues, mergeSfxCues, isSfxCueTooClose, sfxKindForEvent, SFX_QUERIES } from './sfxCues.js'; // R92 round A
 import { buildStickerPlacement } from '../motion/StickerLibraryAdapter.js'; // R97
 import { pickMotionTargets, layersForPrompt, scriptFor } from './composeMotionTargets.js';
 import { selectAnimateMoments, sfxPlayableUrl, countMoments, CLUSTER_S } from './animateMoments.js';
@@ -1092,6 +1092,49 @@ export class MediaExecutionEngine {
     }
 
     /**
+     * Resolve context-aware SFX from the same semantic timeline planner used
+     * by automatic animation. This keeps sound choices grounded in captions,
+     * audio peaks, pauses and the selected editing style instead of only
+     * sounding transitions and graphic entrances.
+     */
+    async _fetchSemanticSfxCues(store, signal = null, skillGuidance = '') {
+        const state = store || useTimelineStore.getState();
+        const tracks = this._tracksWithDerivedAudioPeaks(state);
+        const words = (state.captions || [])
+            .map(w => ({ word: String(w?.word ?? w?.text ?? w?.content ?? ''), start: Number(w?.start), end: Number(w?.end) }))
+            .filter(w => Number.isFinite(w.start) && Number.isFinite(w.end));
+        try {
+            const res = await authFetch('/api/audio/animate-automatically', {
+                method: 'POST',
+                body: JSON.stringify({
+                    projectState: { tracks, words },
+                    projectId: state.projectId || null,
+                    editingStyle: state.editingStyle || null,
+                    skillGuidance: String(skillGuidance || '').slice(0, 4000),
+                }),
+                ...(signal ? { signal } : {}),
+            });
+            if (signal?.aborted) throw new DOMException('SFX planning cancelled', 'AbortError');
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || `SFX planner returned ${res.status}`);
+            return (Array.isArray(data.plan) ? data.plan : [])
+                .map(item => {
+                    const kind = sfxKindForEvent(item?.eventType);
+                    const assets = (Array.isArray(item?.sfx) ? item.sfx : []).filter(asset => sfxPlayableUrl(asset));
+                    const t = Number(item?.timelineTime);
+                    return kind && Number.isFinite(t) && assets.length
+                        ? { t: Math.max(0, t - (kind === 'riser' || kind === 'whoosh' ? 0.18 : 0)), kind, sourceId: item.clipId || item.eventType, assets }
+                        : null;
+                })
+                .filter(Boolean);
+        } catch (err) {
+            if (signal?.aborted || err?.name === 'AbortError') throw err;
+            console.warn('[sfx] semantic cue planning failed; using timeline cues:', err.message);
+            return [];
+        }
+    }
+
+    /**
      * R92: place sound effects on cues. Clips are tagged `sfxCue` so a re-run
      * replaces them instead of stacking. Call inside a history step.
      * @returns {Promise<{placed:number, missing:string[]}>}
@@ -1106,14 +1149,15 @@ export class MediaExecutionEngine {
         const old = (useTimelineStore.getState().tracks || []).find(t => t.id === trackId)?.clips || [];
         old.filter(c => c.sfxCue).forEach(c => useTimelineStore.getState().removeClip(trackId, c.id, { skipHistory: true }));
         let placed = 0;
-        let lastPlacedTime = -Infinity;
         let lastPlacedAssetId = null;
         // Rotates through each kind's candidate pool intelligently, avoiding identical
         // back-to-back assets and spacing sound effects so dialogue stays intelligible.
         const kindOccurrence = {};
         for (const cue of cues) {
-            if (cue.t - lastPlacedTime < 1.0) continue;
-            const candidates = await this._fetchSfxCandidates(cue.query || SFX_QUERIES[cue.kind] || cue.kind, cache);
+            if (isSfxCueTooClose(useTimelineStore.getState().tracks || [], cue.t, 0.9)) continue;
+            const candidates = (Array.isArray(cue.assets) && cue.assets.length
+                ? cue.assets.filter(asset => sfxPlayableUrl(asset))
+                : await this._fetchSfxCandidates(cue.query || SFX_QUERIES[cue.kind] || cue.kind, cache));
             if (!candidates.length) { missing.add(cue.kind); continue; }
 
             let asset = null;
@@ -1129,7 +1173,6 @@ export class MediaExecutionEngine {
             const url = sfxPlayableUrl(asset);
             if (!asset || !url) { missing.add(cue.kind); continue; }
             lastPlacedAssetId = asset.id || asset._id || null;
-            lastPlacedTime = cue.t;
             useTimelineStore.getState().addClip(trackId, {
                 id: `sfx-${cue.kind}-${Math.round(cue.t * 1000)}-${placed}-${Date.now()}`,
                 type: 'audio',
@@ -2530,11 +2573,17 @@ export class MediaExecutionEngine {
                     const autoSfxTimes = (afterMotion || []).filter(track => track.type === 'audio')
                         .flatMap(track => (track.clips || []).filter(clip => clip.autoAnimate).map(clip => Number(clip.start) || 0));
                     // 7. R92: sound effects on what the recipe placed (whoosh on
-                    // transitions, pop on number pops), level from the style.
+                    // transitions, pop on number pops), plus semantic cues from
+                    // captions, pauses and audio peaks, level from the style.
                     const lvl = sfxLevel(useTimelineStore.getState().editingStyle, recipe.id);
                     if (lvl !== 'none') {
-                        const cues = collectSfxCues(afterMotion, { level: lvl })
-                            .filter(cue => !autoSfxTimes.some(at => Math.abs(at - cue.t) < 0.8));
+                        const liveAfterMotion = useTimelineStore.getState();
+                        const semanticCues = await this._fetchSemanticSfxCues(liveAfterMotion, job?.signal);
+                        const cues = mergeSfxCues(
+                            semanticCues,
+                            collectSceneSfxCues(afterMotion, (liveAfterMotion.assets || []).filter(asset => !isReferenceAsset(asset)), { level: lvl }),
+                            collectSfxCues(afterMotion, { level: lvl }),
+                        ).filter(cue => !autoSfxTimes.some(at => Math.abs(at - cue.t) < 0.8));
                         if (cues.length > 0) {
                             const sfx = await this._placeSfxCues(cues, lvl);
                             if (sfx.placed > 0) done.push(`${sfx.placed} sound effect(s)${lvl === 'subtle' ? ' (soft)' : ''}`);
@@ -2573,18 +2622,23 @@ export class MediaExecutionEngine {
                 if (level === 'none') {
                     return { action, success: true, message: 'This editing style is kept calm, so no sound effects were added. Pick another style or add one by name, for example "add a whoosh".' };
                 }
-                const cues = collectSfxCues(st.tracks, { level });
+                const semanticCues = await this._fetchSemanticSfxCues(st, job?.signal, args.skillGuidance);
+                const cues = mergeSfxCues(
+                    semanticCues,
+                    collectSceneSfxCues(st.tracks, (st.assets || []).filter(asset => !isReferenceAsset(asset)), { level }),
+                    collectSfxCues(st.tracks, { level }),
+                );
                 if (cues.length === 0) {
-                    return { action, success: false, message: 'There is nothing to sound yet: no transitions, number pops, templates or stickers. Add some, or say "add a whoosh" to place one at the playhead.' };
+                    return { action, success: false, message: 'I could not find a clear sound cue in the current edit. Add transitions or animated graphics, or add captions, audio analysis or scene descriptions so I can identify meaningful moments.' };
                 }
-                // The track first (addTrack records its own step), then ONE step for the sounds.
+                // Ensure the track without a history entry, then save one undo step for the sounds.
                 this._ensureSfxTrack();
                 useTimelineStore.getState()._saveHistory?.();
                 const { placed, missing } = await this._placeSfxCues(cues, level);
-                if (placed === 0) return { action, success: false, message: 'No matching sounds were found in the library.' };
+                if (placed === 0) return { action, success: false, message: 'No matching sounds were found, or existing SFX already cover those moments.' };
                 const soft = level === 'subtle' ? ' Kept soft for this style.' : '';
                 const miss = missing.length ? ` No sound found for: ${missing.join(', ')}.` : '';
-                return { action, success: true, message: `Added ${placed} sound effect(s) on the transitions and pops.${soft}${miss} One undo removes them.` };
+                return { action, success: true, message: `Added ${placed} sound effect(s) to meaningful moments and visual changes.${soft}${miss} One undo removes them.` };
             }
 
             // ── R92: one named sound at the playhead ("add a whoosh") ──────────
@@ -3442,7 +3496,9 @@ export class MediaExecutionEngine {
                         // TaxonomyService, so index 0 is the best match.
                         const topSfx = item.sfx?.[0];
                         const sfxUrl = sfxPlayableUrl(topSfx);
-                        if (aaSfxLevel !== 'none' && topSfx && sfxUrl && Number(item.timelineTime) - lastSfxAt > CLUSTER_S) {
+                        if (aaSfxLevel !== 'none' && topSfx && sfxUrl
+                            && Number(item.timelineTime) - lastSfxAt > CLUSTER_S
+                            && !isSfxCueTooClose(useTimelineStore.getState().tracks || [], item.timelineTime, 0.9)) {
                             lastSfxAt = Number(item.timelineTime);
                             const live = useTimelineStore.getState();
                             if (!sfxTrackId) {
@@ -3460,7 +3516,7 @@ export class MediaExecutionEngine {
                                     sourceUrl:   sfxUrl,
                                     assetId:     topSfx.id || null,
                                     start:       Math.max(0, item.timelineTime),
-                                    duration:    Number(topSfx.duration) > 0 ? Number(topSfx.duration) : 1,
+                                    duration:    Number(topSfx.duration) > 0 ? Math.min(3, Number(topSfx.duration)) : 1,
                                     volume:      sfxVolume(topSfx.recommended_volume, aaSfxLevel),
                                     isSFX:       true,
                                     // Marks it as this command's own, so a re-run
@@ -3588,6 +3644,7 @@ export class MediaExecutionEngine {
             case 'resume_failed_job': // R131
             case 'create_video_from_script': // R132
             case 'create_video_from_assets':
+            case 'searchUploadedAssets':
             case 'locateVisualTargets':
             case 'applyTargetRanges':
             case 'longFormEdit': {
@@ -5334,13 +5391,24 @@ export class MediaExecutionEngine {
             if (resolvedPayload.scope === 'range') {
                 const a = Number(resolvedPayload.rangeStart), b = Number(resolvedPayload.rangeEnd);
                 if (Number.isFinite(a) && Number.isFinite(b) && b > a) replaceRange = [a, b];
-            } else if (resolvedPayload.scope === 'clip' && resolvedPayload.clipId) {
-                const main = (store.tracks || []).find(t => t.type === 'video');
-                const clip = main?.clips?.find(c => c.id === resolvedPayload.clipId);
-                if (clip) replaceRange = [Number(clip.start) || 0, (Number(clip.start) || 0) + (Number(clip.duration) || 0)];
+            } else if (resolvedPayload.scope === 'clip') {
+                const mainTrackId = getMainVideoTrackId(store.tracks);
+                const main = (store.tracks || []).find(t => t.id === mainTrackId && t.type === 'video');
+                const clip = main?.clips?.find(c => c.id === resolvedPayload.clipId && c.type !== 'image' && c.type !== 'audio');
+                const start = Number(clip?.start);
+                const duration = Number(clip?.duration);
+                if (!clip || !Number.isFinite(start) || !Number.isFinite(duration) || duration <= 0) {
+                    return {
+                        engine: 'api', success: false, endpoint,
+                        error: 'I could not find that selected clip on the main video track. No captions were changed.',
+                    };
+                }
+                const normalizedStart = Math.max(0, start);
+                replaceRange = [normalizedStart, normalizedStart + duration];
             }
             if (replaceRange) {
-                const main = (store.tracks || []).find(t => t.type === 'video');
+                const mainTrackId = getMainVideoTrackId(store.tracks);
+                const main = (store.tracks || []).find(t => t.id === mainTrackId && t.type === 'video');
                 const scopedClips = (main?.clips || []).filter(c =>
                     (Number(c.start) || 0) < replaceRange[1] && (Number(c.start) || 0) + (Number(c.duration) || 0) > replaceRange[0]
                 );
@@ -5349,6 +5417,12 @@ export class MediaExecutionEngine {
                     return path ? path.split(/[\\/]/).pop() : null;
                 }).filter(Boolean));
                 sources = sources.filter(s => sourceKeys.has(s.key));
+            }
+            if (resolvedPayload.scope === 'clip' && sources.length === 0) {
+                return {
+                    engine: 'api', success: false, endpoint,
+                    error: 'I could not find source media for the selected clip. No captions were changed.',
+                };
             }
             if (sources.length > 0) {
                 return await this._captionMainTrackSources(sources, resolvedPayload, job, endpoint, {

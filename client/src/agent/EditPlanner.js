@@ -410,6 +410,7 @@ export class EditPlanner {
                 reason: 'Translate every generated caption while preserving its timing and styling',
             }]);
             case 'locate_visual_targets': return this.planLocateVisualTargets(planId, constraints);
+            case 'search_uploaded_assets': return this.planSearchUploadedAssets(planId, constraints);
             case 'apply_target_ranges': return this.planApplyTargetRanges(planId, constraints);
             case 'adjust_volume': return this.planVolumeAdjust(planId, clip, constraints);
             case 'add_transition': return this.planAddTransition(planId, clip, constraints, intent.originalPrompt);
@@ -1177,6 +1178,14 @@ export class EditPlanner {
             query: String(constraints.query || '').trim(),
             ...(constraints.asset_id ? { asset_id: constraints.asset_id } : {}),
             reason: 'Search video frames for timestamped visual matches and return them for review',
+        }], { requiresApproval: false });
+    }
+
+    static planSearchUploadedAssets(planId, constraints = {}) {
+        const query = String(constraints.query || '').trim();
+        return this.buildPlan(planId, 'search_uploaded_assets', [{
+            step_id: 'step_1', action: 'search_uploaded_assets', query,
+            reason: `Search uploaded asset names and saved analysis for “${query}”`,
         }], { requiresApproval: false });
     }
 

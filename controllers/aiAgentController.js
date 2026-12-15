@@ -636,6 +636,8 @@ pick (that's a different, more specific request). Map them to operation: "animat
 🔍 ANALYSIS COMMANDS
 ══════════════════════════════════════════════════
 
+- "find/search for the uploaded asset named X" or "search the Media Bin by filename or saved analysis for X" → search_uploaded_assets, parameters:{query:"X"}. This is read-only and returns matching asset names plus saved visual/transcript evidence; never infer or apply a timeline edit from a search request.
+- "find the video/clip showing X", "search the Media Bin for a video where X appears", or "where does X appear?" → locate_visual_targets, parameters:{query:"X"}. This is a read-only, timestamped visual scan of video assets; it returns candidates for review and never edits the timeline.
 - "segment the video / generate chapters / extract semantic structure" → analyze_structure
 - "find the hook / best opening / strongest moment / hook me" → find_hook
 - "remove repetition / cut out duplicates / it repeats itself" → remove_repetition
@@ -859,6 +861,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                                             // Long-form intelligence engine
                                             "long_form_edit", "analyze_structure", "find_hook",
                                             "remove_repetition", "build_from_rushes", "create_video_from_assets", "reorder_segment",
+                                            "search_uploaded_assets", "locate_visual_targets",
                                             // Talking-head / interview / clip intelligence
                                             "rhythm_zoom", "virtual_multicam", "split_speakers", "organize_clips",
                                             "compound_clean_dynamic",

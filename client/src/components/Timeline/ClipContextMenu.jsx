@@ -2,13 +2,12 @@ import React from 'react';
 import ReactDOM from 'react-dom';
 import {
     Scissors, Copy, Trash2, Zap, Volume2, VolumeX,
-    FastForward, ChevronRight, Sparkles, Wind, Heart, ClipboardPaste
+    FastForward, ClipboardPaste, FileText
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import useTimelineStore from '../../store/useTimelineStore';
-import { audioEngineAPI } from '../../audio-engine/AudioEngineAPI.js';
-import { findGapAt } from '../../timeline/rippleDelete.js';
-import { TRANSITION_TYPES, TRANSITION_DEFAULT_DURATION, normalizeTransitionType } from '../../motion/TransitionFX.js';
+import { findGapAt, getMainVideoTrackId } from '../../timeline/rippleDelete.js';
+import { submitRokaPrompt } from '../../agent/rokaPromptQueue.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -40,27 +39,6 @@ const Item = ({ icon: Icon, label, hint, danger, disabled, onClick, children, tr
         {children}
     </button>
 );
-
-// Small heart toggle used to favorite a transition type — bookmarks the type
-// itself (not a custom preset) via routes/favoritesRoutes.js. Manages its own
-// membership check against the favoritedTransitionTypes set passed down from
-// the menu root so repeated opens reflect the latest state.
-const FavoriteTransitionToggle = ({ transitionType, favorited, onToggle }) => {
-    const { t } = useTranslation('editor');
-    return (
-    <button
-        title={favorited ? t('timeline.removeFromFavorites') : t('timeline.favoriteThisTransition')}
-        onClick={e => { e.stopPropagation(); onToggle(transitionType, favorited); }}
-        className="w-5 h-5 flex items-center justify-center rounded hover:bg-white/10 transition-colors"
-    >
-        <Heart
-            className="w-3 h-3"
-            style={{ color: favorited ? '#ff3a6e' : 'rgba(255,255,255,0.35)' }}
-            fill={favorited ? '#ff3a6e' : 'none'}
-        />
-    </button>
-    );
-};
 
 const SpeedRow = ({ clip, trackId, onClose }) => {
     const { t } = useTranslation('editor');
@@ -110,42 +88,15 @@ const ClipContextMenu = ({ clip, trackId, position, onClose, spot = null }) => {
     const [pos, setPos] = React.useState(position);
     const copiedAttributes = useTimelineStore(s => s.copiedAttributes);
     const clipboard = useTimelineStore(s => s.clipboard);
+    const tracks = useTimelineStore(s => s.tracks);
     const noClip = !clip;
+    const menuTrack = (tracks || []).find(track => track.id === trackId);
+    const canGenerateCaptions = !!clip
+        && menuTrack?.type === 'video'
+        && getMainVideoTrackId(tracks) === trackId
+        && clip.type !== 'image'
+        && clip.type !== 'audio';
     const gap = spot ? findGapAt(useTimelineStore.getState().tracks, spot.trackId, spot.time) : null;
-    const [favoritedTransitions, setFavoritedTransitions] = React.useState(() => new Set());
-
-    // Load favorited transition types once per menu open — cheap, and keeps the
-    // heart icons accurate even if favorited elsewhere in the session.
-    React.useEffect(() => {
-        let cancelled = false;
-        audioEngineAPI.getFavorites()
-            .then(({ transitionTypes }) => { if (!cancelled) setFavoritedTransitions(new Set(transitionTypes || [])); })
-            .catch(err => console.error('[ClipContextMenu] getFavorites failed:', err.message));
-        return () => { cancelled = true; };
-    }, []);
-
-    const toggleTransitionFavorite = React.useCallback(async (transitionType, wasFavorited) => {
-        setFavoritedTransitions(prev => {
-            const next = new Set(prev);
-            if (wasFavorited) next.delete(transitionType); else next.add(transitionType);
-            return next;
-        });
-        try {
-            if (wasFavorited) {
-                await audioEngineAPI.removeFavorite({ transitionType });
-            } else {
-                await audioEngineAPI.addFavorite({ transitionType });
-            }
-        } catch (err) {
-            console.error('[ClipContextMenu] toggleTransitionFavorite failed:', err.message);
-            setFavoritedTransitions(prev => {
-                const next = new Set(prev);
-                if (wasFavorited) next.add(transitionType); else next.delete(transitionType);
-                return next;
-            });
-        }
-    }, []);
-
     // Adjust position to keep menu inside viewport
     React.useLayoutEffect(() => {
         if (!menuRef.current) return;
@@ -179,8 +130,6 @@ const ClipContextMenu = ({ clip, trackId, position, onClose, spot = null }) => {
         currentTime < clip.start + clip.duration - 0.1;
 
     const isMuted = !noClip && (clip.volume ?? 1) === 0;
-    const hasTransition = !noClip && !!clip.transition;
-
     const run = (fn) => { fn(); onClose(); };
 
     const menu = (
@@ -220,6 +169,23 @@ const ClipContextMenu = ({ clip, trackId, position, onClose, spot = null }) => {
                 />
             )}
             <Separator />
+
+            {canGenerateCaptions && (
+                <>
+                    <Item
+                        icon={FileText}
+                        label={t('timeline.generateCaptionsForClip')}
+                        onClick={() => run(() => {
+                            // Right-click already selects this clip. Set it again
+                            // here to clear any stale transcript range before ROKA
+                            // resolves "this clip" into a clip-scoped caption run.
+                            store().setActiveClip(clip.id);
+                            submitRokaPrompt('Add captions to this clip', t);
+                        })}
+                    />
+                    <Separator />
+                </>
+            )}
 
             {/* Edit group */}
             <Item
@@ -284,35 +250,6 @@ const ClipContextMenu = ({ clip, trackId, position, onClose, spot = null }) => {
 
             <Separator />
 
-            {/* Transitions (R89 pack). Set on this clip = played at its END,
-                centred on the cut into the next clip. */}
-            {TRANSITION_TYPES.map(type => (
-                <Item
-                    key={type}
-                    icon={Wind}
-                    label={t(`transitions.${type}`)}
-                    disabled={noClip}
-                    hint={!noClip && normalizeTransitionType(clip.transition?.type) === type ? '✓' : undefined}
-                    onClick={() => run(() => store().addTransition(clip.id, type, TRANSITION_DEFAULT_DURATION[type]))}
-                    trailing={
-                        <FavoriteTransitionToggle
-                            transitionType={type}
-                            favorited={favoritedTransitions.has(type)}
-                            onToggle={toggleTransitionFavorite}
-                        />
-                    }
-                />
-            ))}
-            {hasTransition && (
-                <Item
-                    icon={Wind}
-                    label={t('timeline.removeTransition')}
-                    onClick={() => run(() => store().updateClip(trackId, clip.id, { transition: null }))}
-                />
-            )}
-
-            <Separator />
-
             {/* Speed row */}
             <SpeedRow clip={clip} trackId={trackId} onClose={onClose} />
 
@@ -326,26 +263,6 @@ const ClipContextMenu = ({ clip, trackId, position, onClose, spot = null }) => {
                 )}
             />
 
-            <Separator />
-
-            {/* Add filter */}
-            <Item
-                icon={Sparkles}
-                label={t('timeline.cinematicFilter')}
-                disabled={noClip}
-                onClick={() => run(() => store().addFilter(clip.id, 'cinematic', 0.8))}
-            />
-            {(clip.effects || []).map(effect => (
-                <Item
-                    key={effect.id}
-                    icon={Sparkles}
-                    label={`Remove ${effect.name || 'effect'}`}
-                    danger
-                    onClick={() => run(() => store().updateClip(trackId, clip.id, {
-                        effects: (clip.effects || []).filter(item => item.id !== effect.id),
-                    }))}
-                />
-            ))}
         </div>
     );
 

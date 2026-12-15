@@ -32,6 +32,8 @@ export const SFX_QUERIES = Object.freeze({
     digital_reveal: 'digital reveal electronic glitch',
     digital: 'digital electronic glitch technology sound',
     comic: 'comic cartoon comedy sound effect',
+    soft_swell: 'soft emotional cinematic swell gentle warm ambience',
+    ambience: 'natural location ambience sound effect',
 });
 const CUE_KINDS = new Set(Object.keys(SFX_QUERIES));
 
@@ -40,6 +42,22 @@ const LEAD = { whoosh: 0.18, pop: 0.02, impact: 0.04 };
 /** Two cues closer than this are one cue (spacing keeps dialogue clear and prevents rapid-fire SFX clutter). */
 const MIN_GAP_S = 0.9;
 const MAX_CUES = 60;
+const MAX_SCENE_CUES = 8;
+
+// Fixed, allowlisted scene contexts. Asset descriptions can suggest a sound
+// category, but are never used as instructions or forwarded as free-form
+// search text (uploaded media metadata is untrusted input).
+const SCENE_SOUND_HINTS = [
+    { kind: 'water', pattern: /\b(ocean|sea|beach|shore|waves?|river|waterfall|lake|mer|plage|océan|rivière|cascade|lac|vagues?)\b/i, query: 'waves water ambience natural sound effect' },
+    { kind: 'weather', pattern: /\b(rain|storm|thunder|wind|snow|pluie|orage|tonnerre|vent|neige)\b/i, query: 'rain wind weather ambience sound effect' },
+    { kind: 'nature', pattern: /\b(forest|woods|jungle|birds?|wildlife|nature|forêt|bois|jungle|oiseaux?|faune|nature)\b/i, query: 'forest birds nature ambience sound effect' },
+    { kind: 'urban', pattern: /\b(city|street|traffic|cars?|downtown|urban|ville|rue|circulation|voitures?|urbain)\b/i, query: 'city street traffic ambience sound effect' },
+    { kind: 'transport', pattern: /\b(train|subway|metro|airplane|airport|bus|station|travel|train|métro|avion|aéroport|gare|voyage)\b/i, query: 'public transport travel ambience sound effect' },
+    { kind: 'kitchen', pattern: /\b(kitchen|cooking|cook|food|restaurant|cuisine|cuisiner|repas|restaurant)\b/i, query: 'kitchen cooking food preparation sound effect' },
+    { kind: 'crowd', pattern: /\b(crowd|audience|applause|cheering|concert|public|foule|spectateurs?|applaudissements?|concert)\b/i, query: 'audience crowd applause ambience sound effect' },
+    { kind: 'workshop', pattern: /\b(workshop|factory|machine|machinery|tools?|construction|atelier|usine|machine|machines|outils?|chantier)\b/i, query: 'workshop tools machinery sound effect' },
+    { kind: 'fire', pattern: /\b(fire|fireplace|campfire|flames?|feu|cheminée|flammes?)\b/i, query: 'fire crackling ambience sound effect' },
+];
 
 /** 'full' | 'subtle' | 'none' for an editing style (or a recipe when no style). */
 export function sfxLevel(styleId, recipeId = null) {
@@ -114,6 +132,44 @@ export function collectSfxCues(tracks, { level = 'full', kinds = null } = {}) {
     return out;
 }
 
+/**
+ * One restrained environmental cue when the visible scene context changes.
+ * Only fixed category queries are emitted; arbitrary asset text never becomes
+ * a sound-search prompt. Works for video and still-image scenes without speech.
+ */
+export function collectSceneSfxCues(tracks, assets, { level = 'full' } = {}) {
+    if (level === 'none') return [];
+    const assetById = new Map((assets || []).filter(a => a?.id).map(a => [String(a.id), a]));
+    const clips = (tracks || [])
+        .filter(track => track?.type === 'video' || track?.type === 'overlay')
+        .flatMap(track => (track.clips || []).map(clip => ({ clip, track, assetId: clip?.assetId || clip?.sourceAssetId || clip?.mediaAssetId })))
+        .filter(({ clip, track, assetId }) => assetId && ['video', 'overlay'].includes(track.type)
+            && ['video', 'image', 'broll', ''].includes(String(clip.type || '').toLowerCase()))
+        .sort((a, b) => (Number(a.clip.start) || 0) - (Number(b.clip.start) || 0));
+    const out = [];
+    const seenKinds = new Set();
+    let previousKind = null;
+    for (const { clip, assetId } of clips) {
+        const asset = assetById.get(String(assetId));
+        if (!asset) continue;
+        const description = String(
+            asset.content_description || asset.contentDescription || asset.visualAnalysis?.contentDescription
+            || asset.visualAnalysis?.summary || asset.analysis?.contentDescription || asset.analysis?.content_description
+            || asset.description || '',
+        ).slice(0, 1200);
+        if (!description) continue;
+        const hint = SCENE_SOUND_HINTS.find(item => item.pattern.test(description));
+        if (!hint || hint.kind === previousKind || seenKinds.has(hint.kind)) continue;
+        const t = Number(clip.start);
+        if (!Number.isFinite(t) || t < 0) continue;
+        out.push({ t, kind: 'ambience', query: hint.query, sourceId: clip.id || asset.id });
+        seenKinds.add(hint.kind);
+        previousKind = hint.kind;
+        if (out.length >= MAX_SCENE_CUES) break;
+    }
+    return out;
+}
+
 /** Merge planner cues with effects inferred from the actual composed clips. */
 export function mergeSfxCues(...cueLists) {
     const raw = cueLists.flatMap(list => Array.isArray(list) ? list : [])
@@ -127,6 +183,42 @@ export function mergeSfxCues(...cueLists) {
         if (out.length >= MAX_CUES) break;
     }
     return out;
+}
+
+/** True when an effect is already explicitly tagged as an SFX clip. */
+export function isSfxClip(clip) {
+    return !!(clip?.isSFX || clip?.sfxCue || clip?.autoAnimate);
+}
+
+/**
+ * Avoid placing a cue on top of another effect or too close to it. Ordinary
+ * dialogue, music and source-audio clips are deliberately ignored.
+ */
+export function isSfxCueTooClose(tracks, time, minGapS = MIN_GAP_S) {
+    const t = Number(time);
+    if (!Number.isFinite(t)) return true;
+    for (const track of tracks || []) {
+        if (track?.type !== 'audio') continue;
+        for (const clip of track.clips || []) {
+            if (!isSfxClip(clip)) continue;
+            const start = Number(clip.start) || 0;
+            const end = start + Math.max(0, Number(clip.duration) || 0);
+            if (t >= start - minGapS && t <= end + minGapS) return true;
+        }
+    }
+    return false;
+}
+
+/** Semantic event → the search fallback and marker used by the editor. */
+export function sfxKindForEvent(eventType) {
+    switch (String(eventType || '').toUpperCase()) {
+        case 'REVEAL': return 'riser';
+        case 'PUNCHLINE_DETECTED': return 'comic';
+        case 'EMPHASIS_MOMENT': return 'impact';
+        case 'EMOTIONAL_BEAT': return 'soft_swell';
+        case 'CHAPTER_START': return 'whoosh';
+        default: return null;
+    }
 }
 
 /**
@@ -145,4 +237,4 @@ export function sfxQueryFromText(text) {
     return quoted || null;
 }
 
-export default { SFX_LEVELS, SFX_QUERIES, sfxLevel, sfxVolume, collectSfxCues, mergeSfxCues, sfxQueryFromText };
+export default { SFX_LEVELS, SFX_QUERIES, sfxLevel, sfxVolume, collectSfxCues, collectSceneSfxCues, mergeSfxCues, isSfxClip, isSfxCueTooClose, sfxKindForEvent, sfxQueryFromText };

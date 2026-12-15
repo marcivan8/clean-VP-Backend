@@ -1379,11 +1379,13 @@ export class VideoEditorTools {
 
     /** Search every uploaded item locally without putting the whole bin in an LLM prompt. */
     searchUploadedAssets({ query = '', roles = null, types = null, includeReferences = false, offset = 0, limit = 20 } = {}) {
-        const terms = String(query).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [];
+        const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+        const normalizedQuery = normalize(query).trim();
+        const terms = normalizedQuery.match(/[\p{L}\p{N}]{2,}/gu) || [];
         if (!terms.length) return { success: false, message: 'Give me a topic, phrase, filename, or scene to search for.' };
         const roleFilter = Array.isArray(roles) && roles.length ? new Set(roles.map(value => String(value).toLowerCase())) : null;
         const typeFilter = Array.isArray(types) && types.length ? new Set(types.map(value => String(value).toLowerCase())) : null;
-        const stopWords = new Set(['the', 'and', 'for', 'with', 'from', 'this', 'that', 'video', 'clip', 'show', 'use', 'les', 'des', 'une', 'pour', 'avec']);
+        const stopWords = new Set(['the', 'and', 'for', 'with', 'from', 'this', 'that', 'video', 'clip', 'show', 'use', 'les', 'des', 'une', 'pour', 'avec', 'dans', 'sur', 'qui', 'que', 'est', 'aux', 'mes', 'mon']);
         const queryTerms = [...new Set(terms.filter(term => !stopWords.has(term)))];
         if (!queryTerms.length) return { success: false, message: 'Use a more specific topic, phrase, filename, or scene.' };
         const assets = (this.store.assets || []).filter(Boolean);
@@ -1397,27 +1399,31 @@ export class VideoEditorTools {
                             : String(asset.type || '').toLowerCase() === 'audio' ? 'audio' : 'source';
             const type = String(asset.type || 'unknown').toLowerCase();
             if ((!includeReferences && reference) || (roleFilter && !roleFilter.has(role)) || (typeFilter && !typeFilter.has(type))) return;
-            const evidence = [
-                asset.name, asset.description, asset.content_description, asset.contentDescription,
-                asset.visualAnalysis?.contentDescription, asset.visualAnalysis?.summary,
-                asset.analysis?.contentDescription, asset.analysis?.content_description,
+            const nameText = normalize([asset.name, asset.filename, asset.file?.name].filter(Boolean).join(' '));
+            const evidence = normalize([
+                asset.name, asset.filename, asset.file?.name, asset.description, asset.content_description, asset.contentDescription,
+                asset.visualAnalysis?.contentDescription, asset.visualAnalysis?.content_description, asset.visualAnalysis?.summary,
+                asset.analysis?.contentDescription, asset.analysis?.content_description, asset.analysis?.summary,
                 asset.suggestedLabel, asset.suggested_label, asset.scene_type, asset.sceneType,
                 asset.camera_angle, asset.cameraAngle, asset.transcript_text, asset.transcriptText,
                 asset.transcript, asset.tags, asset.keywords,
-            ].filter(Boolean).map(value => Array.isArray(value) ? value.join(' ') : String(value)).join(' ').toLowerCase();
+            ].filter(Boolean).map(value => Array.isArray(value) ? value.join(' ') : String(value)).join(' '));
             const hits = queryTerms.filter(term => evidence.includes(term));
-            if (!hits.length) return;
-            const name = String(asset.name || '').toLowerCase();
-            const score = hits.length + hits.filter(term => name.includes(term)).length * 2;
+            const exactNameMatch = !!normalizedQuery && nameText.includes(normalizedQuery);
+            const matchRatio = hits.length / queryTerms.length;
+            if (!exactNameMatch && (!hits.length || matchRatio < (queryTerms.length > 1 ? 0.5 : 1))) return;
+            const score = (exactNameMatch ? queryTerms.length * 3 : 0) + hits.length
+                + hits.filter(term => nameText.includes(term)).length * 2;
             const analysisStatus = String(asset.analysis_status || asset.analysisStatus || asset.visualAnalysis?.status || asset.analysis?.status || 'not_started').toLowerCase();
             matches.push({
                 index, score,
                 asset: {
                     id: String(asset.id || ''), name: asset.name || 'Untitled asset', type, role,
                     editable: !reference, analysisStatus,
+                    matchConfidence: Number(matchRatio.toFixed(2)), exactNameMatch,
                     confidence: Number.isFinite(Number(asset.analysisConfidence ?? asset.confidence)) ? Number(asset.analysisConfidence ?? asset.confidence) : null,
                     duration: Number.isFinite(Number(asset.duration)) ? Number(asset.duration) : null,
-                    evidence: String(asset.content_description || asset.contentDescription || asset.visualAnalysis?.contentDescription || asset.visualAnalysis?.summary || asset.analysis?.contentDescription || asset.analysis?.content_description || asset.description || asset.transcript_text || asset.transcriptText || asset.suggestedLabel || '').replace(/[\r\n]+/g, ' ').slice(0, 240) || null,
+                    evidence: String(asset.content_description || asset.contentDescription || asset.visualAnalysis?.contentDescription || asset.visualAnalysis?.content_description || asset.visualAnalysis?.summary || asset.analysis?.contentDescription || asset.analysis?.content_description || asset.analysis?.summary || asset.description || asset.transcript_text || asset.transcriptText || asset.suggestedLabel || '').replace(/[\r\n]+/g, ' ').slice(0, 240) || null,
                     matchedTerms: hits,
                 },
             });
@@ -1426,11 +1432,19 @@ export class VideoEditorTools {
         const start = Math.max(0, Math.floor(Number(offset) || 0));
         const pageSize = Math.max(1, Math.min(50, Math.floor(Number(limit) || 20)));
         const results = matches.slice(start, start + pageSize).map(item => item.asset);
+        const examples = results.slice(0, 6).map(asset =>
+            '“' + asset.name + '”' + (asset.evidence ? ' — ' + asset.evidence.slice(0, 110) : ' (' + asset.analysisStatus + ' analysis)')
+        );
+        const unanalysedCount = assets.filter(asset => {
+            const status = String(asset?.analysis_status || asset?.analysisStatus || asset?.visualAnalysis?.status || asset?.analysis?.status || '').toLowerCase();
+            return !['done', 'complete', 'completed', 'analyzed', 'running', 'processing', 'pending', 'queued'].includes(status)
+                && !(asset?.content_description || asset?.contentDescription || asset?.visualAnalysis || asset?.analysis);
+        }).length;
         return {
             success: true,
             message: results.length
-                ? `Found ${matches.length} matching asset(s) across all ${assets.length} uploaded item(s); showing ${start + 1}–${start + results.length}.`
-                : `No uploaded assets matched “${String(query).trim()}” across ${assets.length} items.`,
+                ? 'Found ' + matches.length + ' matching asset(s) across all ' + assets.length + ' uploaded item(s); showing ' + (start + 1) + '–' + (start + results.length) + ': ' + examples.join('; ') + '.' + (start + results.length < matches.length ? ' More matches are available starting at result ' + (start + results.length + 1) + '.' : '')
+                : 'No uploaded assets matched “' + String(query).trim() + '” across ' + assets.length + ' items.' + (unanalysedCount ? ' ' + unanalysedCount + ' asset(s) have no saved content analysis, so this metadata search could not verify what they show; use visual search for a subject in video footage.' : ''),
             details: { query: String(query).trim(), totalAssetsScanned: assets.length, totalMatches: matches.length, offset: start, limit: pageSize, hasMore: start + results.length < matches.length, nextOffset: start + results.length < matches.length ? start + results.length : null, results },
         };
     }
@@ -2921,8 +2935,9 @@ export class VideoEditorTools {
         const targetQuery = String(query || '').trim();
         if (!targetQuery) return { success: false, message: 'Describe the visible object, person, or event to find.' };
         const state = this.store;
+        const isVideoType = type => !type || /^video(?:\/|$)/i.test(String(type));
         const binVideoAssets = (state.assets || []).filter(asset =>
-            asset?.id && (!asset.type || asset.type === 'video') && !asset.isProxying && asset.uploadPhase !== 'uploading'
+            asset?.id && isVideoType(asset.type) && !asset.isProxying && asset.uploadPhase !== 'uploading'
         );
         const timelineAssetIds = [...new Set((state.tracks || [])
             .filter(t => t.type === 'video' || t.type === 'overlay')
@@ -2943,7 +2958,7 @@ export class VideoEditorTools {
             const batch = searchableAssetIds.slice(offset, offset + batchSize);
             const jobs = await Promise.all(batch.map(async id => {
                 const asset = (state.assets || []).find(a => a.id === id);
-                if (asset?.type && asset.type !== 'video') return null;
+                if (!isVideoType(asset?.type)) return null;
                 try {
                     const response = await authFetch('/api/brain/locate-target', {
                         method: 'POST',
@@ -3022,6 +3037,14 @@ export class VideoEditorTools {
                 confidence: hit.confidence, evidence: hit.evidence,
             })),
         ];
+        const metadataSearch = this.searchUploadedAssets({ query: targetQuery, limit: 10 });
+        const metadataMatches = metadataSearch?.success === true
+            ? (metadataSearch.details?.results || []).map(asset => ({
+                id: asset.id, name: asset.name, type: asset.type, role: asset.role,
+                analysisStatus: asset.analysisStatus, matchConfidence: asset.matchConfidence,
+                evidence: asset.evidence, matchedTerms: asset.matchedTerms,
+            }))
+            : [];
         const describeTime = seconds => {
             const value = Math.max(0, Number(seconds) || 0);
             const minutes = Math.floor(value / 60);
@@ -3030,11 +3053,14 @@ export class VideoEditorTools {
         const summary = allCandidates.slice(0, 8).map(hit =>
             `${hit.assetName || hit.assetId} at ${describeTime(hit.start)}${hit.timebase === 'timeline' ? '' : ' (source)'}`
         );
+        const metadataSummary = metadataMatches.slice(0, 6).map(asset =>
+            `“${asset.name}”${asset.evidence ? ` (${asset.evidence.slice(0, 100)})` : ''}`
+        );
 
         return {
-            success: results.length > 0,
-            message: allCandidates.length
-                ? `Found ${allCandidates.length} candidate moment(s) for “${targetQuery}”${summary.length ? `: ${summary.join('; ')}` : ''}.${assetFindings.length ? ' Unplaced matches are marked on their media-bin cards.' : ''}${timelineFindings.length ? ' Timeline matches are highlighted for review.' : ''}${failures.length ? ` ${failures.length} asset(s) could not be analyzed.` : ''}`
+            success: results.length > 0 || metadataMatches.length > 0,
+            message: allCandidates.length || metadataMatches.length
+                ? `${allCandidates.length ? `Found ${allCandidates.length} timestamped candidate moment(s) for “${targetQuery}”${summary.length ? `: ${summary.join('; ')}` : ''}.` : `No confident timestamped video moments were found for “${targetQuery}”.`}${metadataSummary.length ? ` Saved analysis also matches these asset(s): ${metadataSummary.join('; ')}.` : ''}${assetFindings.length ? ' Unplaced video matches are marked on their media-bin cards.' : ''}${timelineFindings.length ? ' Timeline matches are highlighted for review.' : ''}${failures.length ? ` ${failures.length} video asset(s) could not be analyzed.` : ''}`
                 : failures.length === results.length
                     ? `Visual search could not analyze any of the ${searchableAssetIds.length} video assets.`
                     : `No confident visual matches for “${targetQuery}” were found in the sampled frames.${failures.length ? ` ${failures.length} asset(s) could not be analyzed.` : ''}`,
@@ -3042,6 +3068,7 @@ export class VideoEditorTools {
                 query: targetQuery,
                 scannedAssets: results.map(r => ({ id: r.assetId, name: r.assetName, sampleInterval: r.sampleInterval })),
                 candidates: allCandidates,
+                metadataMatches,
                 note: 'Frame-sampled matches are suggestions. Review the highlighted ranges before applying edits.',
                 scannedAssetCount: results.length,
                 requestedAssetCount: searchableAssetIds.length,

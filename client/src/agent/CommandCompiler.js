@@ -733,6 +733,17 @@ function compileLocateVisualTargets(step, ctx) {
     ]);
 }
 
+function compileSearchUploadedAssets(step, ctx) {
+    const query = String(step.query || '').trim();
+    if (!query) return validationError(step.step_id, 'Search query required', VALIDATION_ERRORS.MISSING_FIELD);
+    return ok(step.step_id, [
+        cmd(ENGINE.STORE, 'searchUploadedAssets', { query }, {
+            source_step_id: step.step_id,
+            description: `Search Media Bin for “${query}”`,
+        }),
+    ]);
+}
+
 function compileApplyTargetRanges(step, ctx) {
     return ok(step.step_id, [
         cmd(ENGINE.STORE, 'applyTargetRanges', {
@@ -1256,6 +1267,7 @@ const COMMAND_REGISTRY = new Map([
     ['analyze_structure', { compiler: compileAnalyzeStructure }],
     ['long_form_edit', { compiler: compileLongFormEdit }],
     ['locate_visual_targets', { compiler: compileLocateVisualTargets }],
+    ['search_uploaded_assets', { compiler: compileSearchUploadedAssets }],
     ['apply_target_ranges', { compiler: compileApplyTargetRanges }],
     ['smart_cleanup', { compiler: compileSmartCleanup }],
     ['find_hook', { compiler: compileFindHook }],

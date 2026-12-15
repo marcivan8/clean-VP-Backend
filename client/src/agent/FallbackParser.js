@@ -8,6 +8,24 @@
 import { EventBus, EVENT_TYPES } from './EventBus.js';
 
 const PATTERNS = [
+    // ── MEDIA BIN LOOKUP (read-only) ───────────────────────────────────────
+    {
+        regex: /^(?:please\s+)?(?:find|search\s+for|locate|show(?:\s+me)?|identify)\s+(?:(?:the|an?|all|any)\s+)?(?:uploaded\s+)?(?:media\s+)?(?:assets?|files?|clips?|videos?|images?|photos?)\s+(?:named|called|with\s+(?:the\s+)?(?:file\s+)?name|whose\s+(?:file\s+)?name\s+is)\s+(.+?)\s*[?.!]*$/i,
+        intent: (m) => ({ type: 'edit', action: 'search_uploaded_assets', constraints: { query: m[1].replace(/^["'`]+|["'`]+$/g, '').trim() }, confidence: 'high' })
+    },
+    {
+        regex: /^(?:which|what)\s+(?:uploaded\s+)?(?:media\s+)?(?:assets?|files?|clips?|videos?|images?|photos?)\s+(?:is|are)\s+(?:named|called)\s+(.+?)\s*[?.!]*$/i,
+        intent: (m) => ({ type: 'edit', action: 'search_uploaded_assets', constraints: { query: m[1].replace(/^["'`]+|["'`]+$/g, '').trim() }, confidence: 'high' })
+    },
+    {
+        regex: /^(?:trouve|cherche|recherche|recherchez|affiche|identifie)\s+(?:(?:le|la|les|un|une|des)\s+)?(?:fichier|asset|clip|vidéo|image|photo)s?\s+(?:nommé|nommée|nommés|nommées|appelé|appelée|appelés|appelées)\s+(.+?)\s*[?.!]*$/i,
+        intent: (m) => ({ type: 'edit', action: 'search_uploaded_assets', constraints: { query: m[1].replace(/^["'`]+|["'`]+$/g, '').trim() }, confidence: 'high' })
+    },
+    {
+        regex: /^(?:search|look)\s+(?:the\s+)?(?:media\s+bin|uploaded\s+assets?|project\s+assets?)\s+by\s+name\s+(?:for\s+)?(.+?)\s*[?.!]*$/i,
+        intent: (m) => ({ type: 'edit', action: 'search_uploaded_assets', constraints: { query: m[1].replace(/^["'`]+|["'`]+$/g, '').trim() }, confidence: 'high' })
+    },
+
     // ── SPLIT ──────────────────────────────────────────────────────────────
     {
         regex: /^(?:split|cut in half|divide|chop|bisect|cut into (?:2|two))\s*(?:the\s+)?(?:clip|video)?$/i,

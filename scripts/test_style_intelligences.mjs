@@ -215,9 +215,9 @@ await check('client sends the style to animate (both calls), rhythm zoom, organi
     // call would look as though it sent nothing.
     const animateCalls = [...e.matchAll(/animate-automatically'[\s\S]{0,400}/g)]
         .map(m => m[0]);
-    assert.equal(animateCalls.length, 2, 'both animate calls');
+    assert.equal(animateCalls.length, 3, 'all animate calls');
     for (const call of animateCalls) {
-        assert.ok(/editingStyle: (st|aaStore)\.editingStyle \|\| null/.test(call),
+        assert.ok(/editingStyle: (st|aaStore|state)\.editingStyle \|\| null/.test(call),
             `an animate call does not send the style: ${call.slice(0, 90)}`);
     }
     assert.ok(/style: rzStyle, editingStyle: useTimelineStore\.getState\(\)\.editingStyle \|\| null/.test(e));

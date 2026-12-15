@@ -1368,10 +1368,15 @@ router.post('/scene-review', authenticateUser, async (req, res) => {
             duration: Number.isFinite(Number(item?.duration)) ? Number(item.duration) : undefined,
         })),
     };
-    if (!isAIConfigured({ capability: 'vision' })) return res.status(503).json({ error: 'Scene review needs a configured vision model.' });
+    if (!isAIConfigured({ provider: 'openai' })) {
+        return res.status(503).json({ error: 'Scene review needs an OpenAI API key.' });
+    }
     try {
-        const vision = getAIFor('vision', 'gpt-4o');
-        if (!vision?.client) return res.status(503).json({ error: 'Scene review needs a configured vision model.' });
+        // Keep this visual QA path on OpenAI regardless of the app-wide vision
+        // provider; provider overloads get a few bounded retries before review
+        // is marked unavailable. The edit itself remains available either way.
+        const vision = getAIFor('vision', 'gpt-4o', { provider: 'openai', maxRetries: 4 });
+        if (!vision?.client) return res.status(503).json({ error: 'Scene review needs an OpenAI API key.' });
         const completion = await vision.client.chat.completions.create({
             model: vision.model,
             messages: [{
@@ -1421,7 +1426,15 @@ router.post('/scene-review', authenticateUser, async (req, res) => {
         return res.json({ score: Math.max(0, Math.min(100, Number(raw.score) || 0)), summary: String(raw.summary || '').slice(0, 240), findings });
     } catch (err) {
         console.warn('[motionRoutes /scene-review] vision review failed:', err.message);
-        return res.status(502).json({ error: 'The visual review could not be completed. Please try again.' });
+        const upstreamStatus = Number(err.status || err.statusCode || err.response?.status);
+        const temporarilyUnavailable = [408, 429, 500, 502, 503, 504, 529].includes(upstreamStatus);
+        if (temporarilyUnavailable) res.setHeader('Retry-After', '3');
+        return res.status(temporarilyUnavailable ? 503 : 502).json({
+            error: temporarilyUnavailable
+                ? 'The visual review service is temporarily busy. The edit is still available; try the review again shortly.'
+                : 'The visual review could not be completed. Please try again.',
+            retryable: temporarilyUnavailable,
+        });
     }
 });
 

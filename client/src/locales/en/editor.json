@@ -339,6 +339,7 @@
     "rippleDelete": "Ripple Delete",
     "copy": "Copy",
     "pasteHere": "Paste here",
+    "generateCaptionsForClip": "Generate captions for this clip",
     "noClipSelected": "No clip selected",
     "multiMoveInterleaved": "Those clips couldn't move together: an unselected clip sits between them on the same track. Select it too, or move them separately.",
     "mainTrackMagnetOn": "Main track magnet on: deleting a clip closes the gap",
