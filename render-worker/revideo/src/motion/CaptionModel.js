@@ -472,7 +472,12 @@ function isYellowish(hex) {
 /** The emphasis look for a clip: its pack's, else a default that contrasts with the text colour. */
 export function emphasisStyleFor(clip) {
     const packId = clip?.captionStyle?.packId;
-    if (packId && EMPHASIS_BY_PACK[packId]) return EMPHASIS_BY_PACK[packId];
+    if (packId && EMPHASIS_BY_PACK[packId]) {
+        const look = EMPHASIS_BY_PACK[packId];
+        // A clip may ask for a gentler key-word size than its pack's (Shorts).
+        const size = Number(clip.captionStyle.emphasisSize);
+        return look.mode === 'size' && size >= 1 ? { ...look, size } : look;
+    }
     // No pack: default yellow, or white when the caption itself is already yellow.
     if (isYellowish(clip?.color || '#FACC15')) return { mode: 'color', color: '#FFFFFF', scale: 1.12 };
     return DEFAULT_EMPHASIS;

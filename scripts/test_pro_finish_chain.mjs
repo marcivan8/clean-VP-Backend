@@ -209,6 +209,10 @@ await check('R158: by DEFAULT the Shorts tab adds captions and camera only', asy
     assert.equal(idsStarting(plain.tracks, 'short-cta-').length, 0, 'no CTA outro by default');
     assert.ok(plain.applied.some(a => /caption/i.test(a)), `captions should still be applied: ${JSON.stringify(plain.applied)}`);
     assert.ok(plain.applied.some(a => /camera/i.test(a)), `camera moves should still be applied: ${JSON.stringify(plain.applied)}`);
+    const captions = allClips(plain.tracks).filter(c => String(c.id || '').startsWith('short-caption-'));
+    assert.ok(captions.length > 0 && captions.every(c => c.fontSize <= 38), 'short captions should keep the Big Words look at a more restrained size');
+    const { emphasisStyleFor } = await import('../client/src/motion/CaptionModel.js');
+    assert.ok(captions.every(c => emphasisStyleFor(c).size === 1.28), 'the key words are drawn at the gentler size, not the pack\'s 1.7x');
 });
 
 log('\n── 2. No AI configured: transcript fallback still builds a directed sequence ──');

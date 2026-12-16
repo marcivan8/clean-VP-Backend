@@ -108,6 +108,31 @@ const short = { start: 1, end: 9, platform: 'tiktok' };
     assert.ok(!none.duoSplit);
     ok('a duo short gets host/guest halves under the graphics, captions on the seam; off or unanalysed stays single');
 
+    const alternating = buildShortTimeline([
+        { id: 'vm', type: 'video', order: 0, clips: [
+            { id: 'speaker-a', type: 'video', assetId: 'a1', start: 0, duration: 6, virtualCam: { angle: 'speakerA', scale: 1.4 } },
+            { id: 'wide', type: 'video', assetId: 'a1', start: 6, duration: 6, virtualCam: { angle: 'wide', scale: 1 } },
+            { id: 'speaker-b', type: 'video', assetId: 'a1', start: 12, duration: 6, virtualCam: { angle: 'speakerB', scale: 1.4 } },
+        ] },
+        { id: 'captions', type: 'text', clips: [
+            { id: 'cap-a', start: 2, duration: 1, style: 'subtitle', content: 'Right here', words: [{ word: 'Right', start: 2, end: 2.4 }] },
+            { id: 'cap-wide', start: 7, duration: 1, style: 'subtitle', content: 'Both sides', words: [{ word: 'Both', start: 7, end: 7.4 }] },
+            { id: 'cap-b', start: 13, duration: 1, style: 'subtitle', content: 'And then', words: [{ word: 'And', start: 13, end: 13.4 }] },
+        ] },
+    ], { start: 0, end: 18 }, { assets: [{ id: 'a1', type: 'video', width: 1920, height: 1080 }], sceneAnalysisByAsset: { a1: scene }, profile: { aspectRatio: '9:16', captionY: 72 } });
+    const alternatingBase = alternating.tracks.find(t => t.id === 'vm').clips;
+    const alternatingCaptions = alternating.tracks.find(t => t.id === 'captions').clips;
+    assert.equal(alternating.duoSplit, 1, 'only the wide multicam shot should split');
+    assert.deepEqual(alternatingBase.map(c => c.virtualCam.angle), ['speakerA', 'wide', 'speakerB'], 'multicam close-up choices remain intact');
+    assert.deepEqual(alternatingCaptions.map(c => c.y), [72, DUO_CAPTION_Y, 72], 'captions follow the single/split/single picture rhythm');
+    ok('multicam shorts alternate single-speaker close-ups with split wide shots, and captions follow each layout');
+
+    const { positionDuoCaptions } = await import('../client/src/agent/shortTimeline.js');
+    const moved = [{ type: 'text', clips: [{ id: 'kept', start: 2, duration: 1, style: 'subtitle', content: 'Clear of the hook', x: 40, y: 61 }] }];
+    positionDuoCaptions(moved, { soloY: 72 });
+    assert.equal(moved[0].clips[0].y, 61, 'a caption over a single shot keeps the place polish gave it');
+    ok('captions over single shots are left where polish put them');
+
     // Compositor plan: both halves become cover overlays with the zoom.
     const plan = buildCompositionPlan(built.tracks, { width: 1080, height: 1920, fps: 30 });
     const halves = (plan?.overlays || []).filter(o => String(o.clipId).includes('-duo-'));
@@ -165,7 +190,7 @@ if (!ffmpeg) {
     assert.match(panel, /finish: \{ polish, sfx, duo, popOut \}/, 'an agent run is started with the same duo setting');
     assert.match(panel, /useState\(true\);[^\n]*\n?/);
     assert.match(read('client/src/agent/shortFinisher.js'), /sceneAnalysisByAsset: state\.sceneAnalysisByAsset/);
-    assert.match(read('client/src/agent/shortFinisher.js'), /captionY: DUO_CAPTION_Y/);
+    assert.match(read('client/src/agent/shortFinisher.js'), /positionDuoCaptions\(polished\.tracks, \{ splitY: DUO_CAPTION_Y, soloY: platformProfile\.captionY \}\)/);
     assert.match(read('client/src/agent/shortPolish.js'), /if \(c\.duoSplit\) continue;/);
     for (const lang of ['en', 'fr']) {
         const j = JSON.parse(read(`client/src/locales/${lang}/editor.json`));

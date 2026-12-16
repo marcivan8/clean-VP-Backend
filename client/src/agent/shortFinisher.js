@@ -17,7 +17,7 @@
  */
 
 import { authFetch } from '../utils/authFetch.js';
-import { buildShortTimeline, DUO_CAPTION_Y } from './shortTimeline.js';
+import { buildShortTimeline, DUO_CAPTION_Y, positionDuoCaptions } from './shortTimeline.js';
 import { buildHybridScenePlan, fallbackShortScenePlan, polishShort, shiftToShort } from './shortPolish.js';
 import { collectSfxCues, mergeSfxCues, sfxVolume, SFX_QUERIES } from './sfxCues.js';
 import { sfxPlayableUrl } from './animateMoments.js';
@@ -25,6 +25,12 @@ import { PLATFORM_PROFILES } from './PlatformProfiles.js';
 
 /** R173: the caption look of every short the Shorts panel builds. */
 export const SHORTS_CAPTION_PACK = 'big-words';
+/** Keep the punchy pack legible in a vertical frame, including on split shots. */
+export const SHORTS_CAPTION_STYLE = {
+    fontSize: 38,
+    stroke: { width: 2, color: '#000000' },
+    captionStyle: { emphasisSize: 1.28 },
+};
 
 // Each query caches every playable candidate the library returned (up to 5),
 // plus a rotation counter -- so repeated calls for the same query (e.g. every
@@ -273,7 +279,6 @@ export async function finishShort(state, short, opts = {}) {
     const profile = {
         ...platformProfile,
         captionPack: SHORTS_CAPTION_PACK,
-        ...(built.duoSplit > 0 ? { captionY: DUO_CAPTION_Y } : {}),
     };
     const start = Math.max(0, (Number(short.start) || 0) - pad.before);
     const end = start + built.duration;
@@ -281,7 +286,10 @@ export async function finishShort(state, short, opts = {}) {
     const events = (Array.isArray(short.events) ? short.events : []).map(e => ({ ...e, timelineTime: Number(e.timelineTime) - start }));
     const wantsPolish = opts.polish !== false;
     const duoNote = built.duoSplit > 0 ? [`split screen: host on top, guest below (${built.duoSplit} clip${built.duoSplit === 1 ? '' : 's'})`] : [];
-    if (!wantsPolish && !opts.popOut) return { ...built, applied: duoNote, words };
+    if (!wantsPolish && !opts.popOut) {
+        positionDuoCaptions(built.tracks, { splitY: DUO_CAPTION_Y, soloY: platformProfile.captionY });
+        return { ...built, applied: duoNote, words };
+    }
     const performanceGuidancePromise = wantsPolish
         ? (opts.performanceGuidance !== undefined
             ? Promise.resolve(String(opts.performanceGuidance || '').slice(0, 500))
@@ -348,7 +356,9 @@ export async function finishShort(state, short, opts = {}) {
         assets: state.assets || [],
         popOut: !!opts.popOut, layers,
         brand: opts.brand || null,
+        captionStyle: SHORTS_CAPTION_STYLE,
     });
+    positionDuoCaptions(polished.tracks, { splitY: DUO_CAPTION_Y, soloY: platformProfile.captionY });
     // Keep the Shorts panel's generated timeline in parity with the main
     // Pro Finish path: use upload-time visual matches as small, speaker-safe
     // cutaway overlays at the local planner's timed beats.

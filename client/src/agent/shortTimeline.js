@@ -14,9 +14,10 @@
  *     fillFrameCrop the Reel style uses), unless the user set their own crop;
  *   - captions move into the platform's safe zone (above the bottom UI);
  *   - a transition on the very last clip is dropped (nothing comes after it);
- *   - two people side by side in one wide shot (a duo scene analysis exists
+ *   - two people side by side in a wide shot (a duo scene analysis exists
  *     for the asset): the host goes in the top half, the guest in the bottom
- *     half (DuoSplit.js), and captions sit on the seam. `duo: false` turns it off.
+ *     half (DuoSplit.js). Existing multicam speaker close-ups stay single;
+ *     captions move to the seam only while a split shot is visible.
  */
 
 import { computeReframePlan, sourceAspectOf } from '../motion/LayoutPresets.js';
@@ -179,11 +180,7 @@ export function buildShortTimeline(tracks, short, opts = {}) {
     const duoSplit = opts.duo === false ? 0 : applyDuoSplit(sliced, {
         frameAspect, assets: opts.assets, scenes: opts.sceneAnalysisByAsset,
     });
-    if (duoSplit > 0) {
-        for (const track of sliced) {
-            for (const c of track.clips) if (isCaptionClip(c, track)) { c.y = DUO_CAPTION_Y; c.x = 50; c.position = undefined; }
-        }
-    }
+    positionDuoCaptions(sliced, { splitY: DUO_CAPTION_Y, soloY: profile?.captionY });
 
     return { tracks: sliced, duration, aspectRatio, reframed, duoSplit };
 }
@@ -191,6 +188,38 @@ export function buildShortTimeline(tracks, short, opts = {}) {
 /** Caption height for the stacked split: on the seam between the halves. */
 export const DUO_CAPTION_Y = 50;
 export const DUO_TRACK_ID = 'track-short-duo';
+
+/** Keep caption placement in sync with the framing underneath each caption. */
+export function positionDuoCaptions(tracks, { splitY = DUO_CAPTION_Y, soloY = 72 } = {}) {
+    const splitRanges = (tracks || []).flatMap(track => track.type === 'overlay'
+        ? (track.clips || []).filter(clip => clip.duoSplit === 'top').map(clip => ({
+            start: Number(clip.start) || 0,
+            end: (Number(clip.start) || 0) + (Number(clip.duration) || 0),
+        }))
+        : []);
+    for (const track of tracks || []) {
+        if (track.type !== 'text') continue;
+        for (const clip of track.clips || []) {
+            if (!isCaptionClip(clip, track)) continue;
+            const wordStart = Array.isArray(clip.words) && clip.words.length
+                ? Math.min(...clip.words.map(word => Number(word?.start)).filter(Number.isFinite)) : NaN;
+            const wordEnd = Array.isArray(clip.words) && clip.words.length
+                ? Math.max(...clip.words.map(word => Number(word?.end)).filter(Number.isFinite)) : NaN;
+            const start = Number.isFinite(wordStart) ? wordStart : Number(clip.start) || 0;
+            const end = Number.isFinite(wordEnd) ? wordEnd : start + (Number(clip.duration) || 0);
+            // Only captions over a split shot move. The others keep the place
+            // polish chose (safe zone, clear of the hook, reference video).
+            if (splitRanges.some(range => end > range.start + EPS && start < range.end - EPS)) {
+                clip.y = splitY;
+                clip.x = Number.isFinite(Number(clip.x)) ? clip.x : 50;
+                clip.position = undefined;
+            } else if (!Number.isFinite(Number(clip.y))) {
+                clip.y = Number.isFinite(Number(soloY)) ? Number(soloY) : 72;
+            }
+        }
+    }
+    return splitRanges.length;
+}
 
 /**
  * Stack the two speakers. For every base-track video clip whose asset has a
@@ -207,6 +236,11 @@ export function applyDuoSplit(tracks, { frameAspect, assets = [], scenes = null 
     let split = 0;
     for (const c of base.clips || []) {
         if (c.type && c.type !== 'video') continue;
+        // Virtual multicam already chose a single-speaker close-up for these
+        // shots. Keep it intact; the wide master shot is where the two-person
+        // split adds information. Untagged footage still gets the duo layout.
+        const cameraAngle = String(c.virtualCam?.angle || '').toLowerCase();
+        if (cameraAngle && cameraAngle !== 'wide') continue;
         const anchors = duoAnchorsFromScene(scenes[c.assetId]);
         if (!anchors) continue;
         const frames = duoSplitFrames({ ...anchors, sourceAspect: sourceAspectOf(c, assets), frameAspect });
@@ -243,4 +277,4 @@ export function applyDuoSplit(tracks, { frameAspect, assets = [], scenes = null 
     return split;
 }
 
-export default { sliceTimeline, buildShortTimeline, applyDuoSplit };
+export default { sliceTimeline, buildShortTimeline, applyDuoSplit, positionDuoCaptions };

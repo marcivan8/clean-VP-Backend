@@ -1456,7 +1456,14 @@ export function polishShort(built, profile, opts = {}) {
     // stays silent when there is truly no speech to caption.
     const captionPack = referenceStyle?.captionPack || profile?.captionPack;
     if (want.captions && captionPack) {
-        const baseFields = { ...(stylePackToClipFields(captionPack) || {}), ...(opts.captionStyle || {}) };
+        const packFields = stylePackToClipFields(captionPack) || {};
+        const baseFields = {
+            ...packFields,
+            ...(opts.captionStyle || {}),
+            // A targeted finish override (for example, Shorts typography)
+            // must keep the pack identity, casing and animation settings.
+            captionStyle: { ...(packFields.captionStyle || {}), ...(opts.captionStyle?.captionStyle || {}) },
+        };
         const requestedHighlight = opts.captionStyle?.captionStyle?.wordHighlight;
         const referenceHighlight = referenceStyle?.captionStyle?.wordHighlight;
         const explicitHighlight = requestedHighlight?.mode && requestedHighlight.mode !== 'none'
