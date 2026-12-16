@@ -2559,6 +2559,12 @@ export class MediaExecutionEngine {
                     }
                     // 5. Automatic placements on the words (A6).
                     const hasWords = Array.isArray(useTimelineStore.getState().captions) && useTimelineStore.getState().captions.length > 0;
+                    if (useTimelineStore.getState().editingStyle === 'interview') {
+                        const { placeInterviewPresentationCards } = await import('./interviewPresentationCards.js');
+                        const cards = placeInterviewPresentationCards(useTimelineStore);
+                        if (cards.placed > 0) done.push(`${cards.placed} editable speaker introduction card(s)`);
+                        else skipped.push(`speaker cards (${cards.skipped || 'no speaker turns found'})`);
+                    }
                     if ((recipe.broll || recipe.numberPops || recipe.illustrations) && hasWords) {
                         const events = await this._fetchSemanticEvents();
                         const { VideoEditorTools } = await import('./VideoEditorTools.js');
@@ -2583,15 +2589,18 @@ export class MediaExecutionEngine {
                     // 6. Animate detected emphasis/reveal moments on the
                     // footage and the graphics this recipe just placed. This
                     // also adds style-aware library SFX for compatible styles.
-                    try {
-                        const motion = await this.executeStoreAction({ action: 'animate_automatically', args: {} }, job);
-                        if (motion?.success) done.push('automatic moment animations');
-                        else skipped.push('automatic moment animations (no compatible moments found)');
-                    } catch (motionError) {
-                        console.warn('[apply_style_recipe] automatic animation failed:', motionError.message);
-                        skipped.push('automatic moment animations (service unavailable)');
+                    const cleanConversationStyle = ['interview', 'podcast'].includes(useTimelineStore.getState().editingStyle);
+                    if (!cleanConversationStyle) {
+                        try {
+                            const motion = await this.executeStoreAction({ action: 'animate_automatically', args: {} }, job);
+                            if (motion?.success) done.push('automatic moment animations');
+                            else skipped.push('automatic moment animations (no compatible moments found)');
+                        } catch (motionError) {
+                            console.warn('[apply_style_recipe] automatic animation failed:', motionError.message);
+                            skipped.push('automatic moment animations (service unavailable)');
+                        }
                     }
-                    if (referenceStyle?.motionCues?.length) {
+                    if (!cleanConversationStyle && referenceStyle?.motionCues?.length) {
                         const referenceMotion = applyReferenceMotionToTimeline(
                             useTimelineStore.getState().tracks,
                             referenceStyle,

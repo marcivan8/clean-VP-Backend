@@ -258,7 +258,7 @@ check('share() is still called inside the tap', () => {
     // before that call.
     const save = sheet.slice(sheet.indexOf('const save = (mode) => {'), sheet.indexOf('const saveSlowPath'));
     assert.ok(!/await/.test(save), 'an await before share() spends the activation and iOS throws NotAllowedError');
-    assert.match(save, /navigator\.share\(\{ files: \[readyFile\], title: readyFile\.name \}\)/);
+    assert.match(save, /navigator\.share\(\{ files: \[namedReadyFile\], title: namedReadyFile\.name \}\)/);
 });
 
 // ── 3 · the panels are legible ──────────────────────────────────────────────

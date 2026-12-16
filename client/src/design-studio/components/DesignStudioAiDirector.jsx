@@ -58,6 +58,7 @@ export default function DesignStudioAiDirector({
     onRemoveBackground,
     onSaveAsMotionScene,
     onSaveToTimeline,
+    onDesignResult = null,
     setDirections,
     directions,
     selectedFormat,
@@ -442,6 +443,15 @@ export default function DesignStudioAiDirector({
                 return;
             }
             setHistory(prev => [...prev, { role: 'assistant', text: replyMessage, success: true }]);
+            if (typeof onDesignResult === 'function') {
+                try {
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    const preview = typeof capturePreview === 'function' ? await capturePreview() : null;
+                    await onDesignResult({ message: replyMessage, preview });
+                } catch (handoffError) {
+                    console.warn('[DesignStudioAiDirector] chat result handoff failed:', handoffError.message);
+                }
+            }
             setStatusMessage({ type: 'success', text: replyMessage });
             if (typeof showToast === 'function') showToast(data.message || 'Updated the design.');
         } catch (err) {
@@ -491,7 +501,7 @@ export default function DesignStudioAiDirector({
                     }}
                 >
                     <Sparkles size={15} color="#00E5FF" />
-                    <span>AI Copilot</span>
+                    <span>ROKA</span>
                     <span style={{
                         width: '7px',
                         height: '7px',
@@ -548,7 +558,7 @@ export default function DesignStudioAiDirector({
                     </div>
                     <div>
                         <div style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A', letterSpacing: '-0.01em' }}>
-                            VIBED AI Copilot
+                            ROKA
                         </div>
                     </div>
                 </div>

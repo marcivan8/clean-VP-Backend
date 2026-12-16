@@ -41,11 +41,11 @@ export const EDITING_STYLES = {
         id: 'interview',
         // Silence removal: shortest pause that gets cut, and breathing room kept around speech.
         pacing: { minSilence: 0.7, padding: 0.15 },
-        recipeId: 'explainer',
+        recipeId: 'interview',
         rhythmZoom: 'subtle',
         transition: 'dip',
         targetDuration: null,
-        guidance: 'Interview: preserve complete questions and answers, switch to the active speaker, and use clean captions, restrained b-roll, subtle motion, and occasional topic-matched vector illustrations.',
+        guidance: 'Interview: preserve complete questions and answers, switch to the active speaker, use clean captions and editable speaker introduction cards with known names and roles. Keep the footage clean; add other graphics only when the user explicitly names what and where.',
     },
     podcast: {
         id: 'podcast',
@@ -55,7 +55,7 @@ export const EDITING_STYLES = {
         rhythmZoom: 'subtle',
         transition: 'dip',
         targetDuration: null,
-        guidance: 'Podcast: keep the natural flow and clear audio; use readable captions, gentle motion, restrained b-roll, subtle animated quote/topic graphics, and occasional vector illustrations. Avoid flashy effects.',
+        guidance: 'Podcast: keep the natural flow and clear audio, use readable captions and gentle camera rhythm. Keep the footage clean; do not add decorative graphics or speaker cards unless the user explicitly names what and where.',
     },
     reel: {
         id: 'reel',
@@ -263,11 +263,16 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
         // Generic Auto used to jump from captions straight to a fixed recipe.
         // This adds sparse, transcript-grounded visual beats before the
         // selected style's finishing treatment.
-        steps.push({ key: 'storyboard', prompt: 'Storyboard the whole video' });
+        // Interview and podcast Auto keep the footage clean. The generic
+        // storyboard adds unrelated highlight boxes, underlines and topic
+        // graphics; Interview's recipe adds speaker introductions separately.
+        if (!['interview', 'podcast'].includes(style.id)) steps.push({ key: 'storyboard', prompt: 'Storyboard the whole video' });
         steps.push({
             key: 'recipe',
             prompt: facts.hasStyleReference
-                ? `Apply the ${style.recipeId} style recipe. Match the attached reference video’s typography, colors, pacing, captions, graphics, motion, and transitions. Choose relevant b-roll, animated vector illustrations, and SFX for the source content. Use only source footage on the timeline; never add the reference video as footage.`
+                ? ['interview', 'podcast'].includes(style.id)
+                    ? `Apply the ${style.id} style recipe. Use the reference for pacing and caption typography. Keep the footage clean; ${style.id === 'interview' ? 'use editable speaker introduction cards' : 'do not add speaker cards'}. Add any other graphic only when the user explicitly names what and where. Use source footage only; never put the reference video on the timeline.`
+                    : `Apply the ${style.recipeId} style recipe. Match the attached reference video’s typography, colors, pacing, captions, graphics, motion, and transitions. Choose relevant b-roll, animated vector illustrations, and SFX for the source content. Use only source footage on the timeline; never add the reference video as footage.`
                 : `Apply the ${style.recipeId} style recipe`,
         });
     }

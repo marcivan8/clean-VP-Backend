@@ -27,6 +27,7 @@ const { EditPlanner } = await import('../client/src/agent/EditPlanner.js');
 const { ContextGenerator } = await import('../client/src/agent/ContextGenerator.js');
 const { cacheActiveEditingSkills } = await import('../client/src/agent/EditingSkills.js');
 const { runAutopilot, stopAutopilot } = await import('../client/src/agent/StyleAutopilot.js');
+const { planInterviewPresentationCards, placeInterviewPresentationCards } = await import('../client/src/agent/interviewPresentationCards.js');
 
 const tm = window.timelineManager;
 function setTimeline(dur = 300, extra = {}) {
@@ -50,15 +51,28 @@ await check('five styles, each pointing at a real recipe, transition and zoom pr
         assert.ok(TRANSITION_TYPES.includes(s.transition), `${id} transition`);
         assert.ok(['subtle', 'dynamic', 'cinematic'].includes(s.rhythmZoom), `${id} zoom`);
         assert.ok(s.guidance.length > 20 && s.guidance.length <= 300, `${id} guidance length (server caps at 300)`);
-        assert.match(s.guidance, /b-roll/i, `${id} Normal-mode guidance should request style-appropriate cutaways`);
-        assert.ok(STYLE_RECIPES[s.recipeId].broll, `${id} recipe must wire contextual cutaways in Normal and Auto edits`);
+        if (['interview', 'podcast'].includes(id)) {
+            if (id === 'podcast') {
+                assert.match(s.guidance, /do not add decorative graphics or speaker cards/i);
+                assert.equal(STYLE_RECIPES[s.recipeId].captionPack, 'podcast');
+            } else {
+                assert.match(s.guidance, /editable speaker introduction cards/i);
+                assert.match(s.guidance, /only when the user explicitly names what and where/i);
+            }
+            assert.equal(STYLE_RECIPES[s.recipeId].broll, null);
+            assert.equal(STYLE_RECIPES[s.recipeId].illustrations, null);
+            assert.equal(STYLE_RECIPES[s.recipeId].numberPops, false);
+        } else {
+            assert.match(s.guidance, /b-roll/i, `${id} Normal-mode guidance should request style-appropriate cutaways`);
+            assert.ok(STYLE_RECIPES[s.recipeId].broll, `${id} recipe must wire contextual cutaways in Normal and Auto edits`);
+        }
     }
     assert.equal(ES.getEditingStyle('nope'), null);
     assert.equal(ES.normalizeEditingMode('auto'), 'auto');
     assert.equal(ES.normalizeEditingMode('x'), 'normal');
 });
-await check('each editing style recipe can place transcript-matched vector illustrations', () => {
-    for (const recipe of Object.values(STYLE_RECIPES)) {
+await check('non-conversation recipes can place transcript-matched vector illustrations', () => {
+    for (const recipe of Object.values(STYLE_RECIPES).filter(item => !['interview', 'podcast'].includes(item.id))) {
         assert.ok(recipe.illustrations?.max > 0, `${recipe.id} has no illustration pass`);
     }
     const engine = read('../client/src/agent/MediaExecutionEngine.js');
@@ -66,6 +80,11 @@ await check('each editing style recipe can place transcript-matched vector illus
     assert.match(engine, /tools\.placeContextualIllustrations\(\{ max: recipe\.illustrations\.max \}\)/);
     assert.match(tools, /addTemplateClip\('icon'/);
     assert.match(tools, /applyPresetToClip\(clip, look\.motion/);
+    assert.equal(STYLE_RECIPES.interview.illustrations, null, 'interview Auto should not add contextual decorative graphics');
+    assert.equal(STYLE_RECIPES.podcast.illustrations, null, 'podcast Auto should not add contextual decorative graphics');
+    assert.equal(STYLE_RECIPES.podcast.numberPops, false, 'podcast Auto should not add number graphics');
+    assert.match(engine, /editingStyle === 'interview'[\s\S]*?placeInterviewPresentationCards/);
+    assert.match(engine, /if \(!cleanConversationStyle\)[\s\S]*?animate_automatically/);
 });
 await check('generic requests and questions', () => {
     for (const t of ['edit it', 'Edit the video', 'go', '', 'monte la vidéo', 'vas-y', 'fais le montage']) assert.ok(ES.isGenericEditRequest(t), t);
@@ -81,12 +100,13 @@ await check('generic requests and questions', () => {
 });
 await check('playbooks: cuts first, captions after them, levelling after cuts', () => {
     const keys = (id, req = 'edit it', facts = { hasTranscript: true }) => ES.buildAutopilotSteps(id, req, facts).map(s => s.key);
-    // Non-Reel styles storyboard transcript-timed beats before their finishing
-    // recipe; Reel Pro Finish owns its own scene planner and creative treatment.
+    // Interview and podcast Auto use clean, restrained treatments instead of
+    // the general motion storyboard; only Interview gets speaker cards.
+    // Reel Pro Finish owns its own scene planner and creative treatment.
     assert.deepEqual(keys('talking_head'), ['cleanup', 'captions', 'storyboard', 'recipe']);
     assert.deepEqual(keys('vlog'), ['silences', 'enhance', 'captions', 'storyboard', 'recipe']);
-    assert.deepEqual(keys('podcast'), ['cleanup', 'captions', 'storyboard', 'recipe']);
-    assert.deepEqual(keys('interview'), ['cleanup', 'captions', 'storyboard', 'recipe']);
+    assert.deepEqual(keys('podcast'), ['cleanup', 'captions', 'recipe']);
+    assert.deepEqual(keys('interview'), ['cleanup', 'captions', 'recipe']);
     assert.deepEqual(keys('reel'), ['short', 'vertical', 'cleanup', 'finish']);
     assert.deepEqual(keys('reel', 'go', {}), ['transcript', 'short', 'vertical', 'cleanup', 'finish']);
     const referenceSteps = ES.buildAutopilotSteps('reel', 'I want to edit my video just like this reference video', { hasTranscript: true, hasStyleReference: true });
@@ -97,9 +117,47 @@ await check('playbooks: cuts first, captions after them, levelling after cuts', 
     assert.deepEqual(keys('interview', 'cut the intro'), ['request']);
     assert.deepEqual(keys('talking_head', 'animate it'), ['request']);
     assert.deepEqual(keys('podcast', 'remove the repetitions'), ['request']);
+    assert.deepEqual(keys('interview', 'add a logo card at 00:12'), ['request']);
+    assert.deepEqual(keys('podcast', 'add a lower third at 00:12'), ['request']);
+    const interviewReference = ES.buildAutopilotSteps('interview', 'edit it like this reference', { hasTranscript: true, hasStyleReference: true }).at(-1).prompt;
+    assert.match(interviewReference, /speaker introduction cards/i);
+    assert.match(interviewReference, /only when the user explicitly names what and where/i);
+    const podcastReference = ES.buildAutopilotSteps('podcast', 'edit it like this reference', { hasTranscript: true, hasStyleReference: true }).at(-1).prompt;
+    assert.match(podcastReference, /do not add speaker cards/i);
     assert.deepEqual(keys('nope'), []);
     assert.deepEqual(keys('talking_head', 'edit it', { hasTranscript: false, visualOnly: true }), ['montage']);
     assert.deepEqual(keys('reel', 'edit it', { hasTranscript: false, visualOnly: true }), ['montage', 'vertical']);
+});
+await check('speaker cards use diarized labels/roles and map source times through timeline cuts', () => {
+    const planned = planInterviewPresentationCards({
+        speakerMap: {
+            SPEAKER_00: { role: 'interviewer', label: 'Interviewer', words: [{ word: 'hello', start: 5, end: 5.3 }] },
+            SPEAKER_01: { role: 'guest', label: 'Guest', words: [{ word: 'thanks', start: 12, end: 12.3 }] },
+        },
+        videoClips: [
+            { start: 0, duration: 7, offset: 0, speed: 1 },
+            { start: 7, duration: 10, offset: 10, speed: 1 },
+        ],
+        duration: 17,
+    });
+    assert.deepEqual(planned.map(card => [card.name, card.role, card.start]), [
+        ['Interviewer', 'Host', 5], ['Guest', 'Interview guest', 9],
+    ]);
+    const named = planInterviewPresentationCards({
+        speakerMap: { spk: { name: 'Amina', jobTitle: 'Founder', words: [{ word: 'welcome', start: 0 }] } },
+        videoClips: [{ start: 0, duration: 10, offset: 0, speed: 1 }], duration: 10,
+    });
+    assert.deepEqual([named[0].name, named[0].role], ['Amina', 'Founder']);
+    setTimeline(17, { editingStyle: 'interview', speakerMap: {
+        SPEAKER_00: { role: 'interviewer', label: 'Interviewer', words: [{ word: 'hello', start: 5, end: 5.3 }] },
+        SPEAKER_01: { role: 'guest', label: 'Guest', words: [{ word: 'thanks', start: 12, end: 12.3 }] },
+    } });
+    const placed = placeInterviewPresentationCards(S);
+    assert.equal(placed.placed, 2);
+    const cards = S.getState().tracks.flatMap(track => track.clips || []).filter(clip => clip.template?.kind === 'lower-third-minimal');
+    assert.equal(cards.length, 2);
+    assert.ok(cards.every(clip => clip.template.params.autoInterviewSpeakerId && clip.template.params.name && clip.template.params.role));
+    assert.equal(placeInterviewPresentationCards(S).placed, 0, 'rerunning the recipe must not duplicate auto speaker cards');
 });
 await check('pacing per style', () => {
     assert.ok(ES.stylePacing('podcast').minSilence > ES.stylePacing('talking_head').minSilence);
@@ -200,6 +258,30 @@ await check('a group that changes nothing adds no undo step', () => {
     S.getState().beginHistoryGroup(); S.getState().endHistoryGroup();
     assert.equal(S.getState().past.length, n);
     assert.equal(S.getState()._historyGroupBase, null);
+});
+await check('a failed nested Auto job rolls back only its own work and preserves the rest of the run', () => {
+    setTimeline(360);
+    const countTemplates = () => S.getState().tracks.flatMap(track => track.clips || []).filter(clip => clip.type === 'template').length;
+    const initialCount = countTemplates();
+    const initialPast = S.getState().past.length;
+    const store = S.getState();
+
+    store.beginHistoryGroup(); // Auto run
+    store.addTemplateClip('counter', { text: 'completed before retakes' }, { start: 5, select: false });
+    S.getState().beginHistoryGroup(); // multi-command retake job
+    S.getState().addTemplateClip('price-pop', { text: 'partial failed step' }, { start: 20, select: false });
+    S.getState().cancelHistoryGroup();
+
+    assert.equal(S.getState()._historyGroupDepth, 1, 'outer Auto group remains active');
+    assert.equal(countTemplates(), initialCount + 1, 'only the failed job’s partial work was rolled back');
+    S.getState().addTemplateClip('lower-third-minimal', { name: 'later motion layer', role: 'test' }, { start: 30, select: false });
+    S.getState().endHistoryGroup();
+
+    assert.equal(S.getState()._historyGroupDepth, 0);
+    assert.equal(S.getState().past.length, initialPast + 1, 'the remaining Auto edits still form one undo step');
+    assert.equal(countTemplates(), initialCount + 2, 'later Auto steps can continue after the failed nested job');
+    S.getState().undo();
+    assert.equal(countTemplates(), initialCount, 'one undo restores the state from before Auto');
 });
 
 log('store: style saved per project, mode never saved');

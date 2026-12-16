@@ -21,6 +21,7 @@ import { clipsInGroup } from '../../motion/ClipGrouping.js';
 import RotateHandle from './RotateHandle.jsx';
 import ResizeHandle from './ResizeHandle.jsx';
 import { hasLayoutFrame, frameToCss } from '../../motion/LayoutPresets.js';
+import { shouldPreloadDuoSplitClip } from '../../motion/DuoSplitPreview.js';
 import TemplateCanvas from './TemplateCanvas.jsx';
 import { resolveTimelineEffectGraphPreview, resolveTimelineFadeOpacity, resolveTimelineFadeOverlays, resolveTimelineVignetteStyle } from '../../motion/TimelineVisualEffects.js';
 import { vectorMatteDataUrl } from '../../motion/VectorGraphics.js';
@@ -383,20 +384,30 @@ const OverlayVideo = ({ clip, src, currentTime, isPlaying, style, motionContext 
     React.useEffect(() => {
         const v = ref.current;
         if (!v) return;
-        try {
-            const nativePlayback = isPlaying && speed > 0;
-            v.playbackRate = Math.max(0.05, Math.abs(speed));
-            const drift = Math.abs((v.currentTime || 0) - target);
-            if (nativePlayback) {
-                if (drift > 0.25) v.currentTime = target;
-                if (v.paused) v.play().catch(() => { /* autoplay refusal: stays on the seeked frame */ });
-            } else {
-                if (!v.paused) v.pause();
-                if (drift > (isPlaying ? 1 / 60 : 0.04)) v.currentTime = target;
+        const sync = () => {
+            try {
+                const nativePlayback = isPlaying && speed > 0;
+                v.playbackRate = Math.max(0.05, Math.abs(speed));
+                const drift = Math.abs((v.currentTime || 0) - target);
+                if (nativePlayback) {
+                    if (drift > 0.25) v.currentTime = target;
+                    if (v.paused) v.play().catch(() => { /* autoplay refusal: stays on the seeked frame */ });
+                } else {
+                    if (!v.paused) v.pause();
+                    if (drift > (isPlaying ? 1 / 60 : 0.04)) v.currentTime = target;
+                }
+            } catch (err) {
+                console.warn('[GraphicOverlay] overlay video sync failed:', err?.message);
             }
-        } catch (err) {
-            console.warn('[GraphicOverlay] overlay video sync failed:', err?.message);
-        }
+        };
+        // A preloaded split clip can mount before its metadata is available.
+        // Re-run the seek when metadata arrives so the first visible frame is
+        // already the right moment rather than a source-start flash.
+        v.addEventListener('loadedmetadata', sync);
+        try {
+            sync();
+        } catch { /* sync contains media readiness and seek errors */ }
+        return () => v.removeEventListener('loadedmetadata', sync);
     }, [target, isPlaying, speed]);
 
     const radial = radialBlurAtTime(clip, currentTime);
@@ -1005,6 +1016,10 @@ function resolveShakeTransform(effects, currentTime, clip, scale) {
 }
 
 const GraphicOverlay = ({ placementFilter = 'all', onWarning = null }) => {
+    // Split speaker shots are two video overlays. Mount them just before the
+    // cut so their media elements can load and seek while the previous shot
+    // is still visible; otherwise the base shot flashes through until both
+    // overlay decoders produce their first frame.
     const containerRef = React.useRef(null);
     const gestureRef = React.useRef({});
     const clipElRefs = React.useRef({});
@@ -1096,7 +1111,9 @@ const GraphicOverlay = ({ placementFilter = 'all', onWarning = null }) => {
     const activeClips = overlayTracks.flatMap(track =>
         track.clips
             .flatMap(clip => {
-                if (!(currentTime >= clip.start && currentTime < clip.start + clip.duration)) return [];
+                const active = currentTime >= clip.start && currentTime < clip.start + clip.duration;
+                const preloadingDuo = shouldPreloadDuoSplitClip(clip, currentTime);
+                if (!active && !preloadingDuo) return [];
                 if (clip.isCompound && Array.isArray(clip.compoundLayers)) {
                     // Compound clip: unpack and position active constituent graphic layers
                     return clip.compoundLayers
@@ -1123,14 +1140,16 @@ const GraphicOverlay = ({ placementFilter = 'all', onWarning = null }) => {
                                 },
                                 trackId: track.id,
                                 trackType: l.trackType || 'overlay',
+                                preloadOnly: preloadingDuo,
                             };
                         });
                 }
                 if (clip.sceneId && clip.sceneNodeId && matteNodeKeys.has(`${clip.sceneId}:${clip.sceneNodeId}`)) return [];
                 const isSandwich = clip.placement === 'behind_subject' || clip.placement === 'behind_speaker';
-                if (placementFilter === 'behind_subject') return isSandwich ? [{ clip, trackId: track.id, trackType: track.type }] : [];
-                if (placementFilter === 'front') return (hasActiveMatte ? !isSandwich : true) ? [{ clip, trackId: track.id, trackType: track.type }] : [];
-                return [{ clip, trackId: track.id, trackType: track.type }];
+                const entry = { clip, trackId: track.id, trackType: track.type, preloadOnly: preloadingDuo };
+                if (placementFilter === 'behind_subject') return isSandwich ? [entry] : [];
+                if (placementFilter === 'front') return (hasActiveMatte ? !isSandwich : true) ? [entry] : [];
+                return [entry];
             })
     );
     if (activeClips.length === 0) return null;
@@ -1267,7 +1286,7 @@ const GraphicOverlay = ({ placementFilter = 'all', onWarning = null }) => {
 
     return (
         <div ref={containerRef} className={`absolute inset-0 pointer-events-none overflow-hidden ${placementFilter === 'behind_subject' ? 'z-[2]' : 'z-10'}`}>
-            {renderGroupedOverlayEntries(activeClips, activeClips.map(({ clip, trackId, trackType }) => {
+            {renderGroupedOverlayEntries(activeClips, activeClips.map(({ clip, trackId, trackType, preloadOnly }) => {
                 const isActive = clip.id === activeClipId;
                 const asset = clip.assetId ? assets.find(item => item.id === clip.assetId) : null;
                 // Keep template/vector graphics on the exact same safe graph
@@ -1364,11 +1383,11 @@ const GraphicOverlay = ({ placementFilter = 'all', onWarning = null }) => {
                         data-snap-id={clip.id}
                             {...handlers}
                             className={`absolute select-none ${isActive ? 'ring-1 ring-primary ring-inset' : ''}`}
-                            style={{ ...css.box, ...sceneMaskCss(clip.sceneMask), ...(revealClip ? { clipPath: revealClip } : {}), ...matteStyle, ...(clip.blendMode && clip.blendMode !== 'source-over' ? { mixBlendMode: clip.blendMode === 'addition' ? 'plus-lighter' : clip.blendMode } : {}), pointerEvents: 'auto', touchAction: 'none', cursor: isActive ? 'grab' : 'pointer' }}
+                            style={{ ...css.box, ...sceneMaskCss(clip.sceneMask), ...(revealClip ? { clipPath: revealClip } : {}), ...matteStyle, ...(clip.blendMode && clip.blendMode !== 'source-over' ? { mixBlendMode: clip.blendMode === 'addition' ? 'plus-lighter' : clip.blendMode } : {}), visibility: preloadOnly ? 'hidden' : undefined, pointerEvents: preloadOnly ? 'none' : 'auto', touchAction: 'none', cursor: isActive ? 'grab' : 'pointer' }}
                         >
                             <LayerEffectFilters clip={renderClip} scale={shadowScale} currentTime={currentTime} />
                             {isVideo
-                                ? <OverlayVideo clip={renderClip} src={src} currentTime={currentTime} isPlaying={isPlaying} style={mediaStyle} />
+                                ? <OverlayVideo clip={renderClip} src={src} currentTime={currentTime} isPlaying={isPlaying && !preloadOnly} style={mediaStyle} />
                                 : <OverlayImage clip={renderClip} src={src} style={mediaStyle} framed currentTime={currentTime} />}
                             {isVideo && fadeOverlays.map((fade, index) => <div key={`fade-${index}`} aria-hidden="true" style={{ position: 'absolute', inset: 0, backgroundColor: fade.color, opacity: fade.opacity, pointerEvents: 'none' }} />)}
                             {vignetteStyle && <div aria-hidden="true" style={vignetteStyle} />}
@@ -1406,6 +1425,7 @@ const GraphicOverlay = ({ placementFilter = 'all', onWarning = null }) => {
                             top: `${motion.y}%`,
                             width: `${DEFAULT_WIDTH_FRACTION * (Number.isFinite(motion.scale) ? motion.scale : 1)}%`,
                             transform,
+                            ...(preloadOnly ? { visibility: 'hidden', pointerEvents: 'none' } : {}),
                             ...sceneMaskCss(clip.sceneMask),
                             ...(revealClip ? { clipPath: revealClip } : {}),
                             ...matteStyle,

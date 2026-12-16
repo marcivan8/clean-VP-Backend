@@ -16,7 +16,7 @@ import React, { useState } from 'react';
 import {
     Layers, FolderOpen, Palette, Component, Eye, EyeOff, Lock, Unlock,
     Trash2, Type, Square, Circle, Image as ImageIcon, Star, Minus,
-    Frame, Search, Plus, Check, PanelLeftClose, PanelLeftOpen,
+    Frame, Search, Plus, Check, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight,
     UploadCloud, Film, ArrowUpRight, GripVertical
 } from 'lucide-react';
 import { STARTER_COMPONENTS } from '../designSystem.js';
@@ -94,7 +94,7 @@ export default function LayersAndAssetsPanel({
     const [drawerExpanded, setDrawerExpanded] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
     const [componentQuery, setComponentQuery] = useState('');
-    const [componentCategory, setComponentCategory] = useState('All');
+    const [expandedComponentFolders, setExpandedComponentFolders] = useState({});
 
     // Layer type icon helper
     const getLayerIcon = (type) => {
@@ -152,15 +152,24 @@ export default function LayersAndAssetsPanel({
     ];
 
     const allLibraryComponents = [...customComponents, ...STARTER_COMPONENTS];
-    const componentCategories = ['All', ...new Set(allLibraryComponents.map(component => component.category || 'Other'))];
-    const filterLibrary = (component) => {
-        const query = componentQuery.trim().toLowerCase();
+    const query = componentQuery.trim().toLowerCase();
+    const componentGroups = allLibraryComponents.reduce((groups, component) => {
         const searchable = [component.name, component.category, component.description, ...(component.tags || [])].filter(Boolean).join(' ').toLowerCase();
-        return (componentCategory === 'All' || (component.category || 'Other') === componentCategory)
-            && (!query || searchable.includes(query));
-    };
-    const filteredCustomComponents = customComponents.filter(filterLibrary);
-    const filteredStarterComponents = STARTER_COMPONENTS.filter(filterLibrary);
+        if (query && !searchable.includes(query)) return groups;
+        const category = component.category || 'Other';
+        if (!groups.has(category)) groups.set(category, []);
+        groups.get(category).push({
+            component,
+            custom: customComponents.some(item => item.id === component.id),
+        });
+        return groups;
+    }, new Map());
+    const sortedComponentGroups = [...componentGroups.entries()]
+        .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    const componentCount = sortedComponentGroups.reduce((total, [, items]) => total + items.length, 0);
+    const isComponentFolderExpanded = (category, index) => query
+        ? true
+        : expandedComponentFolders[category] ?? index === 0;
 
     return (
         <div style={{
@@ -681,144 +690,58 @@ export default function LayersAndAssetsPanel({
                                         <Search size={13} color="#94A3B8" />
                                         <input id="component-library-search" type="search" value={componentQuery} onChange={(event) => setComponentQuery(event.target.value)} placeholder="Search components and icons…" style={{ minWidth: 0, width: '100%', border: 'none', outline: 'none', background: 'transparent', fontSize: '11px', color: '#0F172A' }} />
                                     </div>
-                                    <select aria-label="Filter component category" value={componentCategory} onChange={(event) => setComponentCategory(event.target.value)} style={{ width: '100%', padding: '7px 8px', border: '1px solid #E2E8F0', borderRadius: '6px', background: '#FFFFFF', color: '#334155', fontSize: '11px' }}>
-                                        {componentCategories.map(category => <option key={category} value={category}>{category === 'All' ? 'All categories' : category}</option>)}
-                                    </select>
-                                    <span style={{ fontSize: '10px', color: '#64748B' }}>{filteredCustomComponents.length + filteredStarterComponents.length} components and icons · inserted as editable layers</span>
+                                    <span style={{ fontSize: '10px', color: '#64748B' }}>{componentCount} components and icons · grouped by category</span>
                                     <span style={{ fontSize: '10px', color: '#64748B', lineHeight: 1.4 }}>Lucide icon vectors are free to use under the ISC license. <a href="https://lucide.dev/icons" target="_blank" rel="noreferrer" style={{ color: '#0B7C91', fontWeight: 600 }}>Browse Lucide</a></span>
                                 </div>
 
-                                {/* Custom Components Section */}
-                                {filteredCustomComponents.length > 0 && (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2px' }}>
-                                            <span style={{ fontSize: '10px', fontFamily: 'var(--f-mono, monospace)', fontWeight: 700, color: '#0B7C91', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-                                                Your Components ({filteredCustomComponents.length})
-                                            </span>
-                                        </div>
-                                        {filteredCustomComponents.map(cmp => (
-                                            <div
-                                                key={cmp.id}
-                                                style={{
-                                                    background: '#FFFFFF',
-                                                    border: '1px solid #00E5FF44',
-                                                    borderRadius: '8px',
-                                                    padding: '8px 10px',
-                                                    display: 'flex',
-                                                    flexDirection: 'column',
-                                                    gap: '4px',
-                                                    boxShadow: '0 2px 8px rgba(0, 229, 255, 0.08)',
-                                                }}
-                                            >
-                                                <ComponentPreview component={cmp} />
-                                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                                    <span style={{ fontWeight: 600, color: '#0F172A', fontSize: '11.5px' }}>{cmp.name}</span>
-                                                    <span style={{ fontSize: '9px', color: '#16A34A', background: '#DCFCE7', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>MASTER</span>
-                                                </div>
-                                                <span style={{ fontSize: '10.5px', color: '#64748B' }}>
-                                                    {cmp.w} x {cmp.h} px · {(cmp.layers || []).length} layer{(cmp.layers || []).length > 1 ? 's' : ''}
-                                                </span>
-                                                <div style={{ display: 'flex', gap: '4px', marginTop: '3px' }}>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => onInsertComponent(cmp)}
-                                                        style={{
-                                                            flex: 1,
-                                                            padding: '4px 8px',
-                                                            background: '#0B7C91',
-                                                            color: '#FFFFFF',
-                                                            border: 'none',
-                                                            borderRadius: '5px',
-                                                            cursor: 'pointer',
-                                                            fontWeight: 600,
-                                                            fontSize: '11px',
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            gap: '4px',
-                                                        }}
-                                                    >
-                                                        <Plus size={12} />
-                                                    <span>Insert editable layers</span>
-                                                    </button>
-                                                    {onDeleteCustomComponent && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => onDeleteCustomComponent(cmp.id)}
-                                                            style={{
-                                                                padding: '4px 7px',
-                                                                background: '#FEE2E2',
-                                                                color: '#EF4444',
-                                                                border: 'none',
-                                                                borderRadius: '5px',
-                                                                cursor: 'pointer',
-                                                                display: 'flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                            }}
-                                                            title="Delete custom component"
-                                                        >
-                                                            <Trash2 size={12} />
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
+                                {sortedComponentGroups.length === 0 && (
+                                    <p style={{ margin: 0, padding: '14px 8px', textAlign: 'center', color: '#64748B', fontSize: '11px' }}>No components match your search.</p>
                                 )}
-
-                                {/* System Starter Components */}
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                    <span style={{ fontSize: '10px', fontFamily: 'var(--f-mono, monospace)', fontWeight: 700, color: '#64748B', letterSpacing: '0.08em', textTransform: 'uppercase', padding: '0 2px' }}>
-                                        Built-in Components & Icons ({filteredStarterComponents.length})
-                                    </span>
-                                    {filteredStarterComponents.map(cmp => (
-                                        <div
-                                            key={cmp.id}
-                                            style={{
-                                                background: '#F8FAFC',
-                                                border: '1px solid #E2E8F0',
-                                                borderRadius: '8px',
-                                                padding: '10px',
-                                                display: 'flex',
-                                                flexDirection: 'column',
-                                                gap: '4px',
-                                            }}
-                                        >
-                                            <ComponentPreview component={cmp} />
-                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                                <span style={{ fontWeight: 600, color: '#0F172A', fontSize: '11.5px' }}>{cmp.name}</span>
-                                                <span style={{ fontSize: '9.5px', color: '#0B7C91', fontWeight: 600 }}>{cmp.category}</span>
-                                            </div>
-                                            {cmp.description && <span style={{ fontSize: '10px', color: '#64748B', lineHeight: 1.4 }}>{cmp.description}</span>}
-                                            <span style={{ fontSize: '10.5px', color: '#64748B' }}>
-                                                {cmp.w} × {cmp.h} px · {cmp.layers.length} editable {cmp.category === 'Icons · Lucide' ? 'vector paths' : 'layers'}
-                                            </span>
+                                {sortedComponentGroups.map(([category, items], index) => {
+                                    const expanded = isComponentFolderExpanded(category, index);
+                                    return (
+                                        <section key={category} style={{ border: '1px solid #E2E8F0', borderRadius: '8px', overflow: 'hidden', background: '#FFFFFF' }}>
                                             <button
                                                 type="button"
-                                                onClick={() => onInsertComponent(cmp)}
-                                                style={{
-                                                    marginTop: '4px',
-                                                    padding: '5px 8px',
-                                                    background: '#0B7C91',
-                                                    color: '#FFFFFF',
-                                                    border: 'none',
-                                                    borderRadius: '5px',
-                                                    cursor: 'pointer',
-                                                    fontWeight: 600,
-                                                    fontSize: '11px',
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'center',
-                                                    gap: '4px',
-                                                }}
+                                                aria-expanded={expanded}
+                                                onClick={() => setExpandedComponentFolders(current => ({ ...current, [category]: !isComponentFolderExpanded(category, index) }))}
+                                                style={{ width: '100%', minHeight: 38, padding: '0 9px', display: 'flex', alignItems: 'center', gap: 7, border: 0, background: expanded ? '#F1F5F9' : '#FFFFFF', color: '#1E293B', cursor: 'pointer', textAlign: 'left' }}
                                             >
-                                                <Plus size={12} />
-                                                <span>Insert editable layers</span>
+                                                {expanded ? <ChevronDown size={14} color="#0B7C91" /> : <ChevronRight size={14} color="#64748B" />}
+                                                <FolderOpen size={14} color="#0B7C91" />
+                                                <span style={{ flex: 1, fontSize: '11px', fontWeight: 700 }}>{category}</span>
+                                                <span style={{ fontFamily: 'var(--f-mono, monospace)', fontSize: '9px', color: '#64748B' }}>{items.length}</span>
                                             </button>
-                                        </div>
-                                    ))}
-                                </div>
+                                            {expanded && (
+                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 7, padding: 8 }}>
+                                                    {items.map(({ component: cmp, custom }) => (
+                                                        <article key={`${custom ? 'custom' : 'starter'}-${cmp.id}`} style={{ background: custom ? '#FFFFFF' : '#F8FAFC', border: custom ? '1px solid #00E5FF44' : '1px solid #E2E8F0', borderRadius: 7, padding: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                                                            <ComponentPreview component={cmp} />
+                                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5 }}>
+                                                                <span style={{ fontWeight: 600, color: '#0F172A', fontSize: '11px' }}>{cmp.name}</span>
+                                                                {custom && <span style={{ flex: 'none', fontSize: '8px', color: '#0B7C91', background: '#CFFAFE', padding: '2px 5px', borderRadius: 4, fontWeight: 700 }}>YOUR COMPONENT</span>}
+                                                            </div>
+                                                            {cmp.description && <span style={{ fontSize: '9.5px', color: '#64748B', lineHeight: 1.35 }}>{cmp.description}</span>}
+                                                            <span style={{ fontSize: '9.5px', color: '#64748B' }}>
+                                                                {cmp.w} × {cmp.h} px · {(cmp.layers || []).length} editable {(cmp.category || '') === 'Icons · Lucide' ? 'vector paths' : 'layers'}
+                                                            </span>
+                                                            <div style={{ display: 'flex', gap: 5 }}>
+                                                                <button type="button" onClick={() => onInsertComponent(cmp)} style={{ flex: 1, minHeight: 28, padding: '4px 7px', background: '#0B7C91', color: '#FFFFFF', border: 0, borderRadius: 5, cursor: 'pointer', fontWeight: 600, fontSize: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+                                                                    <Plus size={11} /> Insert editable layers
+                                                                </button>
+                                                                {custom && onDeleteCustomComponent && (
+                                                                    <button type="button" onClick={() => onDeleteCustomComponent(cmp.id)} title="Delete custom component" aria-label={`Delete ${cmp.name}`} style={{ padding: '4px 7px', background: '#FEE2E2', color: '#EF4444', border: 0, borderRadius: 5, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                                        <Trash2 size={12} />
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                        </article>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </section>
+                                    );
+                                })}
                             </div>
                         )}
                     </div>

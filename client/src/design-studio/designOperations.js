@@ -11,11 +11,86 @@
  */
 import { sanitizeLayerPatch, isSafeFill } from './designVariations.js';
 
-export const CREATABLE_TYPES = new Set(['rect', 'ellipse', 'star', 'line', 'badge', 'text', 'image']);
+export const CREATABLE_TYPES = new Set(['rect', 'ellipse', 'star', 'line', 'badge', 'text', 'image', 'vector']);
 export const MAX_LAYERS = 80;
+const MAX_VECTOR_PATH_LENGTH = 12000;
+const MAX_VECTOR_COMMANDS = 800;
+const VECTOR_COMMAND_ARGS = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, Z: 0 };
 
 let seq = 0;
 const newId = (prefix) => `${prefix}_${Date.now().toString(36)}_${(seq++).toString(36)}`;
+
+/** Accept a deliberately small SVG path grammar; reject markup, arc commands,
+ * malformed argument groups, and extreme values before paths reach the SVG DOM. */
+export function isSafeVectorPath(pathD) {
+    if (typeof pathD !== 'string' || !pathD.trim() || pathD.length > MAX_VECTOR_PATH_LENGTH) return false;
+    const tokens = [];
+    const tokenPattern = /([a-zA-Z])|([-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?)/gy;
+    let cursor = 0;
+    while (cursor < pathD.length) {
+        while (cursor < pathD.length && /[\s,]/.test(pathD[cursor])) cursor++;
+        if (cursor >= pathD.length) break;
+        tokenPattern.lastIndex = cursor;
+        const match = tokenPattern.exec(pathD);
+        if (!match || match.index !== cursor) return false;
+        tokens.push(match[1] || Number(match[2]));
+        cursor = tokenPattern.lastIndex;
+        if (tokens.length > MAX_VECTOR_COMMANDS * 7) return false;
+    }
+    let i = 0, command = null, commands = 0, hasMove = false;
+    while (i < tokens.length) {
+        if (typeof tokens[i] === 'string') {
+            command = tokens[i++];
+            if (!Object.hasOwn(VECTOR_COMMAND_ARGS, command.toUpperCase())) return false;
+            if (++commands > MAX_VECTOR_COMMANDS) return false;
+            if (command.toUpperCase() === 'Z') { command = null; continue; }
+        } else if (!command) return false;
+        const upper = command.toUpperCase();
+        if (upper === 'M') hasMove = true;
+        const arity = VECTOR_COMMAND_ARGS[upper];
+        let groups = 0;
+        while (i < tokens.length && typeof tokens[i] !== 'string') {
+            if (i + arity > tokens.length) return false;
+            for (let j = 0; j < arity; j++) {
+                const value = tokens[i + j];
+                if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > 12000) return false;
+            }
+            i += arity;
+            groups++;
+        }
+        if (!groups) return false;
+        if (upper === 'M') command = command === 'm' ? 'l' : 'L';
+    }
+    return hasMove;
+}
+
+function safeVectorFields(src) {
+    if (!isSafeVectorPath(src.pathD)) return null;
+    const patch = sanitizeLayerPatch(src);
+    if (src.fillRule === 'evenodd' || src.fillRule === 'nonzero') patch.fillRule = src.fillRule;
+    if (['round', 'butt', 'square'].includes(src.strokeCap)) patch.strokeCap = src.strokeCap;
+    if (['round', 'bevel', 'miter'].includes(src.strokeJoin)) patch.strokeJoin = src.strokeJoin;
+    patch.pathD = src.pathD.trim();
+    // The canvas outlines a stroke-less vector in cyan; a part with none has none.
+    if (!patch.stroke) { patch.stroke = 'transparent'; patch.strokeWidth = 0; }
+    return patch;
+}
+
+function makeEditablePart(src, groupId, originX = 0, originY = 0) {
+    if (!src || !['vector', 'rect', 'ellipse', 'star', 'line', 'badge'].includes(src.type)) return null;
+    if (src.type === 'vector' && !isSafeVectorPath(src.pathD)) return null;
+    const clean = src.type === 'vector' ? safeVectorFields(src) : sanitizeLayerPatch(src);
+    const w = Number(clean.w), h = Number(clean.h);
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 1 || h < 1) return null;
+    const x = Number.isFinite(Number(clean.x)) ? Number(clean.x) : 0;
+    const y = Number.isFinite(Number(clean.y)) ? Number(clean.y) : 0;
+    return {
+        id: newId(src.type), name: String(src.name || src.type).slice(0, 60), type: src.type,
+        visible: true, locked: false, groupId,
+        ...clean,
+        x: Math.round(originX + x), y: Math.round(originY + y), w: Math.round(w), h: Math.round(h),
+    };
+}
 
 /** Compact catalog for the prompt: id, name, category and the text slots. */
 export function buildComponentCatalog(components) {
@@ -78,7 +153,7 @@ export function applyDesignOperations(layers, operations, { components = [], med
 
     // A build replaces the canvas content, keeping the user's background only if
     // the model does not set a new one and leaving their uploads in Media.
-    if (mode === 'build' && ops.some(o => o?.op === 'add_layer' || o?.op === 'add_component')) {
+    if (mode === 'build' && ops.some(o => ['add_layer', 'add_component', 'add_illustration'].includes(o?.op))) {
         next = next.filter(l => l.type === 'bg');
     }
 
@@ -94,7 +169,8 @@ export function applyDesignOperations(layers, operations, { components = [], med
             const src = op.layer || {};
             if (!CREATABLE_TYPES.has(src.type)) { skipped.push(`a "${src.type || 'unknown'}" layer`); continue; }
             if (next.length >= MAX_LAYERS) { skipped.push('layers beyond the 80-layer limit'); continue; }
-            const layer = { id: newId(src.type), name: String(src.name || src.type).slice(0, 60), type: src.type, visible: true, locked: false, ...sanitizeLayerPatch(src) };
+            if (src.type === 'vector' && !isSafeVectorPath(src.pathD)) { skipped.push('a vector path with invalid or unsupported SVG commands'); continue; }
+            const layer = { id: newId(src.type), name: String(src.name || src.type).slice(0, 60), type: src.type, visible: true, locked: false, ...(src.type === 'vector' ? safeVectorFields(src) : sanitizeLayerPatch(src)) };
             if (src.type === 'image') {
                 const asset = media.find(m => m.id === src.mediaId);
                 if (!asset?.url) { skipped.push('an image that is not in your media'); continue; }
@@ -111,6 +187,23 @@ export function applyDesignOperations(layers, operations, { components = [], med
             if (!Number.isFinite(layer.y)) layer.y = 48;
             next = [...next, layer];
             selectIds.push(layer.id);
+            applied++;
+        } else if (kind === 'add_illustration') {
+            const parts = Array.isArray(op.parts) ? op.parts.slice(0, 24) : [];
+            if (parts.length < 2) { skipped.push('an illustration with at least two editable parts'); continue; }
+            const x = Number(op.x), y = Number(op.y), w = Number(op.w), h = Number(op.h);
+            if (![x, y, w, h].every(Number.isFinite) || w < 24 || h < 24 || w > 6000 || h > 6000) { skipped.push('an illustration with usable placement bounds'); continue; }
+            const groupId = newId('illustration');
+            const placed = parts.map(part => makeEditablePart(part, groupId, x, y));
+            const withinBounds = placed.every((part, index) => {
+                const src = parts[index];
+                const px = Number(src?.x) || 0, py = Number(src?.y) || 0;
+                return part && px >= 0 && py >= 0 && px + part.w <= w + 1 && py + part.h <= h + 1;
+            });
+            if (!withinBounds || placed.length !== parts.length) { skipped.push('an illustration with invalid parts or parts outside its bounds'); continue; }
+            if (next.length + placed.length > MAX_LAYERS) { skipped.push('an illustration beyond the 80-layer limit'); continue; }
+            next = [...next, ...placed];
+            selectIds.push(...placed.map(layer => layer.id));
             applied++;
         } else if (kind === 'add_component') {
             const placed = placeComponent(op, components, format);

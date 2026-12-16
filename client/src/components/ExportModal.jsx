@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { PLATFORMS, RESOLUTIONS, QUALITY_PROFILES } from './exportPresets.js';
 import { useAudioEngine } from '../hooks/useAudioEngine.js';
 import ExportPublish from './ExportPublish.jsx';
+import { exportFilenameStem, resolveExportFilename } from './exportFilename.js';
 
 // ─── Data ─────────────────────────────────────────────────────────────────────
 
@@ -77,6 +78,7 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
     const [step, setStep]           = useState('configure');
     const [progress, setProgress]   = useState(0);
     const [habitSaveState, setHabitSaveState] = useState('idle'); // idle | saving | saved | error
+    const [exportName, setExportName] = useState('');
 
     useEffect(() => {
         if (initialFormat) {
@@ -127,6 +129,7 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
             setStep('done');
             setProgress(100);
             setHabitSaveState('idle');
+            setExportName(exportFilenameStem(exportResult.filename));
         }
     }, [exportResult]);
     useEffect(() => { if (exportError)  { setStep('error'); } }, [exportError]);
@@ -506,6 +509,14 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                         {/* Done */}
                         {step === 'done' && exportResult && (
                             <div style={{ padding: '36px 24px 28px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20 }}>
+                                <video
+                                    src={exportResult.url}
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                    aria-label="Preview exported video"
+                                    style={{ width: '100%', maxHeight: '34vh', minHeight: 150, objectFit: 'contain', borderRadius: 'var(--r-md)', border: '0.5px solid var(--line)', background: '#050608' }}
+                                />
                                 {/* Success badge */}
                                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                                     <div style={{
@@ -549,6 +560,21 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                                         </div>
                                     ))}
                                 </div>
+
+                                <label style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 7 }}>
+                                    <span style={{ fontFamily: 'var(--f-mono)', fontSize: 10, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--fg-4)' }}>Video file name</span>
+                                    <span style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', borderRadius: 'var(--r-md)', border: '0.5px solid var(--line)', background: 'var(--glass)' }}>
+                                        <input
+                                            type="text"
+                                            value={exportName}
+                                            onChange={event => setExportName(event.target.value)}
+                                            aria-label="Export file name"
+                                            maxLength={120}
+                                            style={{ width: '100%', minWidth: 0, height: 42, border: 0, outline: 0, background: 'transparent', color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 13 }}
+                                        />
+                                        <span style={{ flex: 'none', fontFamily: 'var(--f-mono)', fontSize: 12, color: 'var(--fg-3)' }}>.{(exportResult.filename?.match(/\.([a-z0-9]{2,5})$/i)?.[1] || settings.format || 'mp4').toLowerCase()}</span>
+                                    </span>
+                                </label>
 
                                 <label style={{
                                     width: '100%', display: 'flex', alignItems: 'center', gap: 9,
@@ -662,9 +688,9 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                                                 const blobUrl = URL.createObjectURL(blob);
                                                 const a = document.createElement('a');
                                                 a.href = blobUrl;
-                                                a.download = exportResult.filename || 'vibed-export.mp4';
+                                                a.download = resolveExportFilename(exportName, exportResult.filename, settings.format);
                                                 a.click();
-                                                URL.revokeObjectURL(blobUrl);
+                                                setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
                                             } catch {
                                                 window.open(exportResult.url, '_blank');
                                             }

@@ -20,6 +20,7 @@ import { withAssistantDocuments } from './assistantDocuments.js';
 import { withAssistantMedia } from './assistantDocuments.js';
 import AgentRunPresence from './AgentRunPresence.jsx';
 import RokaWorkJournal from './RokaWorkJournal.jsx';
+import { getProject, listProjects, updateProject } from '../../lib/projectsApi.js';
 
 const SUGGESTION_COMMANDS = Object.freeze({
     apply_lut: 'apply a LUT for a cinematic look',
@@ -238,8 +239,169 @@ const CommandSuggestionsCard = ({ log, onChoose, onDismiss }) => {
     );
 };
 
+const DesignResultCard = ({ log }) => {
+    const projectId = useTimelineStore(state => state.projectId);
+    const [busy, setBusy] = useState(false);
+    const [choice, setChoice] = useState('');
+    const [error, setError] = useState('');
+    const [projects, setProjects] = useState([]);
+    const [selectedProjectId, setSelectedProjectId] = useState(projectId || '');
+    const previewUrl = log.data?.designPreviewUrl;
+
+    useEffect(() => {
+        let cancelled = false;
+        listProjects().then(rows => {
+            if (cancelled) return;
+            const videoProjects = (Array.isArray(rows) ? rows : []).filter(row => !row.isDesign);
+            setProjects(videoProjects);
+            setSelectedProjectId(current =>
+                videoProjects.some(row => row.id === current) ? current
+                    : videoProjects.some(row => row.id === projectId) ? projectId
+                        : videoProjects[0]?.id || ''
+            );
+        }).catch(loadError => {
+            console.warn('[DesignResultCard] Could not load destination projects:', loadError);
+        });
+        return () => { cancelled = true; };
+    }, [projectId]);
+
+    const addToTimeline = async () => {
+        if (!selectedProjectId || !previewUrl || busy) return;
+        setBusy(true);
+        setError('');
+        const assetId = `design-chat-${Date.now()}`;
+        try {
+            const selectedProject = projects.find(project => project.id === selectedProjectId);
+            if (!selectedProject || selectedProject.isDesign) throw new Error('Choose a saved video project.');
+            const asset = {
+                id: assetId,
+                name: 'Design Studio graphic',
+                type: 'image',
+                sourceUrl: previewUrl,
+                url: previewUrl,
+                thumbnail: previewUrl,
+                duration: 5,
+            };
+            if (selectedProjectId === projectId) {
+                const timeline = useTimelineStore.getState();
+                const historyLength = timeline.past.length;
+                timeline.addAssets([asset]);
+                timeline.addOverlayClip(asset, { kind: 'sticker', duration: 5 });
+                const current = useTimelineStore.getState();
+                const payload = current.saveProject?.();
+                if (!payload || !await updateProject(selectedProjectId, payload)) {
+                    let undoGuard = 0;
+                    while (useTimelineStore.getState().past.length > historyLength && undoGuard < 4) {
+                        useTimelineStore.getState().undo();
+                        undoGuard++;
+                    }
+                    useTimelineStore.getState().removeAsset(assetId);
+                    setError('The graphic could not be saved to this project.');
+                    return;
+                }
+            } else {
+                const row = await getProject(selectedProjectId);
+                const payload = row?.timeline_state;
+                if (!payload || payload.kind === 'design') throw new Error('This video project could not be loaded.');
+                const tracks = Array.isArray(payload.tracks) ? payload.tracks : [];
+                let overlayTrack = tracks.find(track => track.type === 'overlay');
+                const nextTracks = tracks.slice();
+                if (!overlayTrack) {
+                    const overlayLayers = tracks.filter(track => track.type === 'overlay');
+                    const order = overlayLayers.length
+                        ? Math.min(...overlayLayers.map(track => Number(track.order) || 0)) - 1
+                        : 0;
+                    overlayTrack = {
+                        id: `track-design-${Date.now()}`,
+                        name: 'Overlay Track 1',
+                        type: 'overlay',
+                        order,
+                        clips: [],
+                    };
+                    nextTracks.push(overlayTrack);
+                }
+                const start = 0;
+                const overlayClip = {
+                    id: `clip-${assetId}`,
+                    type: 'sticker',
+                    assetId,
+                    name: asset.name,
+                    url: previewUrl,
+                    sourceUrl: previewUrl,
+                    thumbnail: previewUrl,
+                    metadata: {},
+                    start,
+                    duration: asset.duration,
+                    offset: 0,
+                    speed: 1,
+                    volume: 1,
+                    x: 78,
+                    y: 18,
+                    scale: 1,
+                    rotation: 0,
+                    opacity: 1,
+                };
+                const updatedTracks = nextTracks.map(track => track.id === overlayTrack.id
+                    ? { ...track, clips: [...(Array.isArray(track.clips) ? track.clips : []), overlayClip] }
+                    : track);
+                const updatedPayload = {
+                    ...payload,
+                    tracks: updatedTracks,
+                    assets: [...(Array.isArray(payload.assets) ? payload.assets : []), asset],
+                };
+                if (!await updateProject(selectedProjectId, updatedPayload)) {
+                    throw new Error('The graphic could not be saved to this project.');
+                }
+            }
+            setChoice('added');
+        } catch (saveError) {
+            setError(saveError.message || 'The graphic could not be added to the timeline.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <section className="mb-3 overflow-hidden rounded-xl" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.12)' }}>
+            {previewUrl && <img src={previewUrl} alt="Generated design preview" className="block w-full" style={{ maxHeight: 280, objectFit: 'contain', background: 'rgba(0,0,0,0.2)' }} />}
+            <div className="p-3">
+                <p className="mb-3 text-xs leading-relaxed" style={{ color: 'var(--fg-2)' }}>{log.message}</p>
+                {choice ? (
+                    <p className="text-xs" style={{ color: 'var(--accent, #00E5FF)' }}>{choice === 'added' ? `Added to ${projects.find(project => project.id === selectedProjectId)?.name || 'the selected project'}’s timeline.` : 'Kept in Design Studio.'}</p>
+                ) : (
+                    <div className="flex flex-col items-start gap-2">
+                        <label className="flex w-full flex-col gap-1 text-[11px]" style={{ color: 'var(--fg-2)' }}>
+                            <span>Save to video project</span>
+                            <select
+                                value={selectedProjectId}
+                                onChange={event => setSelectedProjectId(event.target.value)}
+                                disabled={busy || projects.length === 0}
+                                className="w-full rounded-lg px-2 py-2 text-xs"
+                                style={{ background: 'rgba(0,0,0,0.28)', color: 'var(--fg)', border: '1px solid rgba(255,255,255,0.14)' }}
+                            >
+                                {projects.length === 0 && <option value="">No saved video projects</option>}
+                                {projects.map(project => <option key={project.id} value={project.id}>{project.name}{project.id === projectId ? ' (open)' : ''}</option>)}
+                            </select>
+                        </label>
+                        <div className="flex flex-wrap gap-2">
+                            <button type="button" onClick={addToTimeline} disabled={!selectedProjectId || busy || !previewUrl} className="vl-action-primary rounded-full px-3 py-1.5 text-[11px]" title={!selectedProjectId ? 'Choose a saved video project first' : selectedProjectId === projectId ? 'Add as an overlay at the playhead' : 'Add as an overlay at the start of the selected project'}>
+                                {busy ? 'Adding…' : 'Add to timeline'}
+                            </button>
+                            <button type="button" onClick={() => setChoice('kept')} className="vl-action-secondary rounded-full px-3 py-1.5 text-[11px]">
+                                Keep in Design Studio
+                            </button>
+                        </div>
+                    </div>
+                )}
+                {error && <p role="alert" className="mt-2 text-[11px] text-amber-300">{error}</p>}
+            </div>
+        </section>
+    );
+};
+
 const LogItem = ({ log, onChooseSuggestion, onDismissSuggestion }) => {
     const { t } = useTranslation('editor');
+    if (log.type === 'design_result')   return <DesignResultCard log={log} />;
     if (log.type === 'assistant')       return <AssistantLogItem log={log} />;
     if (log.type === 'command_suggestions') return <CommandSuggestionsCard log={log} onChoose={onChooseSuggestion} onDismiss={onDismissSuggestion} />;
     if (log.type === 'task_complete')   return <TaskCompletionCard log={log} />;

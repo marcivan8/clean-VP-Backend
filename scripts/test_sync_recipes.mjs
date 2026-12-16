@@ -138,8 +138,8 @@ check('places on spoken numbers and is idempotent', () => {
 });
 
 log('recipes');
-check('four recipes, valid transitions and caption packs', () => {
-    assert.deepEqual([...STYLE_RECIPE_IDS].sort(), ['explainer', 'podcast', 'punchy', 'travel']);
+check('five recipes, valid transitions and caption packs', () => {
+    assert.deepEqual([...STYLE_RECIPE_IDS].sort(), ['explainer', 'interview', 'podcast', 'punchy', 'travel']);
     for (const id of STYLE_RECIPE_IDS) {
         const r = STYLE_RECIPES[id];
         for (const t of r.transitions?.cycle || []) assert.ok(TRANSITION_TYPES.includes(t), `${id}: ${t}`);
@@ -152,6 +152,7 @@ check('recipeFromText', () => {
     assert.equal(recipeFromText('style vlog voyage'), 'travel');
     assert.equal(recipeFromText('style tutoriel'), 'explainer');
     assert.equal(recipeFromText('Apply the podcast style recipe'), 'podcast');
+    assert.equal(recipeFromText('Apply the interview style recipe'), 'interview');
     assert.equal(recipeFromText('style recipe'), null);
 });
 check('recipeTransitionForCut cycles', () => {
@@ -173,6 +174,7 @@ for (const [text, action, extra] of [
     ['Apply the travel style recipe', 'apply_style_recipe', s => assert.equal(s.args?.recipeId, 'travel')],
     ['Apply the explainer style recipe', 'apply_style_recipe', s => assert.equal(s.args?.recipeId, 'explainer')],
     ['Apply the podcast style recipe', 'apply_style_recipe', s => assert.equal(s.args?.recipeId, 'podcast')],
+    ['Apply the interview style recipe', 'apply_style_recipe', s => assert.equal(s.args?.recipeId, 'interview')],
     ['Sync the b-roll and number pops to the words', 'sync_cutaways', null],
     ['affiche les prix', 'sync_cutaways', s => assert.equal(s.args?.broll, false)],
     ['make it punchy', 'rhythm_zoom', null],
@@ -200,11 +202,11 @@ check('both cases run inside a history group and close it in finally', () => {
     }
 });
 check('semantic events fetched from animate-automatically', () => assert.ok(/_fetchSemanticEvents[\s\S]{0,1500}animate-automatically/.test(eng)));
-check('each recipe runs automatic scene animation and avoids duplicating its SFX', () => {
+check('conversation recipes skip automatic scene animation; other styles can animate and avoid duplicate SFX', () => {
     const i = eng.indexOf("case 'apply_style_recipe'");
     const nextCase = eng.indexOf('\n            case ', i + 1);
     const body = eng.slice(i, nextCase > 0 ? nextCase : undefined);
-    assert.match(body, /action: 'animate_automatically'/, 'recipe does not invoke moment animation');
+    assert.match(body, /cleanConversationStyle[\s\S]*?if \(!cleanConversationStyle\)[\s\S]*?action: 'animate_automatically'/, 'interview and podcast must not receive general moment animations');
     assert.match(body, /clip\.autoAnimate/, 'recipe SFX can duplicate sounds emitted by automatic animation');
     assert.match(body, /placeContextualIllustrations/, 'recipe does not place contextual illustrations');
 });

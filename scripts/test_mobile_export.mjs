@@ -60,7 +60,8 @@ console.log('✓ server sizes the frame from the project aspect ratio when no pl
     assert.match(code, /AbortError/, 'a dismissed share sheet must not be reported as an error');
 
     // The fallbacks must remain for browsers with no file sharing.
-    assert.match(code, /downloadFile\(readyFile\)/, 'a prefetched file still downloads when sharing is unsupported');
+    assert.match(code, /downloadFile\(namedReadyFile\)/, 'a prefetched file still downloads when sharing is unsupported');
+    assert.match(code, /new File\(\[readyFile\], downloadFilename/, 'and carries the name the user typed');
     assert.match(code, /saveSlowPath/, 'the on-demand path remains for when the prefetch has not finished');
     console.log('\u2713 Save to Photos calls share() inside the tap, so iOS does not refuse it');
 }
@@ -84,9 +85,10 @@ console.log('✓ server sizes the frame from the project aspect ratio when no pl
     assert.match(done, /borderRadius: 999/, 'and it is a pill, not a soft rectangle');
     assert.match(done, /height: 56/, 'at the design height');
 
-    // A poster, not a player: the result screen is where the short is watched.
-    assert.ok(!/<video[\s\S]{0,120}controls/.test(done), 'no native player on the share screen');
-    assert.match(done, /width: 86, height: 134/, 'the design poster size');
+    // The exported video can be previewed here before it is sent (this
+    // replaced R153's still poster).
+    assert.match(done, /<video[\s\S]{0,120}controls/, 'the export can be previewed on the share screen');
+    assert.match(done, /width: 112, height: 156[\s\S]{0,120}objectFit: 'contain'/, 'the whole frame is shown, not cropped');
 
     // Destinations are cards, shared with ShareDestinations so the two cannot
     // drift apart.

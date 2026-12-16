@@ -3252,7 +3252,8 @@ const DESIGN_RULES = `Design principles:
 - Use no more than two accent colors beyond the base palette; every shape must support hierarchy, framing, or meaning. Avoid generic stars, random pills, excess outlines, and filler copy.
 - Use the brand kit colours and fonts when one is given. Fonts available: Plus Jakarta Sans, Instrument Serif, Geist, Inter, Anton, Montserrat, Oswald, Bebas Neue, Playfair Display, JetBrains Mono.
 - Fills: hex colours, rgba(), or linear-gradient(...)/radial-gradient(...) strings.
-- Layer types you may create: "rect", "ellipse", "star", "line", "badge", "text". Reuse components and icons from the catalog instead of drawing them from shapes.
+- Layer types you may create: "rect", "ellipse", "star", "line", "badge", "text", "vector". A vector layer is one editable SVG path with a short pathD using only M/m, L/l, H/h, V/v, C/c, S/s, Q/q, T/t, and Z/z commands; never emit SVG markup, arcs, or URLs. Keep path coordinates inside the layer w/h box.
+- For a custom illustration (car, animal, product, person, or other requested subject), use one atomic add_illustration operation with 3–12 meaningful parts. Each part is a separate editable vector or simple shape layer; use a coherent silhouette, deliberate layering (back parts first, foreground parts last), and a restrained palette. Coordinates in each part are local to the illustration's w/h bounds. Avoid unrelated decoration; prefer curved paths over piles of generic rectangles and circles.
 - Images: only reuse an image from "Media" by its mediaId; never invent images or urls.`;
 
 function designCopilotPrompt({ format, layers, selectedLayerId, brandKit, catalog, media, mode, sourceFrameContext, sourceNarrativeContext, brief }) {
@@ -3275,6 +3276,7 @@ Reply with JSON only:
   "message": "one sentence saying what you designed or changed",
   "operations": [
     { "op": "set_background", "fill": "#0B1220" },
+    { "op": "add_illustration", "name": "Compact car", "x": 180, "y": 220, "w": 900, "h": 420, "parts": [ { "name": "Body", "type": "vector", "x": 20, "y": 90, "w": 860, "h": 270, "pathD": "M 40 170 Q 90 90 230 80 L 570 80 Q 650 90 740 170 L 840 190 Q 870 200 860 245 L 820 260 L 80 260 L 30 230 Q 10 200 40 170 Z", "fill": "#23B5A5" }, { "name": "Window", "type": "vector", "x": 225, "y": 105, "w": 430, "h": 100, "pathD": "M 0 90 L 65 15 Q 75 5 100 5 L 330 5 Q 350 10 420 90 Z", "fill": "#D7F2F1" }, { "name": "Wheel", "type": "ellipse", "x": 160, "y": 295, "w": 115, "h": 115, "fill": "#18212E" } ] },
     { "op": "add_layer", "layer": { "name": "Headline", "type": "text", "x": 64, "y": 300, "w": 700, "h": 160, "text": "TWO LINES\\nMAX", "fontSize": 84, "fontFamily": "Anton", "fontWeight": 800, "fill": "#FFFFFF", "textAlign": "left" } },
     { "op": "add_layer", "layer": { "name": "Photo", "type": "image", "x": 760, "y": 80, "w": 440, "h": 560, "mediaId": "<id from Media>" } },
     { "op": "add_component", "componentId": "cmp_cta_button", "x": 64, "y": 520, "scale": 1.2, "text": { "label": "WATCH NOW" } },

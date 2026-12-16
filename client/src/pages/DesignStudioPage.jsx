@@ -18,7 +18,7 @@
  */
 
 import React, { useState, useRef, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
     Sparkles, ArrowLeft, ArrowRight, ArrowDown, ChevronsUp, ChevronsDown,
     Undo, Redo, Eye, EyeOff, Lock, Unlock, Check, AlertCircle, Download,
@@ -35,6 +35,7 @@ import { useUserPlan } from '../hooks/useUserPlan.js';
 import ProFeatureLock from '../components/ProFeatureLock.jsx';
 import { createDesignProject, loadDesign, saveDesign, isCloudId } from '../lib/designProjects.js';
 import { updateProject } from '../lib/projectsApi.js';
+import useAIStore from '../store/useAIStore.js';
 import { buildLocalVariations, applyVariationPatches } from '../design-studio/designVariations.js';
 import { authFetch } from '../utils/authFetch.js';
 import useTimelineStore from '../store/useTimelineStore.js';
@@ -116,11 +117,14 @@ function VariationPreview({ layers, format }) {
 // Design Studio is a Pro feature (R104). The server refuses its AI routes for
 // other plans; this only decides what to show. Kept as a wrapper so the editor's
 // many hooks never run for a locked account.
-export default function DesignStudioPage() {
+export default function DesignStudioPage({ overlay = false, onClose = null } = {}) {
     const { plan, loading } = useUserPlan();
-    if (loading) return <div style={{ minHeight: '100vh', background: 'var(--bg)' }} aria-busy="true" />;
-    if (plan !== 'pro') return <ProFeatureLock feature="designStudio" required="pro" />;
-    return <DesignProjectGate />;
+    const surface = (content) => overlay
+        ? <div data-design-studio-overlay="true" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#F1F5F9' }}>{content}</div>
+        : content;
+    if (loading) return surface(<div style={{ minHeight: '100vh', background: 'var(--bg)' }} aria-busy="true" />);
+    if (plan !== 'pro') return surface(<ProFeatureLock feature="designStudio" required="pro" />);
+    return surface(<DesignProjectGate overlay={overlay} onClose={onClose} />);
 }
 
 /**
@@ -131,8 +135,9 @@ export default function DesignStudioPage() {
  *   - an old browser-only design (id not a UUID) → move it to the account
  *   - a video project → refuse, never write to it
  */
-function DesignProjectGate() {
+function DesignProjectGate({ overlay = false, onClose = null }) {
     const navigate = useNavigate();
+    const location = useLocation();
     const [searchParams] = useSearchParams();
     const projectId = searchParams.get('projectId');
     const rokaPrompt = String(searchParams.get('rokaPrompt') || '').slice(0, 500);
@@ -161,7 +166,7 @@ function DesignProjectGate() {
                     const index = JSON.parse(localStorage.getItem('vp_design_projects') || '[]');
                     localStorage.setItem('vp_design_projects', JSON.stringify(index.filter(p => p.id !== projectId)));
                 } catch { /* the account copy exists either way */ }
-                if (!cancelled) navigate(`/design?projectId=${created.id}`, { replace: true });
+                if (!cancelled) navigate(`/design?projectId=${created.id}`, { replace: true, state: location.state });
                 return;
             }
             const loaded = await loadDesign(projectId);
@@ -172,10 +177,10 @@ function DesignProjectGate() {
             done({ status: 'ready', name: loaded.name });
         })();
         return () => { cancelled = true; };
-    }, [projectId, navigate]);
+    }, [projectId, navigate, location.state]);
 
-    if (state.status === 'new') return <NewDesignDialog initialPrompt={rokaPrompt} rokaRunId={rokaRunId} rokaStepId={rokaStepId} rokaProjectId={rokaProjectId} />;
-    if (state.status === 'ready') return <DesignStudioEditor key={projectId} projectId={projectId} projectName={state.name} sourceProjectId={rokaProjectId} />;
+    if (state.status === 'new') return <NewDesignDialog initialPrompt={rokaPrompt} rokaRunId={rokaRunId} rokaStepId={rokaStepId} rokaProjectId={rokaProjectId} routeState={location.state} onCancel={onClose} />;
+    if (state.status === 'ready') return <DesignStudioEditor key={projectId} projectId={projectId} projectName={state.name} sourceProjectId={rokaProjectId} onClose={onClose} />;
     if (state.status === 'error') {
         return (
             <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', color: 'var(--fg)', padding: 16 }}>
@@ -183,7 +188,7 @@ function DesignProjectGate() {
                     <p style={{ fontSize: 15, marginBottom: 16 }}>{state.message}</p>
                     <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
                         <button type="button" onClick={() => navigate('/design')} className="vl-action-primary">New design</button>
-                        <button type="button" onClick={() => navigate('/dashboard')} className="vl-action-secondary">My projects</button>
+                        <button type="button" onClick={() => onClose ? onClose() : navigate('/dashboard')} className="vl-action-secondary">{onClose ? 'Back to chat' : 'My projects'}</button>
                     </div>
                 </div>
             </div>
@@ -193,7 +198,7 @@ function DesignProjectGate() {
 }
 
 /** "Name your design" — shown whenever the studio is opened without a design. */
-function NewDesignDialog({ initialPrompt = '', rokaRunId = '', rokaStepId = '', rokaProjectId = '' }) {
+function NewDesignDialog({ initialPrompt = '', rokaRunId = '', rokaStepId = '', rokaProjectId = '', routeState = null, onCancel = null }) {
     const navigate = useNavigate();
     const [name, setName] = useState(() => initialPrompt ? 'ROKA design' : '');
     const [format, setFormat] = useState('thumbnail');
@@ -220,7 +225,7 @@ function NewDesignDialog({ initialPrompt = '', rokaRunId = '', rokaStepId = '', 
         if (rokaRunId) params.set('rokaRunId', rokaRunId);
         if (rokaStepId) params.set('rokaStepId', rokaStepId);
         if (rokaProjectId) params.set('rokaProjectId', rokaProjectId);
-        navigate(`/design?${params.toString()}`, { replace: true });
+        navigate(`/design?${params.toString()}`, { replace: true, state: routeState });
     };
     return (
         <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'var(--bg)', color: 'var(--fg)', fontFamily: 'var(--f-sans)' }}>
@@ -240,8 +245,8 @@ function NewDesignDialog({ initialPrompt = '', rokaRunId = '', rokaStepId = '', 
                     <button type="submit" disabled={busy} className="vl-action-primary" style={{ flex: 1, minHeight: 52, fontSize: 15 }}>
                         {busy ? 'Creating…' : 'Create design'}
                     </button>
-                    <button type="button" onClick={() => navigate('/dashboard')} className="vl-action-secondary" style={{ minHeight: 52, fontSize: 15 }}>
-                        Cancel
+                    <button type="button" onClick={() => onCancel ? onCancel() : navigate('/dashboard')} className="vl-action-secondary" style={{ minHeight: 52, fontSize: 15 }}>
+                        {onCancel ? 'Back to chat' : 'Cancel'}
                     </button>
                 </div>
             </form>
@@ -249,7 +254,29 @@ function NewDesignDialog({ initialPrompt = '', rokaRunId = '', rokaStepId = '', 
     );
 }
 
-function DesignStudioEditor({ projectId, projectName, sourceProjectId = '' }) {
+function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onClose = null }) {
+    const handleDesignResult = async ({ message, preview }) => {
+        let previewUrl = null;
+        try {
+            if (preview) {
+                const blob = await (await fetch(preview)).blob();
+                const body = new FormData();
+                body.append('image', blob, `design-preview-${Date.now()}.png`);
+                const response = await authFetch('/api/assets/image', { method: 'POST', body });
+                const uploaded = await response.json().catch(() => null);
+                if (response.ok && uploaded?.mediaUrl) previewUrl = uploaded.mediaUrl;
+            }
+        } catch (error) {
+            console.warn('[Design Studio] chat preview upload failed:', error.message);
+        }
+        useAIStore.getState().addLog({
+            id: `design-result-${Date.now()}`,
+            type: previewUrl ? 'design_result' : 'assistant',
+            message: previewUrl ? `${message} Preview is attached to this chat. The design is saved in Design Studio.` : `${message} The design is saved in Design Studio.`,
+            timestamp: new Date().toLocaleTimeString(),
+            data: previewUrl ? { designPreviewUrl: previewUrl, designProjectId: projectId } : undefined,
+        });
+    };
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const rokaPrompt = String(searchParams.get('rokaPrompt') || '').slice(0, 500);
@@ -1332,6 +1359,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '' }) {
         const hasBg = layers.some(l => l.id === 'background' || l.type === 'bg');
         if (hasBg) {
             showToast('Canvas already has a background layer');
+            setSelectedLayerIds(['background']);
             setSelectedLayerId('background');
             return;
         }
@@ -1345,6 +1373,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '' }) {
             locked: false,
         };
         setLayers(prev => [newBg, ...prev]);
+        setSelectedLayerIds(['background']);
         setSelectedLayerId('background');
         showToast('Added background layer');
     };
@@ -2051,8 +2080,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '' }) {
 
                     <button
                         type="button"
-                        onClick={() => navigate('/editor')}
-                        title="Back to Video Editor"
+                        onClick={() => onClose ? onClose() : navigate('/editor')}
+                        title={onClose ? 'Return to your chat' : 'Back to Video Editor'}
                         style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -2068,7 +2097,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '' }) {
                         }}
                     >
                         <ArrowLeft size={14} color="#64748B" />
-                        <span>Editor</span>
+                        <span>{onClose ? 'Back to chat' : 'Editor'}</span>
                     </button>
 
                     <button
@@ -2193,7 +2222,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '' }) {
                     </div>
                 </div>
 
-                {/* Right: Actions (Undo, Redo, Variations, Save to Timeline, Export) */}
+                {/* Right: Actions (Undo, Redo, Variations, Project Export, Export Sizes) */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, whiteSpace: 'nowrap' }}>
                     <div style={{ display: 'flex', gap: 2 }}>
                         <button
@@ -2267,11 +2296,11 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '' }) {
                     <button
                         type="button"
                         onClick={handleSaveToTimeline}
-                        title="Save to timeline"
-                        aria-label="Save to timeline"
+                        title="Export this design to the project timeline"
+                        aria-label="Export design to project"
                         style={{
                             height: 32,
-                            padding: '0 14px',
+                            padding: '0 12px',
                             borderRadius: 6,
                             background: '#0F172A',
                             color: '#FFFFFF',
@@ -2287,6 +2316,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '' }) {
                         }}
                     >
                         <Save size={13} />
+                        <span>Export to project</span>
                     </button>
 
                     <button
@@ -2483,6 +2513,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '' }) {
                         setBriefText={setBriefText}
                         showToast={showToast}
                         onSaveToTimeline={handleSaveToTimeline}
+                        onDesignResult={handleDesignResult}
                         pushUndo={pushUndo}
                         format={currentFormat}
                         brandKit={brandKit}
@@ -2574,6 +2605,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '' }) {
                 {/* 3. Right Panel: Properties Inspector with Tabs (Design, Settings, Surfaces) */}
                 <PropertiesInspector
                     selectedLayers={layers.filter(l => selectedLayerIds.includes(l.id))}
+                    canvasBackground={layers.find(l => l.type === 'bg' || l.id === 'background') || null}
+                    onAddBackground={handleAddBackground}
                     onUpdateLayer={handleUpdateLayer}
                     onAlign={handleAlignLayers}
                     onDistribute={handleDistributeLayers}

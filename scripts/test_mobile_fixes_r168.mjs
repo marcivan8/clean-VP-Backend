@@ -47,6 +47,7 @@ ok(!isSilentNoop([{ action: 'autoCaptions' }], { transcripts: {} }, { transcript
 ok(!isSilentNoop([{ action: 'recommendLUTs' }], { tracks: tr }, { tracks: tr }), 'read-only commands may change nothing');
 ok(['recommendLUTs', 'queueExport', 'seek_to', 'searchAssets', 'chat'].every(isReadOnlyAction) && !['addClip', 'silenceDetect', 'apply_lut', 'virtual_multicam'].some(isReadOnlyAction), 'read-only and editing commands are told apart');
 ok(changedKeys({ f: () => 1 }, { f: () => 2 }).length === 0, 'store actions (functions) are ignored');
+ok(changedKeys({ _historyGroupStack: [] }, { _historyGroupStack: [{}] }).length === 0, 'nested undo bookkeeping is not counted as an edit');
 const ev = read('../client/src/agent/executeVerifiedEdit.js');
 ok(/const before = useTimelineStore\.getState\(\);\s*const execution = await mediaExecutionEngine\.execute/.test(ev) && /isSilentNoop\(commands, before, useTimelineStore\.getState\(\)\)/.test(ev), 'every verified edit is checked before it can report success');
 

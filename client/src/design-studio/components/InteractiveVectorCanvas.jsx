@@ -578,8 +578,10 @@ export default function InteractiveVectorCanvas({
             {(() => {
                 const bgLayer = layers.find(l => (l.type === 'bg' || l.id === 'background'));
                 const isBgVisible = bgLayer && bgLayer.visible !== false;
+                const backgroundFill = bgLayer?.fill || '#FFFFFF';
+                const usesCssGradient = /^(linear|radial)-gradient\(/i.test(backgroundFill);
                 const svgBackgroundStyle = isBgVisible
-                    ? { background: bgLayer.fill || '#FFFFFF' }
+                    ? { background: usesCssGradient ? backgroundFill : 'transparent' }
                     : {
                         backgroundColor: '#F8FAFC',
                         backgroundImage: `
@@ -653,7 +655,10 @@ export default function InteractiveVectorCanvas({
                                     outlineOffset: '-2px',
                                 }}
                                 onPointerDown={(e) => {
-                                    if (!bgLayer.locked) {
+                                    // The full-artboard background must not swallow clicks for
+                                    // creation tools (text, rectangle, ellipse, pen, etc.).
+                                    // In Select mode it remains an easy target for background edits.
+                                    if (activeTool === 'select' && !bgLayer.locked) {
                                         e.stopPropagation();
                                         setSelectedLayerIds([bgLayer.id]);
                                     }

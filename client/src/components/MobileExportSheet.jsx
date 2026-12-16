@@ -7,6 +7,7 @@ import MobileSheet, { SheetLabel } from './MobileSheet';
 import ShareDestinations from './ShareDestinations.jsx';
 import ExportPublish from './ExportPublish.jsx';
 import { SHARE_ROW, SHARE_ROW_LABEL, SHARE_LABEL } from './shareRow.js';
+import { exportFilenameStem, resolveExportFilename } from './exportFilename.js';
 
 /**
  * MobileExportSheet — export on phones (phase 7), as one bottom sheet:
@@ -100,6 +101,13 @@ export default function MobileExportSheet({ open, onClose, onExport, isExporting
     // the on-demand fallback it was documented to fall back to was unreachable.
     const [fetchState, setFetchState] = useState('idle');
     const [fetchPercent, setFetchPercent] = useState(null);
+    const [exportName, setExportName] = useState('');
+
+    useEffect(() => {
+        if (result?.filename) setExportName(exportFilenameStem(result.filename));
+    }, [result?.url, result?.filename]);
+
+    const downloadFilename = resolveExportFilename(exportName, result?.filename, settings.format);
 
     // iOS requires navigator.share() to be called while the tap is still the
     // active user gesture. Awaiting a multi-MB download first spends that
@@ -177,14 +185,17 @@ export default function MobileExportSheet({ open, onClose, onExport, isExporting
         if (!result?.url) return;
         setShareError(null);
 
-        if (readyFile && canShareFiles && navigator.canShare({ files: [readyFile] })) {
+        const namedReadyFile = readyFile && readyFile.name !== downloadFilename
+            ? new File([readyFile], downloadFilename, { type: readyFile.type || 'video/mp4' })
+            : readyFile;
+        if (namedReadyFile && canShareFiles && navigator.canShare({ files: [namedReadyFile] })) {
             // iOS / Android share sheet: "Save video", TikTok, Instagram…
-            navigator.share({ files: [readyFile], title: readyFile.name })
+            navigator.share({ files: [namedReadyFile], title: namedReadyFile.name })
                 .catch((err) => shareFailed(err, mode));
             return;
         }
-        if (readyFile && mode === 'save') {
-            downloadFile(readyFile);
+        if (namedReadyFile && mode === 'save') {
+            downloadFile(namedReadyFile);
             return;
         }
         saveSlowPath(mode);
@@ -194,7 +205,7 @@ export default function MobileExportSheet({ open, onClose, onExport, isExporting
         setBusy(mode);
         setFetchPercent(null);
         try {
-            const file = await fetchAsFile(result.url, result.filename, { onProgress: setFetchPercent });
+            const file = await fetchAsFile(result.url, downloadFilename, { onProgress: setFetchPercent });
             // R160: deliberately NO navigator.share() here, even for mode
             // 'share'. The await above has spent the tap's user activation and
             // iOS refuses a share outside it — that refusal IS the error Marc
@@ -308,13 +319,10 @@ export default function MobileExportSheet({ open, onClose, onExport, isExporting
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
 
                     <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-                        {/* The poster, not a player: the result screen is where
-                            the short is watched. Muted and controls-free so it
-                            shows a frame and nothing else. */}
                         <video
-                            src={result.url} muted playsInline preload="metadata"
-                            aria-hidden="true" tabIndex={-1}
-                            style={{ width: 86, height: 134, flex: 'none', borderRadius: 14, objectFit: 'cover', border: '1px solid var(--line)', background: '#000' }}
+                            src={result.url} controls playsInline preload="metadata"
+                            aria-label="Preview exported video"
+                            style={{ width: 112, height: 156, flex: 'none', borderRadius: 14, objectFit: 'contain', border: '1px solid var(--line)', background: '#000' }}
                         />
                         <div style={{ flex: 1, minWidth: 0 }}>
                             <h2 style={{ margin: '0 0 8px', fontFamily: 'var(--f-display)', fontWeight: 800, fontSize: 22, letterSpacing: '-0.02em', lineHeight: 1.15 }}>
@@ -327,6 +335,21 @@ export default function MobileExportSheet({ open, onClose, onExport, isExporting
                             </p>
                         </div>
                     </div>
+
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 7, fontSize: 11, color: 'var(--fg-3)' }}>
+                        <span style={{ fontFamily: 'var(--f-mono)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>Video file name</span>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', borderRadius: 12, border: '1px solid var(--line-strong)', background: 'var(--bg-3)' }}>
+                            <input
+                                type="text"
+                                value={exportName}
+                                onChange={event => setExportName(event.target.value)}
+                                aria-label="Export file name"
+                                maxLength={120}
+                                style={{ width: '100%', minWidth: 0, height: 44, border: 0, outline: 0, background: 'transparent', color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 14 }}
+                            />
+                            <span style={{ flex: 'none', fontFamily: 'var(--f-mono)', fontSize: 12 }}>{downloadFilename.slice(downloadFilename.lastIndexOf('.') + 1)}</span>
+                        </span>
+                    </label>
 
                     <div>
                         <span style={SHARE_LABEL}>{t('mobileExport.sendTo')}</span>

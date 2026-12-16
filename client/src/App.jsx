@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect } from 'react';
 import { bindEditSteps } from './store/useEditStepsStore';
-import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { MARKET_ENABLED } from './lib/marketFlag';
 import ConsentBanner from './components/ConsentBanner';
 import { supabase } from './lib/supabaseClient';
@@ -58,7 +58,21 @@ function App() {
         <BrowserRouter>
             <AppNavigationBridge />
             <Suspense fallback={null}>
-                <Routes>
+                <AppRouteSet />
+            </Suspense>
+            <ConsentBanner />
+        </BrowserRouter>
+    );
+}
+
+
+function AppRouteSet() {
+    const location = useLocation();
+    const navigate = useNavigate();
+    const backgroundLocation = location.state?.backgroundLocation;
+    return (
+        <>
+                <Routes location={backgroundLocation || location}>
                     <Route path="/"        element={<HomePage />} />
                     <Route path="/auth"    element={<AuthPage />} />
 
@@ -102,22 +116,33 @@ function App() {
                     <Route path="/legal"         element={<LegalNoticePage />} />
                     <Route path="/unsubscribe"   element={<UnsubscribePage />} />
                 </Routes>
-            </Suspense>
-            <ConsentBanner />
-        </BrowserRouter>
+            {backgroundLocation && (
+                <Routes>
+                    <Route path="/design" element={<DesignStudioPage overlay onClose={() => navigate(-1)} />} />
+                </Routes>
+            )}
+        </>
     );
 }
 
 function AppNavigationBridge() {
     const navigate = useNavigate();
+    const location = useLocation();
     useEffect(() => {
         const handleNavigation = (event) => {
             const { to, replace = false, state } = event.detail || {};
-            if (typeof to === 'string' && to.startsWith('/')) navigate(to, { replace, state });
+            if (typeof to === 'string' && to.startsWith('/')) {
+                const target = new URL(to, window.location.origin);
+                const openingDesignOverEditor = target.pathname === '/design' && location.pathname.startsWith('/editor');
+                const nextState = openingDesignOverEditor
+                    ? { ...(state || {}), backgroundLocation: location }
+                    : state;
+                navigate(to, { replace, state: nextState });
+            }
         };
         window.addEventListener('vibed:navigate', handleNavigation);
         return () => window.removeEventListener('vibed:navigate', handleNavigation);
-    }, [navigate]);
+    }, [navigate, location]);
     return null;
 }
 

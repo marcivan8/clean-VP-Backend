@@ -15,7 +15,7 @@ export const VOLATILE_KEYS = new Set([
     'selectedTimelineRange', 'past', 'future', 'clipboard', 'copiedAttributes', 'audioLevels',
     'playerRef', 'manager', 'previewQuality', 'videoWidth', 'videoHeight', 'zoomLevel',
     'targetFindings', 'assetTargetFindings', 'editHistory',
-    '_historyGroupDepth', '_historyGroupBase', '_historyGroupPast',
+    '_historyGroupDepth', '_historyGroupBase', '_historyGroupPast', '_historyGroupStack',
 ]);
 
 // Commands whose job is to look, recommend, navigate or open something. Nothing

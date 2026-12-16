@@ -4084,36 +4084,55 @@ const useTimelineStore = create(
              * cuts) keep working. When the outermost group closes, everything
              * recorded inside is replaced by ONE snapshot of the state before
              * the group, carrying the word-level captions and duration too,
-             * so undo restores the timeline and the captions together.
+             * so undo restores the timeline and the captions together. Nested
+             * jobs keep their own boundary so cancelling one failed job rolls
+             * back that job without cancelling its enclosing Auto run.
              */
             _historyGroupDepth: 0,
             _historyGroupBase: null,
             _historyGroupPast: null,
+            _historyGroupStack: [],
             beginHistoryGroup: () => {
                 const st = get();
-                if (st._historyGroupDepth === 0) {
-                    set({
-                        _historyGroupBase: {
-                            _timelineState: timelineManager.getState(),
-                            currentTime: st.currentTime,
-                            activeClipId: st.activeClipId,
-                            selectedClipIds: [...(st.selectedClipIds || [])],
-                            aspectRatio: st.aspectRatio,
-                            scenes: st.scenes,
-                            editHistory: [...(st.editHistory || [])],
-                            _extraState: { captions: st.captions, duration: st.duration },
-                        },
-                        _historyGroupPast: st.past,
-                    });
-                }
-                set({ _historyGroupDepth: get()._historyGroupDepth + 1 });
+                const snapshot = {
+                    _timelineState: timelineManager.getState(),
+                    currentTime: st.currentTime,
+                    activeClipId: st.activeClipId,
+                    selectedClipIds: [...(st.selectedClipIds || [])],
+                    aspectRatio: st.aspectRatio,
+                    scenes: st.scenes,
+                    editHistory: [...(st.editHistory || [])],
+                    _extraState: { captions: st.captions, duration: st.duration },
+                };
+                const stack = [...(st._historyGroupStack || []), { snapshot, past: st.past }];
+                set({
+                    _historyGroupDepth: stack.length,
+                    _historyGroupStack: stack,
+                    // Legacy fields continue to expose the outer group boundary.
+                    _historyGroupBase: stack[0].snapshot,
+                    _historyGroupPast: stack[0].past,
+                });
             },
             endHistoryGroup: () => {
-                const depth = Math.max(0, get()._historyGroupDepth - 1);
-                if (depth > 0) { set({ _historyGroupDepth: depth }); return; }
                 const st = get();
-                const base = st._historyGroupBase;
-                const before = st._historyGroupPast;
+                const stack = st._historyGroupStack || [];
+                if (!stack.length) {
+                    set({ _historyGroupDepth: 0, _historyGroupBase: null, _historyGroupPast: null, _historyGroupStack: [] });
+                    return;
+                }
+                const frame = stack[stack.length - 1];
+                const remaining = stack.slice(0, -1);
+                if (remaining.length > 0) {
+                    set({
+                        _historyGroupDepth: remaining.length,
+                        _historyGroupStack: remaining,
+                        _historyGroupBase: remaining[0].snapshot,
+                        _historyGroupPast: remaining[0].past,
+                    });
+                    return;
+                }
+                const base = frame.snapshot;
+                const before = frame.past;
                 const changed = !!base && (
                     st.past !== before
                     || timelineManager.getState() !== base._timelineState
@@ -4122,16 +4141,19 @@ const useTimelineStore = create(
                     || st.aspectRatio !== base.aspectRatio
                     || st.scenes !== base.scenes);
                 if (base && changed) {
-                    set({ _historyGroupDepth: 0, _historyGroupBase: null, _historyGroupPast: null,
+                    set({ _historyGroupDepth: 0, _historyGroupBase: null, _historyGroupPast: null, _historyGroupStack: [],
                         past: [...(before || []), base].slice(-50), future: [] });
                 } else {
-                    set({ _historyGroupDepth: 0, _historyGroupBase: null, _historyGroupPast: null });
+                    set({ _historyGroupDepth: 0, _historyGroupBase: null, _historyGroupPast: null, _historyGroupStack: [] });
                 }
             },
             cancelHistoryGroup: () => {
                 const st = get();
-                const base = st._historyGroupBase;
-                const before = st._historyGroupPast;
+                const stack = st._historyGroupStack || [];
+                const frame = stack[stack.length - 1] || (st._historyGroupBase ? { snapshot: st._historyGroupBase, past: st._historyGroupPast } : null);
+                const base = frame?.snapshot;
+                const before = frame?.past;
+                const remaining = stack.slice(0, -1);
                 if (base) {
                     if (base._timelineState) {
                         try {
@@ -4151,13 +4173,14 @@ const useTimelineStore = create(
                         editHistory: base.editHistory || [],
                         past: before || st.past,
                         future: [],
-                        _historyGroupDepth: 0,
-                        _historyGroupBase: null,
-                        _historyGroupPast: null,
+                        _historyGroupDepth: remaining.length,
+                        _historyGroupStack: remaining,
+                        _historyGroupBase: remaining[0]?.snapshot || null,
+                        _historyGroupPast: remaining[0]?.past || null,
                         ...(base._extraState || {}),
                     });
                 } else {
-                    set({ _historyGroupDepth: 0, _historyGroupBase: null, _historyGroupPast: null });
+                    set({ _historyGroupDepth: 0, _historyGroupBase: null, _historyGroupPast: null, _historyGroupStack: [] });
                 }
             },
 

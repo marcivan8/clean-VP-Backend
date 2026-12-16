@@ -37,6 +37,8 @@ const DESIGN_STUDIO_FONT_FAMILIES = [...new Set([
 
 export default function PropertiesInspector({
     selectedLayers = [],
+    canvasBackground = null,
+    onAddBackground,
     onUpdateLayer,
     onAlign,
     onDistribute,
@@ -432,7 +434,44 @@ export default function PropertiesInspector({
 
             {/* TAB 3: DESIGN */}
             {activeTab === 'design' && (
-                !primaryLayer ? (
+                <>
+                    <section aria-label="Canvas background" style={{ border: '1px solid #E2E8F0', borderRadius: 8, padding: 10, background: '#F8FAFC' }}>
+                        <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 700, display: 'block', marginBottom: 8 }}>CANVAS BACKGROUND</span>
+                        {canvasBackground ? (
+                            <>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <input
+                                        aria-label="Canvas background color"
+                                        type="color"
+                                        value={canvasBackground.fill && /^#[0-9a-f]{6}$/i.test(canvasBackground.fill) ? canvasBackground.fill : '#FFFFFF'}
+                                        onChange={(e) => onUpdateLayer && onUpdateLayer(canvasBackground.id, { fill: e.target.value })}
+                                        style={{ width: 30, height: 30, border: 'none', borderRadius: 4, cursor: 'pointer', background: 'transparent' }}
+                                    />
+                                    <input
+                                        aria-label="Canvas background fill"
+                                        type="text"
+                                        value={canvasBackground.fill || '#FFFFFF'}
+                                        onChange={(e) => onUpdateLayer && onUpdateLayer(canvasBackground.id, { fill: e.target.value })}
+                                        style={{ flex: 1, minWidth: 0, background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 6, padding: '7px 8px', color: '#0F172A', fontSize: 12 }}
+                                    />
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+                                    <span style={{ color: '#64748B', fontSize: 11 }}>Opacity</span>
+                                    <input
+                                        aria-label="Canvas background opacity"
+                                        type="range" min="0" max="100"
+                                        value={canvasBackground.opacity ?? 100}
+                                        onChange={(e) => onUpdateLayer && onUpdateLayer(canvasBackground.id, { opacity: Number(e.target.value) })}
+                                        style={{ flex: 1 }}
+                                    />
+                                    <span style={{ width: 32, textAlign: 'right', color: '#334155', fontSize: 11 }}>{canvasBackground.opacity ?? 100}%</span>
+                                </div>
+                            </>
+                        ) : (
+                            <button type="button" onClick={() => onAddBackground && onAddBackground()} style={{ width: '100%', padding: '8px 10px', border: '1px solid #CBD5E1', borderRadius: 6, background: '#FFFFFF', color: '#0F172A', cursor: 'pointer', fontSize: 12 }}>Add background</button>
+                        )}
+                    </section>
+                {!primaryLayer ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                         <div>
                             <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 600, display: 'block', marginBottom: '8px' }}>
@@ -683,7 +722,8 @@ export default function PropertiesInspector({
                             </button>
                         </div>
                     </div>
-                )
+                )}
+                </>
             )}
         </div>
     );

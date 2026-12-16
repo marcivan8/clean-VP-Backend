@@ -830,6 +830,7 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = nu
                             rokaSourceId={picked.id}
                             rokaDraft={rokaDraft}
                             initialRokaRequest={initialRequest}
+                            contextProjectId={picked.projectId || null}
                             defaultTitle={picked.projectName || ''}
                             video={video}
                             onScheduled={onScheduled}

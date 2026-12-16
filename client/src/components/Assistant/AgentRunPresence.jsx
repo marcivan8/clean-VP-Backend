@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowRight, Bot, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import useTimelineStore from '../../store/useTimelineStore';
@@ -38,6 +38,7 @@ const OPERATION_LABELS = Object.freeze({
 export default function AgentRunPresence() {
     const { t } = useTranslation('editor');
     const navigate = useNavigate();
+    const location = useLocation();
     const projectId = useTimelineStore(state => state.projectId);
     const run = useAgentRunStore(state => state.run);
     const saved = useAgentRunStore(state => state.saved);
@@ -101,7 +102,7 @@ export default function AgentRunPresence() {
         }
         if (step?.domain === 'planner' || task?.goal?.kind === 'post_export') navigate('/planner');
         else if (step?.domain === 'design_studio' || task?.currentDomain === 'design_studio') {
-            navigate(`/design${targetProjectId ? `?rokaProjectId=${encodeURIComponent(targetProjectId)}` : ''}`);
+            navigate(`/design${targetProjectId ? `?rokaProjectId=${encodeURIComponent(targetProjectId)}` : ''}`, { state: location.pathname.startsWith('/editor') ? { backgroundLocation: location } : undefined });
         } else navigate(`/editor/${targetProjectId}`);
     };
     const openProjectTask = () => openSavedTask(projectTask, activePlatformStep);

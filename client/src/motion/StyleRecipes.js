@@ -44,17 +44,29 @@ export const STYLE_RECIPES = {
         numberPops: true,
         phrases: ['explainer', 'tutorial', 'tuto', 'tutoriel', 'educational', 'explication'],
     },
+    // Interview Auto gets clean, speaker-led presentation cards in the
+    // recipe executor. Keep the recipe itself free of decorative layers so
+    // no topic graphics, boxes, or ambient treatments are added by default.
+    'interview': {
+        id: 'interview',
+        captionPack: 'podcast',
+        keywords: false,
+        transitions: { cycle: ['dip'], duration: 0.4 },
+        rhythmZoom: 'subtle',
+        broll: null,
+        illustrations: null,
+        numberPops: false,
+        phrases: ['interview', 'interview style', 'interview clean'],
+    },
     'podcast': {
         id: 'podcast',
         captionPack: 'podcast',
         keywords: false,
         transitions: { cycle: ['dip'], duration: 0.5 },
         rhythmZoom: 'subtle',
-        // A calm interview can still use cutaways to clarify a spoken topic;
-        // split keeps the speaker present and avoids a flashy full-screen
-        // interruption.
-        broll: { layout: 'split' },
-        illustrations: { max: 2 },
+        // Keep a podcast frame clean; additional visuals remain user-directed.
+        broll: null,
+        illustrations: null,
         numberPops: false,
         phrases: ['podcast', 'podcast clip', 'interview', 'calm', 'calme'],
     },

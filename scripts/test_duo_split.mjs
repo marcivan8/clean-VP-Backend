@@ -147,6 +147,16 @@ const short = { start: 1, end: 9, platform: 'tiktok' };
     ok('the export plan carries both halves with their zoom');
 }
 
+{
+    const { shouldPreloadDuoSplitClip } = await import('../client/src/motion/DuoSplitPreview.js');
+    const upcoming = { duoSplit: 'top', start: 10 };
+    assert.ok(shouldPreloadDuoSplitClip(upcoming, 9.6), 'the next half should warm up within the lead-in');
+    assert.ok(!shouldPreloadDuoSplitClip(upcoming, 9.49), 'the half should not mount too early');
+    assert.ok(!shouldPreloadDuoSplitClip(upcoming, 10), 'the active half should render normally, not as preload-only');
+    assert.ok(!shouldPreloadDuoSplitClip({ ...upcoming, duoSplit: undefined }, 9.9), 'ordinary overlays should not be preloaded by this path');
+    ok('split-speaker video overlays preload only during the short lead-in before a cut');
+}
+
 // ── Render on real pixels ──────────────────────────────────────────────────
 let bundled = null;
 try { bundled = require('ffmpeg-static'); } catch { /* optional */ }

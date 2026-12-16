@@ -293,6 +293,17 @@ const libraryEllipse = (id, name, x, y, w, h, fill, options = {}) => ({
     locked: false,
 });
 
+const libraryVector = (id, name, x, y, w, h, pathD, fill, options = {}) => ({
+    id, name, type: 'vector', x, y, w, h, pathD, fill,
+    stroke: options.stroke || 'transparent',
+    strokeWidth: options.strokeWidth || 0,
+    strokeCap: options.strokeCap || 'round',
+    strokeJoin: options.strokeJoin || 'round',
+    opacity: 100,
+    visible: true,
+    locked: false,
+});
+
 const libraryImage = (id, name, src, x, y, w, h, options = {}) => ({
     id, name, type: 'image', src, x, y, w, h,
     imageFit: options.imageFit || 'cover',
@@ -695,6 +706,84 @@ STARTER_COMPONENTS.push(
         libraryEllipse('toggle', 'FAQ Toggle Disc', 394, 21, 32, 32, '#1A222C'),
         libraryText('toggleMark', 'FAQ Toggle Mark', '+', 394, 25, 32, 18, '#AEB9C6', { fontWeight: 500, textAlign: 'center' }),
     ], ['landing', 'faq', 'accordion', 'question']),
+);
+
+// Original, editable spot illustrations for thumbnails, social cards, and
+// presentations. These use native canvas layers rather than flattened art.
+STARTER_COMPONENTS.push(
+    libraryComponent('illustration_creator_portrait', 'Creator Portrait', 'Illustrations', 180, 210, 'A friendly creator portrait made from individually editable shapes.', [
+        libraryRect('shirt', 'Jacket', 28, 104, 124, 106, '#6F56D9', { cornerRadius: 42 }),
+        libraryRect('neck', 'Neck', 70, 87, 40, 39, '#D88D69', { cornerRadius: 12 }),
+        libraryEllipse('earLeft', 'Left Ear', 40, 62, 18, 24, '#D88D69'),
+        libraryEllipse('earRight', 'Right Ear', 122, 62, 18, 24, '#D88D69'),
+        libraryEllipse('hair', 'Hair', 45, 17, 91, 56, '#242538'),
+        libraryEllipse('face', 'Face', 49, 25, 82, 91, '#E8A47B'),
+        libraryRect('fringe', 'Fringe', 46, 45, 34, 36, '#242538', { cornerRadius: 16 }),
+        libraryEllipse('eyeLeft', 'Left Eye', 70, 64, 6, 8, '#312A30'),
+        libraryEllipse('eyeRight', 'Right Eye', 105, 64, 6, 8, '#312A30'),
+        libraryVector('smile', 'Smile', 78, 83, 26, 10, 'M 0 0 Q 13 10 26 0', 'none', { stroke: '#9B4F4B', strokeWidth: 3 }),
+        libraryVector('collar', 'Shirt Collar', 66, 112, 48, 34, 'M 0 0 L 24 20 L 48 0 L 38 34 L 10 34 Z', '#F6E7D7'),
+    ], ['portrait', 'person', 'creator', 'avatar']),
+
+    libraryComponent('illustration_potted_plant', 'Potted Plant', 'Illustrations', 190, 210, 'A leafy desk plant with separate leaves, stems, and pot.', [
+        libraryVector('stem1', 'Stem Left', 92, 48, 4, 84, 'M 2 84 Q -8 42 2 0', 'none', { stroke: '#397B5A', strokeWidth: 4 }),
+        libraryVector('stem2', 'Stem Center', 94, 38, 4, 94, 'M 2 94 Q 9 44 2 0', 'none', { stroke: '#397B5A', strokeWidth: 4 }),
+        libraryVector('stem3', 'Stem Right', 96, 58, 4, 74, 'M 2 74 Q 15 34 2 0', 'none', { stroke: '#397B5A', strokeWidth: 4 }),
+        { ...libraryEllipse('leaf1', 'Leaf Left', 42, 70, 54, 25, '#45A879'), rotation: -32 },
+        { ...libraryEllipse('leaf2', 'Leaf Upper Left', 48, 42, 50, 24, '#65C38B'), rotation: -42 },
+        { ...libraryEllipse('leaf3', 'Leaf Upper', 72, 22, 46, 25, '#3F9C6D'), rotation: -24 },
+        { ...libraryEllipse('leaf4', 'Leaf Upper Right', 93, 46, 54, 25, '#6BC88D'), rotation: 28 },
+        { ...libraryEllipse('leaf5', 'Leaf Right', 99, 78, 52, 24, '#32885D'), rotation: 32 },
+        libraryVector('pot', 'Terracotta Pot', 48, 132, 94, 68, 'M 0 0 L 94 0 L 82 68 L 12 68 Z', '#D77A55'),
+        libraryRect('potRim', 'Pot Rim', 42, 124, 106, 16, '#F09A69', { cornerRadius: 6 }),
+    ], ['plant', 'nature', 'leaf', 'decor']),
+
+    libraryComponent('illustration_laptop_creator', 'Laptop Creator', 'Illustrations', 240, 190, 'A bright laptop illustration with a play screen and editable details.', [
+        libraryRect('screenFrame', 'Laptop Screen', 31, 24, 178, 120, '#263449', { stroke: '#42536B', strokeWidth: 5, cornerRadius: 14 }),
+        libraryRect('screen', 'Screen', 43, 36, 154, 96, '#A6E5E5', { cornerRadius: 7 }),
+        libraryEllipse('sun', 'Screen Sun', 151, 48, 27, 27, '#FFC96B'),
+        libraryVector('mountains', 'Screen Landscape', 54, 70, 134, 54, 'M 0 54 L 37 10 L 67 43 L 91 19 L 134 54 Z', '#588D83'),
+        { ...libraryEllipse('playDisc', 'Play Button', 94, 66, 52, 52, '#8A2BE2'), opacity: 94 },
+        libraryVector('play', 'Play Icon', 112, 79, 20, 26, 'M 0 0 L 20 13 L 0 26 Z', '#FFFFFF'),
+        libraryVector('base', 'Laptop Base', 16, 145, 208, 24, 'M 18 0 H 190 L 208 20 Q 208 24 202 24 H 6 Q 0 24 0 20 Z', '#CBD5E1'),
+        libraryRect('trackpad', 'Trackpad', 91, 148, 58, 9, '#94A3B8', { cornerRadius: 4 }),
+        libraryRect('keyline', 'Keyboard Highlight', 52, 150, 32, 3, '#FFFFFF', { cornerRadius: 2 }),
+    ], ['laptop', 'creator', 'video', 'technology']),
+
+    libraryComponent('illustration_sunset_hills', 'Sunset Hills', 'Illustrations', 240, 170, 'A layered sunset scene with editable sun, hills, and foreground.', [
+        libraryRect('sky', 'Sky', 8, 8, 224, 154, '#F8D8B5', { cornerRadius: 18 }),
+        libraryEllipse('sun', 'Sun', 78, 30, 82, 82, '#F28A64'),
+        libraryEllipse('cloud1', 'Cloud Left', 32, 40, 37, 12, '#FFF5E7'),
+        libraryEllipse('cloud2', 'Cloud Right', 174, 53, 32, 10, '#FFF5E7'),
+        libraryVector('backHill', 'Distant Hill', 8, 82, 224, 80, 'M 0 44 Q 52 0 104 42 T 224 34 V 80 H 0 Z', '#8A77B5'),
+        libraryVector('frontHill', 'Front Hill', 8, 104, 224, 58, 'M 0 34 Q 58 0 116 25 T 224 14 V 58 H 0 Z', '#436F75'),
+    ], ['landscape', 'sunset', 'nature', 'background']),
+
+    libraryComponent('illustration_flower_sprig', 'Flower Sprig', 'Illustrations', 190, 210, 'A playful flower sprig with separate petals, leaves, and stems.', [
+        libraryVector('stem', 'Main Stem', 91, 72, 10, 124, 'M 5 124 Q -8 62 5 0', 'none', { stroke: '#43845F', strokeWidth: 6 }),
+        libraryVector('branchLeft', 'Left Branch', 49, 99, 48, 40, 'M 48 40 Q 24 14 0 0', 'none', { stroke: '#43845F', strokeWidth: 4 }),
+        libraryVector('branchRight', 'Right Branch', 97, 105, 47, 42, 'M 0 42 Q 22 17 47 0', 'none', { stroke: '#43845F', strokeWidth: 4 }),
+        { ...libraryEllipse('leafLeft', 'Left Leaf', 45, 113, 48, 21, '#52A875'), rotation: -35 },
+        { ...libraryEllipse('leafRight', 'Right Leaf', 98, 124, 47, 21, '#76BD72'), rotation: 34 },
+        libraryEllipse('petalTop', 'Top Petal', 79, 14, 24, 36, '#E66E91'),
+        libraryEllipse('petalBottom', 'Bottom Petal', 79, 70, 24, 36, '#E66E91'),
+        libraryEllipse('petalLeft', 'Left Petal', 51, 48, 36, 24, '#F08AA4'),
+        libraryEllipse('petalRight', 'Right Petal', 91, 48, 36, 24, '#F08AA4'),
+        libraryEllipse('flowerCenter', 'Flower Center', 73, 42, 36, 36, '#F4A340'),
+        libraryEllipse('centerDot', 'Flower Detail', 85, 54, 12, 12, '#FFE6A5'),
+    ], ['flower', 'botanical', 'nature', 'decor']),
+
+    libraryComponent('illustration_coffee_cup', 'Coffee Break', 'Illustrations', 180, 180, 'A warm coffee cup sticker with steam and editable saucer details.', [
+        libraryVector('steam1', 'Steam Left', 52, 17, 24, 39, 'M 20 39 Q -2 22 18 0', 'none', { stroke: '#8A93A1', strokeWidth: 4 }),
+        libraryVector('steam2', 'Steam Center', 82, 10, 22, 45, 'M 4 45 Q 24 25 7 0', 'none', { stroke: '#8A93A1', strokeWidth: 4 }),
+        libraryVector('steam3', 'Steam Right', 108, 20, 23, 36, 'M 2 36 Q 25 18 8 0', 'none', { stroke: '#8A93A1', strokeWidth: 4 }),
+        libraryRect('saucer', 'Saucer', 24, 145, 134, 15, '#E7CDB8', { cornerRadius: 8 }),
+        libraryEllipse('handle', 'Cup Handle', 119, 78, 43, 51, 'transparent', { stroke: '#C96545', strokeWidth: 10 }),
+        libraryVector('cup', 'Cup', 38, 66, 105, 89, 'M 0 0 H 105 L 91 89 H 14 Z', '#C96545'),
+        libraryEllipse('coffee', 'Coffee Surface', 38, 59, 105, 25, '#49332F'),
+        libraryEllipse('rim', 'Cup Rim', 35, 57, 111, 12, '#F1B489'),
+        libraryRect('cupLabel', 'Cup Label', 67, 94, 48, 5, '#F9E8D6', { cornerRadius: 3 }),
+    ], ['coffee', 'cup', 'drink', 'cafe']),
 );
 
 // ── Property Copy / Paste Clipboard ──────────────────────────────────────────

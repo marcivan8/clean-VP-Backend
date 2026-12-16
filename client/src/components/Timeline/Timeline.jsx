@@ -412,6 +412,9 @@ const Timeline = () => {
 
     // Keyboard Shortcuts
     const handleKeyDown = React.useCallback((e) => {
+        // Design Studio open over the editor owns the keyboard: Delete and
+        // Cmd+Z there must not also delete or undo on the video timeline.
+        if (document.querySelector('[data-design-studio-overlay]')) return;
         if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
 
         const { activeClipId, tracks, deleteClipWithMagnet, splitClip, copyClip, pasteClip, currentTime } = useTimelineStore.getState();

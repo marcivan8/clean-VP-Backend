@@ -341,6 +341,8 @@ const IDELayout = ({ mode = 'editor' }) => {
         document.addEventListener('focusout', handleFocusOut);
 
         const handleKeyDown = (e) => {
+            // Design Studio open over the editor owns the keyboard.
+            if (document.querySelector('[data-design-studio-overlay]')) return;
             // Don't intercept shortcuts while typing in an input or textarea.
             const active = document.activeElement;
             const target = e.target;

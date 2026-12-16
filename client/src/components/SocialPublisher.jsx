@@ -33,6 +33,56 @@ const localInputValue = (date) => {
     return new Date(date.getTime() - offset).toISOString().slice(0, 16);
 };
 
+async function captureSocialFrames(src, duration) {
+    if (!src || typeof document === 'undefined') return [];
+    const element = document.createElement('video');
+    element.muted = true;
+    element.playsInline = true;
+    element.preload = 'metadata';
+    element.crossOrigin = 'anonymous';
+    element.src = src;
+    const waitFor = (eventName, timeoutMs = 12_000) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { cleanup(); reject(new Error('Video frame capture timed out.')); }, timeoutMs);
+        const cleanup = () => {
+            clearTimeout(timer);
+            element.removeEventListener(eventName, done);
+            element.removeEventListener('error', failed);
+        };
+        const done = () => { cleanup(); resolve(); };
+        const failed = () => { cleanup(); reject(new Error('Video frames could not be decoded.')); };
+        element.addEventListener(eventName, done, { once: true });
+        element.addEventListener('error', failed, { once: true });
+    });
+    try {
+        if (element.readyState < 1) await waitFor('loadedmetadata');
+        const seconds = Number.isFinite(Number(duration)) && Number(duration) > 0 ? Number(duration) : element.duration;
+        if (!(seconds > 0) || !Number.isFinite(seconds)) return [];
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, 512 / Math.max(element.videoWidth || 1, element.videoHeight || 1));
+        canvas.width = Math.max(1, Math.round((element.videoWidth || 512) * scale));
+        canvas.height = Math.max(1, Math.round((element.videoHeight || 512) * scale));
+        const context2d = canvas.getContext('2d');
+        if (!context2d) return [];
+        const frames = [];
+        for (const fraction of [0.18, 0.5, 0.82]) {
+            const time = Math.min(Math.max(0, seconds - 0.1), Math.max(0.1, seconds * fraction));
+            if (Math.abs(element.currentTime - time) > 0.05) {
+                const seeked = waitFor('seeked');
+                element.currentTime = time;
+                await seeked;
+            }
+            context2d.drawImage(element, 0, 0, canvas.width, canvas.height);
+            const image = canvas.toDataURL('image/jpeg', 0.62);
+            if (image.length <= 700_000) frames.push({ time, image });
+        }
+        return frames;
+    } finally {
+        element.pause();
+        element.removeAttribute('src');
+        element.load();
+    }
+}
+
 /**
  * Publish or schedule one video. Used for a short (Shorts panel), a finished
  * export (Export screen, mobile export sheet) and any past export (Planner).
@@ -53,7 +103,7 @@ function formatNote(provider, format, t) {
     return null;
 }
 
-export default function SocialPublisher({ short, mediaUrl, editContext, sourceId, defaultTitle, video, onScheduled,
+export default function SocialPublisher({ short, mediaUrl, editContext, sourceId, defaultTitle, video, contextProjectId, onScheduled,
     rokaSourceId, rokaDraft = null, initialRokaRequest = '', onRokaStarted, onRokaPrepared, beforeSubmit, onGoalScheduled, onGoalFailure, allowPublishNow = true }) {
     const { t } = useTranslation('editor');
     const sourceKey = sourceId || short?.id || null;
@@ -141,19 +191,37 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
         setBusy(goalRequest ? 'roka' : 'generate'); setMessage(null);
         try {
             const requestedContext = [context.trim(), goalRequest.trim() ? `ROKA post direction: ${goalRequest.trim()}` : ''].filter(Boolean).join('\n\n');
+            let videoFrames = [];
+            try { videoFrames = await captureSocialFrames(mediaUrl, video?.duration); }
+            catch (frameError) { console.warn('[SocialPublisher] frame context unavailable:', frameError.message); }
             const response = await authFetch('/api/social/copy/generate', {
-                method: 'POST', body: JSON.stringify({ provider, title, context: requestedContext, language: navigator.language || 'English' }),
+                method: 'POST', body: JSON.stringify({ provider, title, context: requestedContext, language: navigator.language || 'English', projectId: contextProjectId, mediaDuration: video?.duration, videoFrames }),
             });
             const body = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(body.error || 'COPY_GENERATION_FAILED');
             const nextTitle = body.title || title;
             const nextCaption = body.caption || '';
             setTitle(nextTitle); setCaption(nextCaption);
+            const hasTranscript = body.contextSource?.includes('transcript');
+            const hasFrames = body.contextSource?.includes('video_frames');
+            const hasSavedVisual = body.contextSource?.includes('saved_visual_analysis');
+            const hasVisuals = hasFrames || hasSavedVisual;
+            const sourceNotice = body.needsMoreContext
+                ? t('socialPublisher.copyBriefOnly', 'Drafted from your brief only. Add the video topic, key points, or audience for more specific copy.')
+                : hasTranscript && hasVisuals
+                    ? t('socialPublisher.copyGroundedBoth', 'Drafted using the edited video transcript and visual context. Review names and details before scheduling.')
+                    : hasTranscript
+                        ? t('socialPublisher.copyGroundedTranscript', 'Drafted using the edited video transcript. Review names and details before scheduling.')
+                        : hasFrames
+                            ? t('socialPublisher.copyGroundedVisual', 'Drafted using sampled video frames. Add a brief for more specific spoken-message details.')
+                            : hasSavedVisual
+                                ? t('socialPublisher.copyGroundedSavedVisual', 'Drafted using saved scene analysis. Add the key spoken points for more specific copy.')
+                            : t('socialPublisher.copyBriefOnly', 'Drafted from your brief only. Add the video topic, key points, or audience for more specific copy.');
             if (goalRequest) {
                 const result = await onRokaPrepared?.({ provider, sourceId: rokaSourceId || sourceKey, title: nextTitle, caption: nextCaption, scheduledAt, request: goalRequest });
                 if (result && !result.ok) throw new Error(result.error || 'The ROKA draft could not be saved for review.');
-                setMessage({ type: 'ok', text: t('socialPublisher.rokaDraftReady', 'ROKA drafted the post. Review the copy and schedule below; nothing is sent until you approve it.') });
-            }
+                setMessage({ type: 'ok', text: `${t('socialPublisher.rokaDraftReady', 'ROKA drafted the post. Review the copy and schedule below; nothing is sent until you approve it.')} ${sourceNotice}` });
+            } else setMessage({ type: 'ok', text: sourceNotice });
         } catch (err) {
             if (goalRequest) { setRokaGoalActive(false); await onGoalFailure?.(err.message); }
             setMessage({ type: 'error', text: err.message });
@@ -259,7 +327,12 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
             <form onSubmit={schedule} className="space-y-2">
                 {provider === 'youtube' && <input value={title} onChange={event => setTitle(event.target.value)} maxLength={100} placeholder={t('socialPublisher.youtubeTitle', 'YouTube title')} className="w-full rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" required />}
                 <textarea value={caption} onChange={event => setCaption(event.target.value)} maxLength={5000} rows={3} placeholder={provider === 'youtube' ? t('socialPublisher.description', 'Description') : t('socialPublisher.reelCaption', 'Reel caption')} className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" />
-                <textarea value={context} onChange={event => setContext(event.target.value)} maxLength={5000} rows={2} placeholder={t('socialPublisher.context', 'What is this video about?')} className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" />
+                <textarea value={context} onChange={event => setContext(event.target.value)} maxLength={5000} rows={2} placeholder={t('socialPublisher.context', 'What is this video about? Add key points, audience, or a call to action.')} className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" />
+                <div aria-label={t('socialPublisher.postPreview', 'Post preview')} className="rounded-lg border border-border bg-background p-2.5 space-y-1">
+                    <div className="text-[9px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{t('socialPublisher.postPreview', 'Post preview')} · {provider === 'youtube' ? t('socialPublisher.youtube', 'YouTube Shorts') : t('socialPublisher.instagram', 'Instagram Reels')}</div>
+                    {provider === 'youtube' && <div className="text-[12px] font-semibold text-foreground">{title.trim() || t('socialPublisher.youtubeTitle', 'YouTube title')}</div>}
+                    <p className="m-0 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-muted-foreground">{caption.trim() || (provider === 'youtube' ? t('socialPublisher.description', 'Description') : t('socialPublisher.reelCaption', 'Reel caption'))}</p>
+                </div>
                 {onRokaStarted && <div className="rounded-lg border border-primary/25 bg-primary/5 p-2 space-y-1.5">
                     <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[.12em] text-primary"><Sparkles className="h-3 w-3" /> ROKA · {t('socialPublisher.rokaGoal', 'Post goal')}</div>
                     {!rokaGoalActive && <><textarea value={rokaRequest} onChange={event => setRokaRequest(event.target.value)} maxLength={500} rows={2} placeholder={t('socialPublisher.rokaPlaceholder', 'Describe the post you want ROKA to prepare…')} className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" />
