@@ -24,7 +24,7 @@ import { buildComponent } from '../motion/ComponentLibrary.js';
 import { clipsInGroup, computeGroupMoveUpdates, computeGroupDuplicateSpecs } from '../motion/ClipGrouping.js';
 // R94 — PHASE 1 + 6: a designed graphic is a scene, checked before it lands.
 import { sceneFromPlacements, flattenScene, normalizeScene } from '../motion/SceneSchema.js';
-import { autoFixScene, safeZoneForAspect } from '../motion/SceneValidator.js';
+import { autoFixScene, safeZoneForAspect, describeIssues } from '../motion/SceneValidator.js';
 import { composeSceneFromBrief, subjectFromClips } from '../motion/SceneDirector.js';
 import { resolveCaptionArtDirection } from '../motion/CaptionArtDirector.js';
 import { planStoryboard, KIND_PLAN } from '../motion/Storyboard.js';
@@ -2667,9 +2667,9 @@ const useTimelineStore = create(
              *
              * Validation is pure, so it runs BEFORE `_saveHistory()` — a
              * graphic that cannot be placed leaves no history entry behind.
-             * A check that throws is logged and skipped rather than stopping
-             * the graphic: a command that silently does nothing is worse than
-             * an unchecked graphic.
+             * A scene that still has hard errors, or whose validation fails,
+             * must never be flattened into timeline clips. Warnings are kept
+             * with the successful result so callers can surface them.
              *
              * @param {object} scene a Scene (SceneSchema)
              * @param {{start?:number, label?:string, skipHistory?:boolean}} [opts]
@@ -2690,12 +2690,32 @@ const useTimelineStore = create(
                     if (checked.scene) scene = checked.scene;
                     fixes = checked.fixes || [];
                     issues = checked.issues || [];
+                    const blocking = issues.filter(issue => issue?.severity === 'error');
+                    if (!checked.scene || checked.ok === false || blocking.length > 0) {
+                        const reason = describeIssues(blocking, 3) || 'The graphic did not pass its layout and render checks.';
+                        return { success: false, error: `Could not place "${label}": ${reason}`, fixes, issues };
+                    }
                 } catch (err) {
                     console.error(`[_placeScene] ${label}: validation failed:`, err);
+                    return { success: false, error: `Could not place "${label}" because its preflight check failed. Please try a shorter title or simpler graphic.` };
                 }
-                const flat = flattenScene(scene, { startOffset: start });
+                let flat;
+                try {
+                    flat = flattenScene(scene, { startOffset: start });
+                } catch (err) {
+                    console.error(`[_placeScene] ${label}: scene could not be compiled:`, err);
+                    return { success: false, error: `Could not place "${label}" because its layers could not be compiled.` };
+                }
                 if (flat.placements.length === 0) {
                     return { success: false, error: `"${label}" produced nothing that can be shown`, issues };
+                }
+                const invalidPlacements = flat.placements.filter(({ clip }) => {
+                    const clipStart = Number(clip?.start);
+                    const clipDuration = Number(clip?.duration);
+                    return !Number.isFinite(clipStart) || clipStart < 0 || !Number.isFinite(clipDuration) || clipDuration <= 0;
+                });
+                if (invalidPlacements.length > 0) {
+                    return { success: false, error: `Could not place "${label}": ${invalidPlacements.length} layer(s) have invalid timing.`, issues };
                 }
 
                 if (!opts.skipHistory) get()._saveHistory();

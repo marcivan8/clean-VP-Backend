@@ -87,10 +87,24 @@ const phoneOutput = polishShort(built, PLATFORM_PROFILES.reels, {
 const phoneScenes = phoneOutput.tracks.flatMap(track => track.clips || []).filter(clip => String(clip.id).startsWith('short-storyboard-'));
 assert.ok(phoneScenes.some(clip => clip.template?.kind === 'phone-frame' && clip.template.params?.theme === 'light'),
     'phone/interface reference motifs should select a light device frame');
+assert.equal(phoneOutput.quality.storyboard.placed, 1,
+    'a safe phone motif should survive caption, subject, and platform safe-zone checks');
 const phoneScreen = phoneOutput.tracks.flatMap(track => track.clips || []).find(clip => String(clip.id).startsWith('short-phone-screen-'));
 assert.ok(phoneScreen?.type === 'video' && phoneScreen.frame?.w > 0 && phoneScreen.sourceUrl === '/uploads/source.mp4',
     'phone screen should use the project source video in a masked screen box, never the reference video');
 assert.equal(phoneScreen.frame.preset, 'pip', 'phone screen frame must use a preset the compositor recognizes');
+const trackedSpeaker = polishShort({
+    ...built,
+    tracks: built.tracks.map(track => ({
+        ...track,
+        clips: track.clips.map(clip => ({ ...clip, layerMask: { bboxTrack: [{ cx: 0.5, cy: 0.5, w: 0.7, h: 0.9 }] } })),
+    })),
+}, PLATFORM_PROFILES.reels, {
+    layers: FULL_LAYERS,
+    words: storyboardWords, events: [], scenePlan: scene, referenceStyleProfile: phoneStyle, assets: [refAsset],
+});
+assert.equal(trackedSpeaker.quality.storyboard.placed, 1,
+    'centre-based tracked subject boxes are converted to QA rectangles instead of vetoing the safe phone layout');
 const phoneExportPlan = buildCompositionPlan(phoneOutput.tracks, { width: 1080, height: 1920, fps: 30 });
 const phoneExportLayer = phoneExportPlan.overlays.find(layer => layer.clipId === phoneScreen.id);
 assert.equal(phoneExportLayer?.fit?.mode, 'cover', 'phone-screen export should crop source footage into the phone screen frame');
@@ -123,6 +137,8 @@ assert.ok(portraits.every(clip => Math.abs(clip.scale - TEMPLATE_WIDTH_FRACTION[
     'portrait cards should retain their designed width in the export compositor');
 assert.ok(portraits.every(clip => clip.template.params.shape === 'rounded' && !clip.template.params.imageUrl.includes('reference-only')),
     'portrait cards should use source assets, never the style-reference video');
+assert.equal(collageOutput.quality.storyboard.rejected, 0,
+    'one multi-layer collage should count as a single visual beat in density QA');
 
 const metricWords = 'We reached 1262 subscribers this month and 17400 people watched the launch'.split(' ')
     .map((word, i) => ({ word, start: 5 + i * 0.42, end: 5 + i * 0.42 + 0.36 }));
@@ -134,8 +150,8 @@ const metricsOutput = polishShort({ ...built, duration: 15 }, PLATFORM_PROFILES.
 const metricCard = metricsOutput.tracks.flatMap(track => track.clips || []).find(clip => clip.template?.kind === 'kpi-stat-callout');
 assert.ok(metricCard,
     'social-proof references should choose a compact animated metric layout that fits around captions');
-assert.equal(metricCard.scale, TEMPLATE_WIDTH_FRACTION['kpi-stat-callout'] / 0.25,
-    'animated KPI cards should use their designed width in the export compositor');
+assert.equal(metricCard.scale, TEMPLATE_WIDTH_FRACTION['kpi-stat-callout'] * 0.3 / 0.25,
+    'animated KPI cards should use a compact safe-zone width in the export compositor');
 
 const root = new URL('../', import.meta.url);
 const read = path => fs.readFileSync(new URL(path, root), 'utf8');

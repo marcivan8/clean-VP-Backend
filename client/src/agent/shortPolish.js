@@ -45,7 +45,7 @@ import { flattenScene } from '../motion/SceneSchema.js';
 // R102 -- the full multi-beat director (R95 PHASE 4), auto-triggered here
 // instead of only ever reachable through the manual "design_scene" command.
 // See the "1. Hook title" and "1b. CTA outro" sections below.
-import { composeSceneFromBrief } from '../motion/SceneDirector.js';
+import { composeSceneFromBrief, placementAvoiding } from '../motion/SceneDirector.js';
 import { iconFromText } from '../motion/IconLibrary.js';
 import { VECTOR_ILLUSTRATIONS } from '../motion/VectorIllustrationLibrary.js';
 import { templateSize, TEMPLATE_WIDTH_FRACTION } from '../motion/TemplateGraphics.js';
@@ -81,6 +81,7 @@ const MOMENT_TYPES = new Set(['REVEAL', 'PUNCHLINE_DETECTED', 'EMPHASIS_MOMENT']
 
 const wordOf = w => String(w?.word ?? w?.text ?? '').trim();
 const clean = s => s.replace(/[^\p{L}\p{N}%€$£'-]/gu, '');
+const cleanText = value => String(value || '').replace(/\s+/g, ' ').trim();
 
 /**
  * A headline from the short's opening words when no AI headline is given:
@@ -698,35 +699,77 @@ function phoneScreenFrame(placement, frame) {
  * and the new cards share one collision pass instead of being placed as
  * unrelated overlays.
  */
-function addAutoStoryboard(tracks, { words, events, duration, aspectRatio, hookSpan, profile, style, assets }) {
-    if (!Array.isArray(words) || words.length < 4 || !(duration > 0)) return 0;
-    const spoken = findMoments(words, { minGap: 2.5 });
+function addAutoStoryboard(tracks, { words, events, scenePlan, duration, aspectRatio, hookSpan, profile, style, assets }) {
+    if (!(duration > 0)) return { planned: 0, placed: 0, rejected: 0, density: 0 };
+    const transcript = Array.isArray(words) ? words : [];
+    const spoken = transcript.length >= 4 ? findMoments(transcript, { minGap: 2.5 }) : [];
     const eventKinds = { REVEAL: 'claim', PUNCHLINE_DETECTED: 'quote', EMPHASIS_MOMENT: 'emphasis' };
     const eventBeats = (Array.isArray(events) ? events : []).map(event => {
         const t = Number(event?.timelineTime ?? event?.start ?? event?.time);
         if (!Number.isFinite(t) || t < hookSpan + 0.35 || t >= duration - 0.6) return null;
-        const nearby = words.filter(word => Number(word.start) <= t + 1.1 && Number(word.end) >= t - 1.1);
+        const nearby = transcript.filter(word => Number(word.start) <= t + 1.1 && Number(word.end) >= t - 1.1);
         const text = nearby.map(wordOf).filter(Boolean).join(' ').trim();
-        return text ? { t, end: Math.min(duration, t + 1.8), kind: eventKinds[event.eventType] || 'claim', text, evidence: null, weight: 5 } : null;
+        return text ? { t, end: Math.min(duration, t + 1.8), kind: eventKinds[event.eventType] || 'claim', text, evidence: null, weight: 6, source: 'visual-event' } : null;
     }).filter(Boolean);
-    const moments = [...spoken, ...eventBeats]
+    const planMoments = (Array.isArray(scenePlan?.timedMoments) ? scenePlan.timedMoments : []).map(moment => {
+        const t = Number(moment?.start ?? moment?.t);
+        const text = cleanText(moment?.text || moment?.evidence || '');
+        if (!Number.isFinite(t) || !text || t < hookSpan + 0.35 || t >= duration - 0.6) return null;
+        const tokens = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+        const evidenceTokens = [...new Set(tokens(text).filter(token => token.length > 2 && !STOP.has(token)))];
+        const spokenTokens = new Set(transcript.map(wordOf).flatMap(tokens));
+        const supported = evidenceTokens.filter(token => spokenTokens.has(token)).length;
+        // Scene plans may choose a visual treatment, but their display copy
+        // must still be traceable to words in this source clip.
+        if (evidenceTokens.length >= 3 && supported / evidenceTokens.length < 0.5) return null;
+        const kind = ({ stat: 'stat', quote: 'quote', list: 'list', contrast: 'contrast', question: 'question', product: 'product', emphasis: 'emphasis', claim: 'claim' })[moment.kind] || 'claim';
+        const weight = moment.sourceEvent ? 7 : kind === 'stat' ? 6 : kind === 'quote' ? 5 : 4;
+        return { t, end: Math.min(duration, Number(moment.end) > t ? Number(moment.end) : t + 2.4), kind, text, evidence: moment.evidence || text, weight, source: moment.source || 'scene-plan' };
+    }).filter(Boolean);
+    const moments = [...spoken, ...eventBeats, ...planMoments]
         .sort((a, b) => (b.weight || 0) - (a.weight || 0) || a.t - b.t)
         .filter((moment, index, all) => all.findIndex(other => Math.abs(other.t - moment.t) < 1.4) === index)
         .sort((a, b) => a.t - b.t);
     const density = style?.graphicsDensity || 'balanced';
     const maxPerMinute = ({ sparse: 3, balanced: 5, dense: 8 })[density] || 5;
     const kindPlan = styleAwareKindPlan(style);
+    // Reserve moments across the whole body first. Ranking alone tends to
+    // spend a short's graphic budget in its opening minute and leave the rest
+    // as an uninterrupted talking head.
+    const availableStart = Math.max(1.2, hookSpan + 0.25);
+    const eligible = moments.filter(moment => moment.t >= availableStart && moment.t < duration - 0.8);
+    const momentBudget = Math.max(1, Math.round((Math.max(0, duration - availableStart) / 60) * maxPerMinute));
+    const bucketWidth = Math.max(1, (duration - availableStart) / momentBudget);
+    const selected = [];
+    for (let bucket = 0; bucket < momentBudget; bucket += 1) {
+        const start = availableStart + bucket * bucketWidth;
+        const end = bucket === momentBudget - 1 ? duration : start + bucketWidth;
+        const candidate = eligible.filter(moment => moment.t >= start && moment.t < end)
+            .sort((a, b) => (b.weight || 0) - (a.weight || 0) || a.t - b.t)[0];
+        if (candidate && !selected.some(moment => Math.abs(moment.t - candidate.t) < 2.8)) selected.push(candidate);
+    }
+    const ranked = [...eligible].sort((a, b) => (b.weight || 0) - (a.weight || 0) || a.t - b.t);
+    for (const candidate of ranked) {
+        if (selected.length >= momentBudget) break;
+        if (selected.some(moment => Math.abs(moment.t - candidate.t) < 2.8)) continue;
+        selected.push(candidate);
+    }
     const plan = planStoryboard({
-        words, moments, duration,
+        words: transcript, moments: selected, duration,
         opts: { maxPerMinute, minGap: 2.8, leadIn: Math.max(1.2, hookSpan + 0.25), maxHold: 3.8, minHold: 1.6, kindPlan },
     });
-    if (!plan.beats.length) return 0;
+    if (!plan.beats.length) return { planned: 0, placed: 0, rejected: 0, density: 0 };
 
     const safeAssets = (assets || []).filter(asset => asset?.assistantReference !== true);
     const bridged = placementsFor(plan.beats, { kindPlan, assets: safeAssets });
-    if (!bridged.placements.length) return 0;
+    if (!bridged.placements.length) return { planned: plan.beats.length, placed: 0, rejected: plan.beats.length, density: plan.density };
     const motifs = (style?.motifs || []).join(' ').toLowerCase();
     let graphicPlacements = [...bridged.placements];
+    if (/social proof|analytics|creator metrics|engagement|kpi|scorecard/.test(motifs)) {
+        graphicPlacements = graphicPlacements.map(placement => placement.id === 'kpi-stat-callout'
+            ? { ...placement, x: 74, y: 30, scale: 0.3 }
+            : placement);
+    }
     const dashboardStyle = /dashboard|subscriber|social (?:feed|list)|interface|app screen/.test(motifs);
     if (dashboardStyle) {
         const dashboardPlacement = graphicPlacements.find(placement => placement.graphic === 'ui-card') || graphicPlacements[0];
@@ -735,14 +778,25 @@ function addAutoStoryboard(tracks, { words, events, duration, aspectRatio, hookS
             const content = paramsFor('ui-card', beat) || {};
             Object.assign(dashboardPlacement, {
                 id: 'ui-card', graphic: 'ui-card', source: 'template', params: { ...content, theme: style?.surface || 'light' },
-                x: 50, y: 21, scale: 1, dashboardScene: true,
+                // Match the lower split occupied by the speaker video while
+                // keeping the UI card inside Reels' right-side safe margin.
+                x: 46, y: 22, scale: 1, dashboardScene: true,
             });
         }
     }
     if (/phone|mobile|instagram|reel interface|social app/.test(motifs)) {
         graphicPlacements = graphicPlacements.map(placement => {
             if (placement.graphic !== 'screenshot-card' || !sourceVideoAt(tracks, assets, placement.start)) return placement;
-            return { ...placement, id: 'phone-frame', graphic: 'phone-mockup', params: { accent: style?.accent || '#FFFFFF', theme: style?.surface || 'dark' }, scale: 1.48, phoneVideo: true };
+            // A full-size phone frame is too tall for portrait Reels: it
+            // collides with the speaker at the top and the always-on caption
+            // band below. Treat it as a side motif and size/anchor it inside
+            // the left safe rail so QA can preserve it without covering either.
+            return {
+                ...placement,
+                id: 'phone-frame', graphic: 'phone-mockup',
+                params: { accent: style?.accent || '#FFFFFF', theme: style?.surface || 'dark' },
+                x: 16, y: 23, scale: 0.72, phoneVideo: true,
+            };
         });
     }
     // Use only upload-time verified project faces for a portrait-collage look.
@@ -759,17 +813,39 @@ function addAutoStoryboard(tracks, { words, events, duration, aspectRatio, hookS
             const beatKinds = new Map(plan.beats.map(beat => [beat.id, beat.kind]));
             const base = graphicPlacements.find(placement => ['quote', 'product', 'claim'].includes(beatKinds.get(placement.beatId))) || graphicPlacements[0];
             graphicPlacements = graphicPlacements.filter(placement => placement.beatId !== base?.beatId);
-            const positions = [{ x: 24, y: 28 }, { x: 76, y: 31 }, { x: 22, y: 48 }, { x: 78, y: 50 }];
+            // Keep each portrait inside the vertical platform-safe margins,
+            // outside the centred speaker box, and separated as a 2×2 layout.
+            const positions = [{ x: 25, y: 27 }, { x: 75, y: 27 }, { x: 25, y: 42 }, { x: 75, y: 42 }];
             faces.forEach((asset, index) => graphicPlacements.push({
                 source: 'template', id: 'profile-portrait', preset: null,
                 params: { imageUrl: asset.url || asset.proxyUrl || asset.sourceUrl || asset.src, name: '', handle: '', ring: 0, shape: 'rounded', theme: style?.surface || 'dark' },
                 start: base.start, duration: Math.min(base.duration, 2.8),
-                    ...positions[index], scale: 0.42, graphic: 'profile-portrait', layout: 'pip', beatId: `${base.beatId}-portrait-${index}`,
+                    ...positions[index], scale: 0.42, graphic: 'profile-portrait', layout: 'pip', beatId: `${base.beatId}-portrait-${index}`, densityGroup: base.beatId,
             }));
         }
     }
     const frame = resolveFrame(aspectRatio || '9:16');
-    const subject = subjectFromClips(tracks.filter(track => track.type === 'video').flatMap(track => track.clips || []));
+    const tracked = subjectFromClips(tracks.filter(track => track.type === 'video').flatMap(track => track.clips || []));
+    // subjectFromClips returns a centre-based bbox; storyboard QA needs a
+    // top-left rectangle. Narrow full-person tracks to a conservative
+    // head/shoulder region so side graphics are not falsely rejected.
+    const trackedSubject = tracked ? (() => {
+        const headHeight = Math.max(0.18, tracked.h * 0.38);
+        const headWidth = Math.max(0.28, tracked.w * 0.72);
+        return {
+            x: Math.max(0, tracked.cx - headWidth / 2),
+            y: Math.max(0, tracked.cy - tracked.h / 2),
+            w: Math.min(headWidth, 1 - Math.max(0, tracked.cx - headWidth / 2)),
+            h: headHeight,
+        };
+    })() : null;
+    // Without tracking, reserve the common portrait talking-head area. Keep
+    // this narrow enough that the left/right safe rails remain usable.
+    const subject = dashboardStyle
+        // Dashboard comps put the speaker footage in the lower split; reserve
+        // its final on-screen position rather than the source shot's old crop.
+        ? { x: 0, y: 0.43, w: 1, h: 0.57 }
+        : trackedSubject || { x: 0.35, y: 0.12, w: 0.30, h: 0.38 };
     const captions = tracks.filter(track => track.type === 'text').flatMap(track => track.clips || [])
         .filter(clip => String(clip.id || '').startsWith('short-caption-'));
     const reservations = [
@@ -782,12 +858,19 @@ function addAutoStoryboard(tracks, { words, events, duration, aspectRatio, hookS
     ];
     const qaInput = [...reservations, ...graphicPlacements];
     let finalPlacements = graphicPlacements;
+    let unresolvedLayout = 0;
     try {
-        const qaOpts = { frame, safeZone: profile?.safeZone, subject, duration, maxPerMinute: maxPerMinute + 1 };
+        const qaOpts = { frame, safeZone: profile?.safeZone, subject, duration, maxPerMinute: Math.max(5, maxPerMinute + 1) };
         if (!inspectStoryboard(qaInput, qaOpts).ok) {
             const checked = repairStoryboard(qaInput, qaOpts);
             const refused = new Set((checked.unresolved || []).map(item => item.beatId).filter(Boolean));
-            finalPlacements = checked.placements.filter(placement => !placement.layoutReservation && !refused.has(placement.beatId));
+            // Advisory, not a veto: a graphic the check cannot fit is kept at
+            // its planned spot and reported as needing review, rather than
+            // silently dropped (which can leave a short with no story graphics).
+            const repaired = checked.placements.filter(placement => !placement.layoutReservation && !refused.has(placement.beatId));
+            const kept = graphicPlacements.filter(placement => refused.has(placement.beatId));
+            finalPlacements = [...repaired, ...kept].sort((a, b) => (Number(a.start) || 0) - (Number(b.start) || 0));
+            unresolvedLayout = kept.length;
         }
     } catch (error) {
         console.warn('[shortPolish] storyboard quality check failed; keeping the valid original placements:', error.message);
@@ -878,7 +961,7 @@ function addAutoStoryboard(tracks, { words, events, duration, aspectRatio, hookS
         track.clips.push(clip);
         placed += 1;
     }
-    return placed;
+    return { planned: plan.beats.length, placed, rejected: Math.max(0, plan.beats.length - finalPlacements.length), needsReview: unresolvedLayout, density: plan.density };
 }
 
 function referenceMotionCue(referenceStyle, role, progress = 0) {
@@ -1154,18 +1237,28 @@ export function polishShort(built, profile, opts = {}) {
     // occupies rather than recomputing the single-title formula -- otherwise a
     // stretched hook silently overlaps the captions again.
     let hookSpan = hookDur;
-    // composeSceneFromBrief places every beat via SceneDirector's own
-    // placementAvoiding(subject, frame, safeZone), which defaults to dead
-    // centre with no subject -- unlike the single-title path above (and
-    // every moment-graphics call in section 4), which always anchored
-    // 'top'. A centred hook/CTA would land in the same vertical band as
-    // captions (see the "two independently-designed... layers" note just
-    // below), reproducing the overlap that note already fixed once. There
-    // is no real subject tracking available here (this function stays pure
-    // -- no frame analysis), so a synthetic "speaker, roughly centred and
-    // lower in frame" box is enough for placementAvoiding's own geometry to
-    // resolve to 'top', matching every other designed graphic in this file.
-    const SYNTHETIC_SPEAKER_SUBJECT = { cx: 0.5, cy: 0.62, w: 0.5, h: 0.6 };
+    // composeSceneFromBrief chooses a title band around the subject box. Use
+    // timeline tracking when it exists; the old unconditional synthetic box
+    // put the top of the speaker at 32% of frame height, which let tall hook
+    // typography cover a real speaker's face. Matte boxes describe the full
+    // person, so narrow them to a conservative head/shoulder region before
+    // choosing a band. If tracking is absent, reserve the common upper-center
+    // talking-head area and let the title use the lower safe band.
+    const trackedSubject = subjectFromClips(
+        tracks.filter(track => track.type === 'video').flatMap(track => track.clips || []),
+    );
+    const hookSubject = trackedSubject
+        ? (() => {
+            const personTop = trackedSubject.cy - trackedSubject.h / 2;
+            const headHeight = Math.max(0.18, trackedSubject.h * 0.38);
+            return {
+                cx: trackedSubject.cx,
+                cy: personTop + headHeight / 2,
+                w: Math.max(0.28, trackedSubject.w * 0.72),
+                h: headHeight,
+            };
+        })()
+        : { cx: 0.5, cy: 0.34, w: 0.56, h: 0.36 };
     if (want.title) {
         // R102 -- when the AI returned a real structured plan for this short
         // (opts.scenePlan, grounded in its own transcript), the hook becomes
@@ -1246,7 +1339,7 @@ export function polishShort(built, profile, opts = {}) {
                     duration: hookSpan,
                     aspectRatio: built?.aspectRatio || '9:16',
                     safeZone: profile?.safeZone,
-                    subject: SYNTHETIC_SPEAKER_SUBJECT,
+                    subject: hookSubject,
                     palette: { accent: look.accent, text: look.titleColor },
                     background: scenePlan?.background || { kind: 'gradient-wash', color: look.accent, color2: sourceAccent || '#0B0F15', opacity: 0.14 },
                     fontFamily: referenceStyle?.titleStyle?.fontFamily,
@@ -1289,7 +1382,7 @@ export function polishShort(built, profile, opts = {}) {
                     accentColor: look.accent,
                     fontFamily: look.titleFont,
                     duration: hookDur,
-                    anchor: 'top',
+                    anchor: placementAvoiding(hookSubject, built?.aspectRatio || '9:16', profile?.safeZone).anchor,
                 }, { aspectRatio: built?.aspectRatio || '9:16', safeZone: profile?.safeZone });
                 if (scene) {
                     const { placements } = flattenScene(scene);
@@ -1332,7 +1425,7 @@ export function polishShort(built, profile, opts = {}) {
                     duration: ctaDur,
                     aspectRatio: built?.aspectRatio || '9:16',
                     safeZone: profile?.safeZone,
-                    subject: SYNTHETIC_SPEAKER_SUBJECT,
+                    subject: hookSubject,
                     palette: { accent: look.accent, text: look.titleColor },
                     background: { kind: 'gradient-wash', color: look.accent, color2: sourceAccent || '#0B0F15', opacity: 0.14 },
                 },
@@ -1560,10 +1653,13 @@ export function polishShort(built, profile, opts = {}) {
         graphicsDensity: opts.scenePlan?.tone === 'editorial' || opts.scenePlan?.tone === 'warm' ? 'sparse' : 'balanced',
     };
     const storyboardGraphics = want.graphics ? addAutoStoryboard(tracks, {
-        words, events: opts.events, duration, aspectRatio: built?.aspectRatio || '9:16', hookSpan, profile, style: storyboardStyle,
+        words, events: opts.events, scenePlan: opts.scenePlan, duration, aspectRatio: built?.aspectRatio || '9:16', hookSpan, profile, style: storyboardStyle,
         assets: opts.assets,
     }) : 0;
-    if (storyboardGraphics) applied.push(`storyboard scenes (${storyboardGraphics})`);
+    // Graphics kept only because the layout check could not fit them do not count
+    // as covering the short, so the number / moment fallbacks below still run.
+    const storyboardFitted = Math.max(0, (storyboardGraphics?.placed || 0) - (storyboardGraphics?.needsReview || 0));
+    if (storyboardGraphics?.placed) applied.push(`storyboard scenes (${storyboardGraphics.placed})`);
 
     // 4. Moment graphics: a spoken number, or another strong beat in the
     // body of the short, gets a designed StatCallout -- the SAME scene
@@ -1573,7 +1669,7 @@ export function polishShort(built, profile, opts = {}) {
     // hook title was the ONLY place the designed scene engine showed up in a
     // short; Marc asked for the engine to carry the whole short, not just
     // its opening couple of seconds.
-    if (want.numbers && !storyboardGraphics) {
+    if (want.numbers && !storyboardFitted) {
         const hookEnd = want.title ? hookSpan : 0;
         const nums = spokenNumbers(words).filter(n => n.t > 0.3 && n.t < duration - 1);
         let momentTextN = 0, momentGfxN = 0, momentsCount = 0;
@@ -1623,7 +1719,7 @@ export function polishShort(built, profile, opts = {}) {
     // avoid number/reveal callouts already placed above, and use the same
     // scene director so each beat gets coordinated text, graphic accents,
     // safe placement, and motion.
-    if (!storyboardGraphics && want.graphics && Array.isArray(opts.scenePlan?.timedMoments)) {
+    if (!storyboardFitted && want.graphics && Array.isArray(opts.scenePlan?.timedMoments)) {
         let textN = 0, gfxN = 0, count = 0;
         const naturalSceneCap = Math.max(1, Math.min(5, Math.floor(duration / 7)));
         const maxTimedScenes = referenceStyle
@@ -1677,7 +1773,7 @@ export function polishShort(built, profile, opts = {}) {
                 duration: sceneDuration,
                 aspectRatio: built?.aspectRatio || '9:16',
                 safeZone: profile?.safeZone,
-                subject: SYNTHETIC_SPEAKER_SUBJECT,
+                subject: hookSubject,
                 palette: { accent: look.accent, text: look.titleColor },
                 fontFamily: sceneDirection?.fontFamily || referenceStyle?.titleStyle?.fontFamily,
             });
@@ -1700,7 +1796,7 @@ export function polishShort(built, profile, opts = {}) {
     // 4b. Contextual vector illustrations. Only add an icon when the scene
     // text names a subject supported by the vector library; avoid generic
     // decorative icons that would add noise without explaining the beat.
-    if (!storyboardGraphics && want.graphics && Array.isArray(opts.scenePlan?.timedMoments)) {
+    if (!storyboardFitted && want.graphics && Array.isArray(opts.scenePlan?.timedMoments)) {
         const treatment = profile?.id === 'tiktok' ? 'burst' : 'badge';
         const background = treatment === 'burst' ? 'radial-burst' : 'gradient-orb';
         const accent = look.accent;
@@ -1797,6 +1893,9 @@ export function polishShort(built, profile, opts = {}) {
 
     const finishQa = repairGeneratedTitleLayout(tracks, built?.aspectRatio || '9:16', profile?.safeZone);
     if (finishQa.repairs.length) applied.push(`title layout repaired (${finishQa.repairs.length})`);
+    const storyboardQuality = storyboardGraphics && typeof storyboardGraphics === 'object'
+        ? storyboardGraphics
+        : { planned: 0, placed: 0, rejected: 0, density: 0 };
 
     return {
         tracks,
@@ -1808,6 +1907,12 @@ export function polishShort(built, profile, opts = {}) {
             repairs: finishQa.repairs,
             issues: finishQa.issues,
             captions: captionQa,
+            storyboard: {
+                planned: storyboardQuality.planned,
+                placed: storyboardQuality.placed,
+                rejected: storyboardQuality.rejected,
+                density: storyboardQuality.density,
+            },
             motionCraft: {
                 checked: true,
                 scenes: motionCraftReports.length,
@@ -1833,6 +1938,9 @@ export function repairGeneratedTitleLayout(tracks, aspectRatio = '9:16', safeZon
     const maxHeight = frame.h * 0.2;
     const repairs = [];
     const issues = [];
+    const captions = (tracks || []).filter(track => track?.type === 'text')
+        .flatMap(track => track.clips || [])
+        .filter(clip => String(clip?.id || '').startsWith('short-caption-'));
 
     for (const track of tracks || []) {
         if (track?.type !== 'text') continue;
@@ -1865,7 +1973,23 @@ export function repairGeneratedTitleLayout(tracks, aspectRatio = '9:16', safeZon
             // `y` is the top edge of the overlay box. Reserve the measured
             // title height as well as the platform bottom margin or a tall,
             // wrapped headline can still extend into the UI safe zone.
-            const maxY = Math.max(minY, 100 - (Number(safeZone?.bottom) || 0) * 100 - titleHeightPct - 3);
+            let maxY = Math.max(minY, 100 - (Number(safeZone?.bottom) || 0) * 100 - titleHeightPct - 3);
+            // A title that avoids the platform chrome can still sit directly
+            // on top of generated captions. Keep a real vertical gap whenever
+            // the two layers overlap in time; portrait captions are commonly
+            // near 70%, so a lower-band hook must move up to make room.
+            for (const caption of captions) {
+                const titleStart = Number(clip.start) || 0;
+                const captionStart = Number(caption.start) || 0;
+                const titleEnd = titleStart + (Number(clip.duration) || 0);
+                const captionEnd = captionStart + (Number(caption.duration) || 0);
+                if (titleEnd <= captionStart || captionEnd <= titleStart) continue;
+                const captionY = Number(caption.y);
+                if (!Number.isFinite(captionY)) continue;
+                const captionHeightPct = Math.max(2, (Number(caption.fontSize) || frame.h * 0.044) * 1.35 / frame.h * 100);
+                maxY = Math.min(maxY, captionY - captionHeightPct - titleHeightPct - 2);
+            }
+            maxY = Math.max(minY, maxY);
             const oldY = Number(clip.y);
             const fittedY = Number.isFinite(oldY) ? Math.max(minY, Math.min(maxY, oldY)) : oldY;
             const changed = Math.abs(fit.fontSize - initialSize) >= 1

@@ -290,6 +290,20 @@ await check('Reel Auto delegates captions and creative styling to one Pro Finish
     ]);
     assert.equal(r.success, true);
 });
+await check('a weak Pro Finish composition is surfaced as needs-review, not complete', async () => {
+    setTimeline(40, { captions: words });
+    S.getState().setEditingStyle('reel');
+    const r = await runAutopilot('edit it', { run: async prompt => prompt === 'Pro finish for Instagram Reels'
+        ? { success: true, details: { visualQuality: {
+            status: 'needs_review', bodyScenes: 0, targetBodyScenes: 1,
+            reasons: ['No transcript-led story scene was saved.'],
+        } } }
+        : { success: true } });
+    const finish = r.details?.report?.steps?.find(step => step.key === 'finish');
+    assert.equal(r.details?.report?.status, 'partial');
+    assert.equal(finish?.status, 'needs_review');
+    assert.match(r.message, /Scene composition needs review/);
+});
 await check('reference-guided Reel Auto keeps reference media out of the source timeline', async () => {
     setTimeline(40, { captions: words, assets: [
         { id: 'source-video', type: 'video', name: 'source.mp4', userUploaded: true },

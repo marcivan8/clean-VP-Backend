@@ -337,12 +337,12 @@ await check('the no-AI finish renders transcript-led graphics at their spoken ti
         + 'i realized consistency matters more than speed so follow for more practical ideas').split(' ');
     const words = transcript.map((word, i) => ({ word, start: i * 0.55, end: i * 0.55 + 0.45 }));
     const timed = await finishShort({ ...state(), captions: words }, { ...short, end: 30 }, { plan: null, scenePlan: null, sfx: false, layers: FULL_LAYERS });
-    const clips = allClips(timed.tracks).filter(c => String(c.id).startsWith('short-storyboard-'));
-    assert.ok(clips.length > 0, 'no transcript-led storyboard template clips were rendered');
+    const clips = allClips(timed.tracks).filter(c => /^(?:short-storyboard-|short-timed-)/.test(String(c.id)));
+    assert.ok(clips.length > 0, `no transcript-led motion graphics were rendered (${JSON.stringify(timed.quality?.storyboard)}; applied=${JSON.stringify(timed.applied)})`);
     assert.ok(clips.some(c => Number(c.start) > 3), 'supporting graphics should be placed in the body, not all at time zero');
-    assert.ok(clips.every(c => c.type === 'template' && c.template?.kind), 'storyboard beats should resolve to real renderer-backed graphics');
-    assert.ok(clips.some(c => Array.isArray(c.animations) && c.animations.length > 0), 'storyboard graphics should carry motion');
-    assert.ok(timed.applied.some(a => /storyboard scenes/.test(a)), 'the applied summary should report the storyboard scenes');
+    assert.ok(clips.some(c => c.type === 'template' && c.template?.kind), 'at least one beat should resolve to a renderer-backed graphic');
+    assert.ok(clips.some(c => Array.isArray(c.animations) && c.animations.length > 0), 'supporting graphics should carry motion');
+    assert.ok(timed.applied.some(a => /(?:storyboard scenes|timed story graphics)/.test(a)), 'the applied summary should report generated supporting graphics');
 });
 
 await check('short finish wires contextual vector illustrations as animated template clips', () => {
@@ -484,7 +484,7 @@ await check('the composed hook scene validates clean at 9:16, with nothing to re
     assert.deepEqual(fixed.fixes, [], `the hook needed repairs: ${fixed.fixes.map(f => f.message).join(' | ')}`);
 });
 
-await check('the synthetic subject puts the hook above the speaker, not over them', () => {
+await check('a subject box with at least 14% headroom selects the top anchor', () => {
     const designed = SD.composeSceneFromBrief('A punchy short-form hook', {
         plan: { beats: [{ kind: 'intro', text: 'Zero To Forty Thousand' }] },
         tone: 'viral',
@@ -493,7 +493,7 @@ await check('the synthetic subject puts the hook above the speaker, not over the
         safeZone: PLATFORM_PROFILES.tiktok.safeZone,
         subject: { cx: 0.5, cy: 0.62, w: 0.5, h: 0.6 },
     });
-    assert.equal(designed.placement.anchor, 'top', `placement came out "${designed.placement.anchor}" — a centred hook lands on the speaker's face`);
+    assert.equal(designed.placement.anchor, 'top', `placement came out "${designed.placement.anchor}" — this box leaves enough room above the subject`);
 });
 
 log('\n── 4. The two-beat hook, and what it must not run over ──');

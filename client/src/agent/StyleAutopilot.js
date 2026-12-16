@@ -332,17 +332,34 @@ export async function runAutopilot(request, opts = {}) {
             const label = STEP_LABEL[step.key] || step.key;
             if (res?.success) done.push(label);
             else skipped.push(`${label}${res?.message ? ` (${String(res.message).slice(0, 90)})` : ''}`);
+            const sceneQualityWarning = step.key === 'finish' && res?.details?.visualQuality?.status === 'needs_review'
+                ? (Array.isArray(res.details.visualQuality.reasons) ? res.details.visualQuality.reasons : []).join(' ')
+                : '';
+            if (sceneQualityWarning) skipped.push(`Scene composition needs review: ${sceneQualityWarning}`);
             const details = step.key === 'finish' && res?.details && typeof res.details === 'object'
                 ? {
                     ...(Array.isArray(res.details.applied) ? { applied: res.details.applied.slice(0, 12) } : {}),
                     ...(res.details.platform ? { platform: String(res.details.platform).slice(0, 24) } : {}),
                     ...(Number.isFinite(Number(res.details.duration)) ? { duration: Number(res.details.duration) } : {}),
                     ...(res.details.sceneSource ? { sceneSource: String(res.details.sceneSource).slice(0, 40) } : {}),
+                    ...(res.details.visualQuality && typeof res.details.visualQuality === 'object' ? { visualQuality: {
+                        status: ['sampled_ok', 'needs_review'].includes(res.details.visualQuality.status) ? res.details.visualQuality.status : 'needs_review',
+                        score: Number.isFinite(Number(res.details.visualQuality.score)) ? Number(res.details.visualQuality.score) : null,
+                        bodyScenes: Number(res.details.visualQuality.bodyScenes) || 0,
+                        targetBodyScenes: Number(res.details.visualQuality.targetBodyScenes) || 0,
+                        longestGraphicFreeStretch: Number(res.details.visualQuality.longestGraphicFreeStretch) || 0,
+                        reasons: (Array.isArray(res.details.visualQuality.reasons) ? res.details.visualQuality.reasons : []).slice(0, 5).map(value => String(value).slice(0, 180)),
+                    } } : {}),
                     ...(Array.isArray(res.details.techniques) ? { techniques: res.details.techniques.slice(0, 8).map(x => String(x).slice(0, 60)) } : {}),
                     ...(res.details.quality?.checked ? { quality: {
                         checked: true,
                         repairs: (res.details.quality.repairs || []).slice(0, 20).map(item => ({ clipId: String(item.clipId || '').slice(0, 100), fromFontSize: item.fromFontSize, toFontSize: item.toFontSize, fromY: item.fromY, toY: item.toY, lines: item.lines })),
                         issues: (res.details.quality.issues || []).slice(0, 20).map(item => ({ clipId: String(item.clipId || '').slice(0, 100), code: String(item.code || '').slice(0, 40) })),
+                        ...(res.details.quality.storyboard ? { storyboard: {
+                            planned: Number(res.details.quality.storyboard.planned) || 0,
+                            placed: Number(res.details.quality.storyboard.placed) || 0,
+                            rejected: Number(res.details.quality.storyboard.rejected) || 0,
+                        } } : {}),
                         ...(res.details.quality.captions ? { captions: {
                             checked: !!res.details.quality.captions.checked,
                             transcriptWords: Number(res.details.quality.captions.transcriptWords) || 0,
@@ -358,7 +375,7 @@ export async function runAutopilot(request, opts = {}) {
             stepReports.push({
                 key: step.key,
                 label,
-                status: res?.success ? 'complete' : 'skipped',
+                status: sceneQualityWarning ? 'needs_review' : res?.success ? 'complete' : 'skipped',
                 ...(res?.message ? { message: String(res.message).slice(0, 240) } : {}),
                 ...(details ? { details } : {}),
             });

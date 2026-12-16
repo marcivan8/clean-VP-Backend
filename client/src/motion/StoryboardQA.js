@@ -221,7 +221,13 @@ export function inspect(placements, opts = {}) {
     // duration there is nothing to measure against, and inventing a span is
     // how that bug happened — so the check simply does not run.
     const span = num(opts.duration, 0);
-    const visualCount = list.filter(placement => !placement.layoutReservation).length;
+    // Several image layers can form one intentional visual beat (for example
+    // a four-portrait collage). Count the composed beat once for density.
+    const visualGroups = new Set(list.map((placement, index) => {
+        if (placement.layoutReservation) return null;
+        return placement.densityGroup || placement.beatId || `placement-${index}`;
+    }).filter(Boolean));
+    const visualCount = visualGroups.size;
     if (span > 0 && (visualCount / span) * 60 > num(opts.maxPerMinute, 14)) {
         findings.push(finding(QA_CODES.CROWDED, null, 'there are more graphics a minute here than a viewer can follow',
             { perMinute: round((visualCount / span) * 60, 1) }));

@@ -178,7 +178,7 @@ await check('every layer is added, tuned per platform, and the input is not chan
     const before = JSON.stringify(SHORT);
     const r = SPo.polishShort(SHORT, PP.PLATFORM_PROFILES.tiktok, { words: WORDS, events: [{ eventType: 'REVEAL', timelineTime: 5 }], popOut: true, layers: FULL_LAYERS });
     assert.equal(JSON.stringify(SHORT), before, 'input untouched');
-    assert.deepEqual(r.applied.map(a => a.split(' (')[0]), ['hook title', 'captions', 'camera moves', 'moment graphics', 'transitions', 'speaker pop-out']);
+    assert.deepEqual(r.applied.map(a => a.split(' (')[0]), ['hook title', 'captions', 'camera moves', 'storyboard scenes', 'moment graphics', 'transitions', 'speaker pop-out']);
     const hookClips = r.tracks.flatMap(t => t.clips).filter(c => String(c.id).startsWith('short-hook-'));
     assert.ok(hookClips.length > 0, 'the hook is present as designed text or graphics');
     assert.ok(hookClips.some(c => c.animations?.some(a => a.presetId === 'composed:slam-in')) && hookClips.some(c => c.animations?.some(a => a.anchor === 'out')));

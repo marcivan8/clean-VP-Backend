@@ -70,6 +70,7 @@ import { PLATFORM_PROFILES, MAX_SHORT_COUNT, assignPlatforms, platformsFromText 
 import { planShortLength, fitShortCount, MIN_SHORT_SECONDS } from './shortLength.js';
 import { applyReferenceMotionToTimeline, buildHybridScenePlan, fallbackShortScenePlan, polishShort } from './shortPolish.js'; // R92 round C
 import { reviewAutoFinishVisuals, reviewDesignedScene } from './autoFinishVisualReview.js';
+import { auditAutoSceneComposition, shouldRejectRenderedSceneReview } from './sceneCompositionQuality.js';
 import { buildStyleReferencePlan } from '../motion/StyleReferenceAdapter.js';
 import { getReferenceStyleProfile } from './referenceStyleService.js';
 import { packSegments } from './segmentPacking.js';
@@ -1958,7 +1959,11 @@ export class MediaExecutionEngine {
                     }
                 }
 
-                const asCompound = args.asCompound ?? args.as_compound ?? false;
+                // ROKA scenes render as one staged composition so the actual
+                // player output can be reviewed before the operation reports
+                // a completed edit. Explicit caller choice still wins.
+                const historyLengthBeforePlacement = Array.isArray(store.past) ? store.past.length : 0;
+                const asCompound = args.asCompound ?? args.as_compound ?? true;
                 const result = this._callStore(store, 'designScene', brief, {
                     plan,
                     ...(wholeVideo ? { start: 0, duration: timelineEnd, wholeVideo: true, timelineAnchored: timelineWords.length > 0 } : {}),
@@ -1994,7 +1999,6 @@ export class MediaExecutionEngine {
                 // fails hard validation on the timeline. `_placeScene` is a
                 // single history entry, so undoing here removes the scene and
                 // its generated clips as one atomic rollback.
-                const placeholders = Array.isArray(result.placeholders) ? result.placeholders : [];
                 const blockingIssues = (Array.isArray(result.issues) ? result.issues : [])
                     .filter(issue => issue.severity === 'error');
                 if (blockingIssues.length > 0) {
@@ -2024,6 +2028,23 @@ export class MediaExecutionEngine {
                     referenceStyleProfile: referenceStyle,
                     signal: job?.signal,
                 }) : { status: 'not_reviewed', reason: 'compound_clip_unavailable' };
+                if (shouldRejectRenderedSceneReview(review)) {
+                    const latest = useTimelineStore.getState();
+                    const canUndoOnlyThisPlacement = Array.isArray(latest.past)
+                        && latest.past.length === historyLengthBeforePlacement + 1
+                        && typeof latest.undo === 'function';
+                    if (canUndoOnlyThisPlacement) {
+                        latest.undo();
+                        return {
+                            action,
+                            success: false,
+                            error: `The rendered sequence did not pass visual review: ${review.summary || 'a high-impact composition issue was found.'}`,
+                            message: `I rendered and reviewed the sequence, but rejected it because it scored ${review.score}/100 or contained a high-impact issue. Nothing from this attempt remains on the timeline. Try a shorter title or a simpler visual direction.`,
+                            details: { visualReview: review, rejected: true },
+                        };
+                    }
+                    console.warn('[design_scene] visual review rejected a weak scene, but a newer edit prevented a safe rollback');
+                }
                 if (review.status === 'reviewed') {
                     message += ` Visual review: ${review.summary || `score ${review.score}/100`}.`;
                     if (review.applied?.length) message += ` I made ${review.applied.length} safe layout adjustment(s).`;
@@ -2967,6 +2988,19 @@ export class MediaExecutionEngine {
                     semanticMotionClipIds.add(String(clip.id));
                 }
                 const semanticMotionLayers = semanticMotionClipIds.size;
+                const graphicsRequested = layers?.title === true || layers?.cta === true || layers?.numbers === true || layers?.graphics === true;
+                const sourceClipIds = new Set(sourceTracks.flatMap(track => (track.clips || []).map(clip => String(clip.id))));
+                const preflightLayers = polished.tracks
+                    .filter(track => track.type !== 'video' && track.type !== 'audio')
+                    .flatMap(track => (track.clips || [])
+                        .filter(clip => !sourceClipIds.has(String(clip.id)) && !isGeneratedCaption(clip))
+                        .map(clip => ({ track: { name: track.name }, clip })));
+                // Scene coverage is advisory: apply the finish, then report
+                // "scene quality needs review" (post-render audit below) instead
+                // of refusing to apply anything.
+                const preflight = isReel && graphicsRequested
+                    ? auditAutoSceneComposition({ generatedLayers: preflightLayers, duration: total, phase: 'preflight' })
+                    : null;
                 st._saveHistory?.();
                 // Remove the previous finish layers, then write the changes clip by clip.
                 for (const t of (useTimelineStore.getState().tracks || [])) {
@@ -3018,6 +3052,12 @@ export class MediaExecutionEngine {
                     .filter(clip => !origById.has(clip.id) && hasComposedGraphicMotion(clip))
                     .map(clip => String(clip.id)));
                 const liveAfterFinish = useTimelineStore.getState();
+                const generatedVisualLayerIds = new Set(generatedLayersForReview.map(({ clip }) => String(clip.id)));
+                const storedVisualLayerIds = new Set((liveAfterFinish.tracks || [])
+                    .filter(track => track.type !== 'video' && track.type !== 'audio')
+                    .flatMap(track => track.clips || [])
+                    .filter(clip => generatedVisualLayerIds.has(String(clip.clipId || clip.id)))
+                    .map(clip => String(clip.clipId || clip.id)));
                 const storedMotionGraphicClipIds = new Set((liveAfterFinish.tracks || [])
                     .filter(track => track.type !== 'video' && track.type !== 'audio')
                     .flatMap(track => track.clips || [])
@@ -3099,8 +3139,18 @@ export class MediaExecutionEngine {
                 // layers are in place. The reviewer is fail-open and only
                 // receives up to four sampled frames; safe, small edits are
                 // applied inside this same undo step.
+                const persistedLayersForReview = generatedLayersForReview.filter(({ clip }) => storedVisualLayerIds.has(String(clip.id)));
+                const persistedBodySceneCount = persistedLayersForReview.filter(({ clip }) =>
+                    /^(?:short-storyboard-|short-timed-|short-moment-)/.test(String(clip.id || '')),
+                ).length;
                 const visualReview = isReel
-                    ? await reviewAutoFinishVisuals({ generatedLayers: generatedLayersForReview, scenePlan, referenceStyleProfile, signal: job?.signal })
+                    ? await reviewAutoFinishVisuals({
+                        generatedLayers: persistedLayersForReview,
+                        scenePlan,
+                        storyCoverage: { durationSec: total, bodySceneCount: persistedBodySceneCount },
+                        referenceStyleProfile,
+                        signal: job?.signal,
+                    })
                     : { status: 'not_requested' };
                 const by = plan?.headline ? `AI headline "${plan.headline}", ` : '';
                 // Say which knowledge-base techniques actually drove the beats,
@@ -3117,11 +3167,13 @@ export class MediaExecutionEngine {
                 } else if (scenePlan) {
                     sceneNote = ' Scene direction used the local transcript and visual planner.';
                 }
+                const visualQuality = auditAutoSceneComposition({ generatedLayers: persistedLayersForReview, duration: total, visualReview });
                 const visualReviewNote = visualReview.status === 'reviewed'
-                    ? ` Visual review ${visualReview.score}/100: ${visualReview.applied.length} safe correction(s) applied${visualReview.findings.length ? `; ${visualReview.findings.length} finding(s)` : '; no visible issues found'}.`
-                    : visualReview.status === 'unavailable'
-                        ? ' Visual review was unavailable; the generated edit remains in place.'
-                        : '';
+                    ? ` Rendered visual review sampled opening, body and closing scenes (${visualReview.score}/100)${visualReview.repairedFindings ? ` and automatically corrected ${visualReview.repairedFindings} issue${visualReview.repairedFindings === 1 ? '' : 's'}` : ''}.`
+                    : ' Rendered visual review did not complete.';
+                const visualQualityNote = visualQuality.status === 'sampled_ok'
+                    ? ` Scene quality check passed (${visualQuality.bodyScenes}/${visualQuality.targetBodyScenes} supporting scenes; longest graphic-free stretch ${Math.round(visualQuality.longestGraphicFreeStretch)}s).`
+                    : ` Scene quality needs review: ${visualQuality.reasons.join(' ')}`;
                 const motionCraft = polished.quality?.motionCraft;
                 const motionEngineNote = semanticMotionLayers > 0
                     ? ` Motion engine presets applied to ${semanticMotionLayers} clip${semanticMotionLayers === 1 ? '' : 's'}.`
@@ -3150,7 +3202,7 @@ export class MediaExecutionEngine {
                                 : '';
                 return {
                     action, success: true,
-                    message: `Finished for ${profile.label}: ${by}${polished.applied.join(', ')}${brollNote}${sfxNote}. One undo reverts it.${sceneNote}${cameraMotionNote}${motionEngineNote}${motionCraftNote}${referenceStatusNote}${visualReviewNote}`,
+                    message: `Finished for ${profile.label}: ${by}${polished.applied.join(', ')}${brollNote}${sfxNote}. One undo reverts it.${sceneNote}${cameraMotionNote}${motionEngineNote}${motionCraftNote}${referenceStatusNote}${visualReviewNote}${visualQualityNote}`,
                     details: {
                         applied: polished.applied,
                         platform,
@@ -3186,6 +3238,8 @@ export class MediaExecutionEngine {
                             status: semanticMotionLayers > 0 ? 'applied' : semanticMotionPlan.length > 0 ? 'no_eligible_targets' : 'no_moments',
                         },
                         quality: polished.quality || { checked: false, repairs: [], issues: [] },
+                        visualQuality,
+                        ...(preflight ? { preflight } : {}),
                         visualReview,
                         referenceStyleAnalysis: {
                             status: referenceAnalysisStatus,

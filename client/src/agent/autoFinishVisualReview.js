@@ -2,6 +2,7 @@ import { authFetch } from '../utils/authFetch.js';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { captureReviewFrame } from '../motion/captureReviewFrame.js';
 import { findNode, updateNode } from '../motion/SceneSchema.js';
+import { unresolvedVisualFindings } from './sceneCompositionQuality.js';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -57,11 +58,12 @@ function boundedEdit(clip, edit, trackType, timelineDuration) {
     return Object.keys(patch).length ? patch : null;
 }
 
+export { selectAutoFinishReviewLayers } from './autoFinishVisualReviewSelection.js';
+import { selectAutoFinishReviewLayers } from './autoFinishVisualReviewSelection.js';
+
 /** Review actual Auto Reel preview frames and apply only bounded edits to generated graphics. */
-export async function reviewAutoFinishVisuals({ generatedLayers = [], scenePlan = null, referenceStyleProfile = null, signal } = {}) {
-    const layers = generatedLayers
-        .filter(item => item?.clip?.id && String(item.clip.id).startsWith('short-') && !/caption/i.test(String(item.clip.id)))
-        .slice(0, 4);
+export async function reviewAutoFinishVisuals({ generatedLayers = [], scenePlan = null, storyCoverage = null, referenceStyleProfile = null, signal } = {}) {
+    const layers = selectAutoFinishReviewLayers(generatedLayers, 4);
     if (!layers.length || typeof window === 'undefined' || typeof document === 'undefined') {
         return { status: 'not_reviewed', reason: 'no_generated_graphics' };
     }
@@ -112,6 +114,13 @@ export async function reviewAutoFinishVisuals({ generatedLayers = [], scenePlan 
                 frames,
                 scene: {
                     name: 'Auto Reel finish', tone: scenePlan?.tone || 'punchy', directions, layers: sceneLayers,
+                    storyCoverage: {
+                        ...(storyCoverage && typeof storyCoverage === 'object' ? storyCoverage : {}),
+                        durationSec: Number(storyCoverage?.durationSec) || Number(useTimelineStore.getState().duration) || 0,
+                        sampleCount: frames.length,
+                        bodySceneCount: Number(storyCoverage?.bodySceneCount) || layers.filter(item => /short-storyboard-|short-timed-|short-moment-/.test(String(item.clip.id))).length,
+                        sampleTimes: frames.map(frame => Math.round(frame.time * 100) / 100),
+                    },
                     referenceStyle: referenceStyleProfile ? {
                         confidence: referenceStyleProfile.confidence,
                         visualTone: referenceStyleProfile.visualTone,
@@ -148,13 +157,17 @@ export async function reviewAutoFinishVisuals({ generatedLayers = [], scenePlan 
             const updated = useTimelineStore.getState().updateClip(target.track.id, target.clip.id, patch, { skipHistory: true });
             if (updated !== false) applied.push({ layerId: target.clip.id, code: finding.issue, fields: Object.keys(patch) });
         }
+        const allFindings = Array.isArray(result.findings) ? result.findings : [];
+        const unresolvedFindings = unresolvedVisualFindings(allFindings, applied);
         return {
             status: 'reviewed',
             score: Math.max(0, Math.min(100, Number(result.score) || 0)),
             summary: String(result.summary || '').slice(0, 240),
-            findings: (Array.isArray(result.findings) ? result.findings : []).slice(0, 5).map(item => ({
-                severity: item.severity, beat: item.beat, issue: String(item.issue || '').slice(0, 180), fix: String(item.fix || '').slice(0, 180),
-            })),
+            sampledLayers: layers.map(({ clip }) => String(clip.id)),
+            sampledTimes: frames.map(frame => Math.round(frame.time * 100) / 100),
+            findings: unresolvedFindings,
+            unresolvedFindings,
+            repairedFindings: Math.max(0, allFindings.slice(0, 5).length - unresolvedFindings.length),
             applied,
         };
     } catch (error) {
@@ -317,13 +330,15 @@ export async function reviewDesignedScene({ compoundClipId, scenePlan = null, to
                 useTimelineStore.setState(state => ({ scenes: { ...state.scenes, [sceneId]: updatedScene } }));
             }
         }
+        const allFindings = Array.isArray(result.findings) ? result.findings : [];
+        const unresolvedFindings = unresolvedVisualFindings(allFindings, applied);
         return {
             status: 'reviewed',
             score: Math.max(0, Math.min(100, Number(result.score) || 0)),
             summary: String(result.summary || '').slice(0, 240),
-            findings: (Array.isArray(result.findings) ? result.findings : []).slice(0, 5).map(item => ({
-                severity: item.severity, beat: item.beat, issue: String(item.issue || '').slice(0, 180), fix: String(item.fix || '').slice(0, 180),
-            })),
+            findings: unresolvedFindings,
+            unresolvedFindings,
+            repairedFindings: Math.max(0, allFindings.slice(0, 5).length - unresolvedFindings.length),
             applied,
         };
     } catch (error) {

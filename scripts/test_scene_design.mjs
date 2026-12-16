@@ -1020,6 +1020,29 @@ await check('a graphic is checked before it lands: it is fixed, and what is left
     assert.doesNotMatch(r.message, /—/, 'no em dashes in what the user reads');
 });
 
+await check('a graphic with unresolved layout errors is rejected before history or timeline mutation', () => {
+    loadProject('16:9');
+    const before = S.getState();
+    const clipIdsBefore = before.tracks.flatMap(track => track.clips || []).map(clip => clip.id);
+    const trackIdsBefore = before.tracks.map(track => track.id);
+    const historyBefore = before.past.length;
+    const result = S.getState().addMotionComponent('LowerThird', 'pro-minimal', {
+        title: 'A significantly longer headline with punctuation, numbers 48.7%, and French accents: déjà prêt !',
+        subtitle: 'Why the new product changes everything',
+        duration: 4,
+    });
+    assert.equal(result.success, false, 'a hard validator error blocks placement');
+    assert.match(result.error, /wider than the space|layout and render checks/i);
+    assert.ok(result.issues.some(issue => issue.severity === 'error' && issue.code === SV.ISSUE_CODES.TEXT_OVERFLOW));
+    const after = S.getState();
+    assert.deepEqual(after.tracks.flatMap(track => track.clips || []).map(clip => clip.id), clipIdsBefore,
+        'no clips are committed for the rejected composition');
+    assert.deepEqual(after.tracks.map(track => track.id), trackIdsBefore,
+        'preflight rejection does not leave empty tracks behind');
+    assert.equal(after.past.length, historyBefore, 'a rejected draft does not create an undo step');
+    assert.equal(Object.keys(after.scenes || {}).length, 0, 'a rejected draft is not stored as an editable scene');
+});
+
 await check('scenes are saved, come back on load, and do not pile up once a graphic is gone', () => {
     loadProject('16:9');
     const r = S.getState().addMotionComponent('StatCallout', 'growth', { value: '300%', label: 'REVENUE' });

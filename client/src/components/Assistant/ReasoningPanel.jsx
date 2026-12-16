@@ -138,6 +138,8 @@ const TaskCompletionCard = ({ log }) => {
                     const captions = quality.captions;
                     const finish = log.data.details.report.steps.find(step => step.key === 'finish')?.details;
                     const capabilities = finish?.capabilities;
+                    const sceneQuality = finish?.visualQuality;
+                    const storyboard = finish?.quality?.storyboard;
                     const unavailable = [capabilities?.broll, capabilities?.soundEffects]
                         .filter(item => item?.status === 'unavailable').length;
                     return (
@@ -151,8 +153,16 @@ const TaskCompletionCard = ({ log }) => {
                                 {captions?.checked ? ` · captions ${Math.round((Number(captions.coverage) || 0) * 100)}% covered` : ''}
                                 {finish?.sceneSource === 'local-fallback' ? ' · transcript-led scene direction' : ''}
                                 {finish?.sceneComposer?.status === 'used' ? ` · ${finish.sceneComposer.compositions.length} designed scene${finish.sceneComposer.compositions.length === 1 ? '' : 's'}` : ''}
+                                {storyboard?.planned > 0 ? ` · story composition ${storyboard.placed}/${storyboard.planned} placed${storyboard.rejected ? `, ${storyboard.rejected} rejected by layout QA` : ''}` : ''}
+                                {sceneQuality?.status === 'needs_review' ? ` · scene quality needs review (${sceneQuality.bodyScenes || 0}/${sceneQuality.targetBodyScenes || 0} supporting scenes)` : ''}
+                                {sceneQuality?.status === 'sampled_ok' ? ` · scene quality check ${sceneQuality.score}/100` : ''}
                                 {unavailable ? ` · ${unavailable} media service${unavailable === 1 ? '' : 's'} unavailable` : ''}
                             </div>
+                            {sceneQuality?.status === 'needs_review' && sceneQuality.reasons?.length > 0 && (
+                                <div className="mt-1" style={{ fontFamily: 'var(--f-sans)', fontSize: 11, color: '#fbbf24' }}>
+                                    {sceneQuality.reasons.slice(0, 3).join(' ')}
+                                </div>
+                            )}
                             {capabilities && (
                                 <div className="mt-1" style={{ fontFamily: 'var(--f-mono)', fontSize: 9, color: 'var(--fg-3)' }}>
                                     B-roll {capabilities.broll?.placed || 0}/{capabilities.broll?.requested || 0} · SFX {capabilities.soundEffects?.placed || 0}/{capabilities.soundEffects?.requested || 0}

@@ -77,18 +77,18 @@ await check('without a transcript, the brief still designs a sequence, placehold
         assert.equal(state.past.length - before, 1, `expected one undo step, got ${state.past.length - before}`);
         assert.ok(state.scenes && state.scenes[res.details.sceneId], 'the scene was not kept for later editing');
 
-        const textTrack = state.tracks.find(t => t.type === 'text');
-        const overlayTrack = state.tracks.find(t => t.type === 'overlay');
-        assert.ok(textTrack && textTrack.clips.length > 0, 'no text clips were created for the beats');
-        assert.ok(overlayTrack && overlayTrack.clips.length > 0, 'no overlay clips were created for the beats');
+        const compound = state.tracks.flatMap(track => track.clips || [])
+            .find(clip => (clip.id === res.details.compoundClipId || clip.clipId === res.details.compoundClipId) && clip.isCompound);
+        assert.ok(compound, 'the scene was not committed as a reviewable compound clip');
+        const textLayers = compound.compoundLayers.filter(layer => layer.trackType === 'text');
+        const overlayLayers = compound.compoundLayers.filter(layer => layer.trackType !== 'text');
+        assert.ok(textLayers.length > 0, 'no text layers were composed for the beats');
+        assert.ok(overlayLayers.length > 0, 'no overlay layers were composed for the beats');
 
-        // The exact condition that crashed the player with React error #310
-        // (hooks called conditionally) before GraphicOverlay/TextOverlay were
-        // fixed: a text clip and an overlay clip overlapping in time. A
-        // design_scene sequence, like a finished short, puts both kinds of
-        // beat on screen together, so this project now exercises that fix too.
-        const overlaps = (a, b) => a.start < b.start + b.duration && b.start < a.start + a.duration;
-        const hasOverlap = textTrack.clips.some(t => overlayTrack.clips.some(o => overlaps(t, o)));
+        // The compound preview renders text and overlay children together,
+        // matching the same overlapping beat the editor will display.
+        const overlaps = (a, b) => a.relativeStart < b.relativeStart + b.duration && b.relativeStart < a.relativeStart + a.duration;
+        const hasOverlap = textLayers.some(t => overlayLayers.some(o => overlaps(t, o)));
         assert.ok(hasOverlap, 'expected at least one text+overlay beat to overlap in time (the real player scenario)');
     } finally {
         globalThis.fetch = realFetch;
