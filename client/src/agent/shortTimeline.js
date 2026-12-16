@@ -20,7 +20,7 @@
  *     captions move to the seam only while a split shot is visible.
  */
 
-import { computeReframePlan, sourceAspectOf } from '../motion/LayoutPresets.js';
+import { computeReframePlan, fillFrameCrop, sourceAspectOf } from '../motion/LayoutPresets.js';
 import { duoAnchorsFromScene, duoSplitFrames } from '../motion/DuoSplit.js';
 
 const EPS = 1e-3;
@@ -166,6 +166,37 @@ export function buildShortTimeline(tracks, short, opts = {}) {
                     const crop = cropByKey.get(key);
                     if (crop) { c.virtualCam = crop; reframed += 1; }
                     else delete c.virtualCam;
+                }
+                // Multicam crops were authored for the main project's frame
+                // shape (often 16:9). Keep their speaker choice, but rebuild
+                // the crop for the short's target aspect around that speaker
+                // instead of squeezing the landscape crop into a portrait frame.
+                const angle = String(c.virtualCam?.angle || '').toLowerCase();
+                const speakerFocused = /^(?:speakera|speakerb|reactiona|reactionb|mid|close)$/.test(angle);
+                if (speakerFocused) {
+                    const sourceAspect = sourceAspectOf(c, opts.assets);
+                    const cam = c.virtualCam;
+                    const cropW = Number(cam.cropW);
+                    const cropX = Number(cam.cropX);
+                    const centerX = Number.isFinite(cropW) && cropW > 0 && cropW < 1
+                        && Number.isFinite(cropX) ? cropX + cropW / 2
+                        : Number.isFinite(Number(cam.x)) ? 0.5 + Number(cam.x) : 0.5;
+                    const cameraCrop = fillFrameCrop({
+                        bboxTrack: [{ t: Number(c.offset) || 0, cx: centerX }],
+                        sourceStart: Number(c.offset) || 0,
+                        duration: (Number(c.duration) || 0) * (Number(c.speed) > 0 ? Number(c.speed) : 1),
+                        sourceAspect,
+                        frameAspect,
+                    });
+                    if (cameraCrop?.crop) {
+                        c.virtualCam = {
+                            ...cam,
+                            ...cameraCrop.crop,
+                            reframe: aspectRatio,
+                            subjectAware: true,
+                        };
+                        reframed += 1;
+                    }
                 }
             }
             if (profile && isCaptionClip(c, track)) {

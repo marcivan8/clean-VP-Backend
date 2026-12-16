@@ -110,9 +110,9 @@ const short = { start: 1, end: 9, platform: 'tiktok' };
 
     const alternating = buildShortTimeline([
         { id: 'vm', type: 'video', order: 0, clips: [
-            { id: 'speaker-a', type: 'video', assetId: 'a1', start: 0, duration: 6, virtualCam: { angle: 'speakerA', scale: 1.4 } },
+            { id: 'speaker-a', type: 'video', assetId: 'a1', start: 0, duration: 6, virtualCam: { angle: 'speakerA', scale: 1.72, cropX: 0.10, cropY: 0.2, cropW: 0.58, cropH: 0.58 } },
             { id: 'wide', type: 'video', assetId: 'a1', start: 6, duration: 6, virtualCam: { angle: 'wide', scale: 1 } },
-            { id: 'speaker-b', type: 'video', assetId: 'a1', start: 12, duration: 6, virtualCam: { angle: 'speakerB', scale: 1.4 } },
+            { id: 'speaker-b', type: 'video', assetId: 'a1', start: 12, duration: 6, virtualCam: { angle: 'speakerB', scale: 1.72, cropX: 0.32, cropY: 0.2, cropW: 0.58, cropH: 0.58 } },
         ] },
         { id: 'captions', type: 'text', clips: [
             { id: 'cap-a', start: 2, duration: 1, style: 'subtitle', content: 'Right here', words: [{ word: 'Right', start: 2, end: 2.4 }] },
@@ -124,8 +124,14 @@ const short = { start: 1, end: 9, platform: 'tiktok' };
     const alternatingCaptions = alternating.tracks.find(t => t.id === 'captions').clips;
     assert.equal(alternating.duoSplit, 1, 'only the wide multicam shot should split');
     assert.deepEqual(alternatingBase.map(c => c.virtualCam.angle), ['speakerA', 'wide', 'speakerB'], 'multicam close-up choices remain intact');
+    for (const [clip, expectedCenter] of [[alternatingBase[0], 0.39], [alternatingBase[2], 0.61]]) {
+        const crop = clip.virtualCam;
+        assert.ok(Math.abs((crop.cropW * SA) / crop.cropH - FA) < 0.005, 'single-speaker crop must match the vertical output frame');
+        assert.ok(Math.abs(crop.cropH - 1) < 1e-6, 'portrait framing should use the source height instead of leaving black bars');
+        assert.ok(Math.abs(crop.cropX + crop.cropW / 2 - expectedCenter) < 0.005, 'portrait crop must stay centred on the chosen multicam speaker');
+    }
     assert.deepEqual(alternatingCaptions.map(c => c.y), [72, DUO_CAPTION_Y, 72], 'captions follow the single/split/single picture rhythm');
-    ok('multicam shorts alternate single-speaker close-ups with split wide shots, and captions follow each layout');
+    ok('multicam shorts reframe single-speaker close-ups to portrait, alternate with split wide shots, and place captions for each layout');
 
     const { positionDuoCaptions } = await import('../client/src/agent/shortTimeline.js');
     const moved = [{ type: 'text', clips: [{ id: 'kept', start: 2, duration: 1, style: 'subtitle', content: 'Clear of the hook', x: 40, y: 61 }] }];
