@@ -593,7 +593,7 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                                     revideoWarning means captions are missing entirely;
                                     the others mean "rendered, but degraded" — worded
                                     accordingly rather than lumped together. */}
-                                {(exportResult.revideoWarning || exportResult.captionWarning || exportResult.compositorWarning || exportResult.transitionWarning || exportResult.captionProgramWarning || exportResult.cameraMotionWarning || exportResult.clipWarning || exportResult.effectWarning) && (
+                                {(exportResult.audioWarning || exportResult.revideoWarning || exportResult.captionWarning || exportResult.compositorWarning || exportResult.transitionWarning || exportResult.captionProgramWarning || exportResult.cameraMotionWarning || exportResult.clipWarning || exportResult.effectWarning) && (
                                     <div style={{
                                         width: '100%',
                                         background: 'color-mix(in srgb, #f5a623 10%, transparent)',
@@ -603,6 +603,7 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                                         display: 'flex', flexDirection: 'column', gap: 6,
                                     }}>
                                         {[
+                                            exportResult.audioWarning && { text: exportResult.audioWarning },
                                             exportResult.revideoWarning && { text: exportResult.revideoWarning, missing: true },
                                             exportResult.captionWarning && { text: exportResult.captionWarning },
                                             exportResult.compositorWarning && { text: exportResult.compositorWarning },

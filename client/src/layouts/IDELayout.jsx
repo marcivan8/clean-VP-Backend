@@ -2268,6 +2268,7 @@ const IDELayout = ({ mode = 'editor' }) => {
             url: result.url,
             filename: result.filename,
             metadata: result.metadata,
+            audioWarning: result.audioWarning,
             captionWarning: result.captionWarning,
             compositorWarning: result.compositorWarning,
             transitionWarning: result.transitionWarning,
@@ -2386,6 +2387,7 @@ const IDELayout = ({ mode = 'editor' }) => {
                 url: result.url,
                 filename: result.filename,
                 metadata: result.metadata,
+                audioWarning: result.audioWarning,
                 captionWarning: result.captionWarning,
                 compositorWarning: result.compositorWarning,
                 captionProgramWarning: result.captionProgramWarning,
@@ -2420,7 +2422,7 @@ const IDELayout = ({ mode = 'editor' }) => {
             // only fire for whatever's still present AFTER the auto-retry
             // above, so a transient failure the retry actually cleared is not
             // double-counted as a user-facing warning.
-            [['caption', result.captionWarning], ['compositor', result.compositorWarning],
+            [['audio', result.audioWarning], ['caption', result.captionWarning], ['compositor', result.compositorWarning],
              ['caption_program', result.captionProgramWarning], ['revideo', result.revideoWarning],
              ['camera_motion', result.cameraMotionWarning],
              ['clip', result.clipWarning], ['effect', result.effectWarning]]

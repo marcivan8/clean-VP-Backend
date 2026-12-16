@@ -62,13 +62,13 @@ check('a silent base never references [0:a]', () => {
     const g = buildAudioMixGraph([seg(0), seg(1.25)], false);
     assert.ok(!g.includes('[0:a]'), `the silent-base graph still reads input 0's audio:\n${g}`);
     assert.ok(!g.includes('[va]'), 'it still builds a base-audio label');
-    assert.match(g, /amix=inputs=2:/, `expected 2 inputs (the segments alone), got:\n${g}`);
+    assert.match(g, /amix=inputs=2:.*normalize=0/, `expected 2 inputs with source levels preserved, got:\n${g}`);
 });
 
 check('a base WITH audio still mixes against it, unchanged', () => {
     const g = buildAudioMixGraph([seg(0), seg(1.25)], true);
     assert.ok(g.startsWith('[0:a]volume=1[va];'), `base audio is no longer the anchor:\n${g}`);
-    assert.match(g, /\[va\]\[da0\]\[da1\]amix=inputs=3:duration=first:dropout_transition=0\[aout\]/, g);
+    assert.match(g, /\[va\]\[da0\]\[da1\]amix=inputs=3:duration=first:dropout_transition=0:normalize=0\[aout\]/, g);
 });
 
 check('each segment is delayed to its own start, in milliseconds', () => {
@@ -100,7 +100,7 @@ check('one segment on a silent base is still a valid graph', () => {
     // amix=inputs=1 is legal, and this is the common Reel case: a handful of
     // sound effects over a base whose audio was already flattened away.
     const g = buildAudioMixGraph([seg(0.4)], false);
-    assert.equal(g, '[1:a]adelay=400|400[da0];[da0]amix=inputs=1:duration=longest:dropout_transition=0[aout]');
+    assert.equal(g, '[1:a]adelay=400|400[da0];[da0]amix=inputs=1:duration=longest:dropout_transition=0:normalize=0[aout]');
 });
 
 check('duration is anchored so a late sound effect cannot extend the video', () => {

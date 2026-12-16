@@ -1253,10 +1253,15 @@ function buildAudioMixGraph(segments, baseHasAudio) {
     return baseHasAudio
         // `duration=first` is the base's own audio length, so a sound effect
         // landing near the end can never extend the video.
-        ? `[0:a]volume=1[va];${delayed};[va]${labels}amix=inputs=${1 + segments.length}:duration=first:dropout_transition=0[aout]`
+        // SFX inputs are delayed, so each input is technically still active
+        // while it emits leading silence. amix's default normalize=1 divides
+        // the program audio by the number of SFX streams for the whole mix,
+        // making dialogue nearly inaudible as soon as a project has several
+        // cues. Clip/track volumes already set the intended balance.
+        ? `[0:a]volume=1[va];${delayed};[va]${labels}amix=inputs=${1 + segments.length}:duration=first:dropout_transition=0:normalize=0[aout]`
         // Nothing to anchor to, so the mix is the segments alone; the copied
         // video stream still governs the container's length.
-        : `${delayed};${labels}amix=inputs=${segments.length}:duration=longest:dropout_transition=0[aout]`;
+        : `${delayed};${labels}amix=inputs=${segments.length}:duration=longest:dropout_transition=0:normalize=0[aout]`;
 }
 
 // ── Joining the clip segments (R182) ─────────────────────────────────────────
@@ -1365,6 +1370,86 @@ function hasAudioStream(filePath) {
             resolve((metadata?.streams || []).some(s => s.codec_type === 'audio'));
         });
     });
+}
+
+/**
+ * Recover a source clip's audio when a video render pass unexpectedly drops
+ * its audio stream. Complex video filters are allowed to map only their video
+ * output; the source audio remains independent and must still reach the cut.
+ * The timeline's explicit mute/volume settings are respected.
+ */
+async function restoreSegmentAudioIfMissing(videoPath, sourcePath, clip, {
+    tmpDir, audioBitrate = '192k', trackVolume = 1,
+} = {}) {
+    const volume = (Number.isFinite(Number(clip?.volume)) ? Number(clip.volume) : 1)
+        * (Number.isFinite(Number(trackVolume)) ? Number(trackVolume) : 1);
+    if (clip?.muted === true || !(volume > 0)
+        || !(await hasAudioStream(sourcePath))
+        || await hasAudioStream(videoPath)) return false;
+
+    const duration = Math.max(0, Number(clip.duration) || 0);
+    if (!(duration > 0)) return false;
+    const clipStart = Number(clip.start) || 0;
+    const audioPath = path.join(tmpDir, `recovered-audio-${String(clip.id || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_')}.m4a`);
+    const speedResult = resolveTimelineSpeedEffect(clip.effects, clipStart, duration);
+    const windowedEffects = hasPartialTimelineAudioEffects(clip.effects, clipStart, duration);
+
+    if (speedResult.retime) {
+        await renderRetimeAudio(sourcePath, audioPath, speedResult.retime, {
+            offset: Number(clip.offset) || 0,
+            duration,
+            clipStart,
+            volume,
+            bitrate: audioBitrate,
+            effects: clip.effects,
+            hasAudio: true,
+        });
+    } else {
+        const speed = speedResult.speed ?? (Number(clip.speed) > 0 ? Number(clip.speed) : 1);
+        const speedFilters = speed !== 1
+            ? (speedResult.maintainPitch === false
+                ? [`asetrate=44100*${speed.toFixed(4)}`, 'aresample=44100']
+                : atempoChain(speed))
+            : [];
+        const filters = [
+            ...speedFilters,
+            ...(!windowedEffects ? compileTimelineAudioEffects(clip.effects) : []),
+            `volume=${volume.toFixed(4)}`,
+        ];
+        await new Promise((resolve, reject) => {
+            ffmpeg(sourcePath)
+                .setStartTime(Number(clip.offset) || 0)
+                .setDuration(duration)
+                .audioFilters(filters.join(','))
+                .audioCodec('aac')
+                .audioBitrate(audioBitrate)
+                .output(audioPath)
+                .on('end', resolve)
+                .on('error', reject)
+                .run();
+        });
+        if (windowedEffects) {
+            await applyWindowedTimelineAudioEffectsToFile(audioPath, {
+                effects: clip.effects, clipStart, duration,
+                bitrate: audioBitrate, hasVideo: false,
+            });
+        }
+    }
+
+    const recoveredPath = path.join(tmpDir, `recovered-segment-${String(clip.id || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_')}.mp4`);
+    await new Promise((resolve, reject) => {
+        ffmpeg(videoPath)
+            .input(audioPath)
+            .outputOptions(['-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'copy', '-t', String(duration), '-movflags', '+faststart'])
+            .output(recoveredPath)
+            .on('end', resolve)
+            .on('error', reject)
+            .run();
+    });
+    fs.renameSync(recoveredPath, videoPath);
+    try { fs.unlinkSync(audioPath); } catch (_) { /* temp cleanup also removes it */ }
+    console.warn(`[ExportJob] Restored source audio for clip "${clip.name || clip.id || 'video'}" after a render pass dropped its audio stream.`);
+    return true;
 }
 
 function getVideoDimensions(filePath) {
@@ -3607,6 +3692,7 @@ module.exports = async function processExportJob(job) {
     // way compositorWarning/captionWarning already surface a degraded export
     // instead of a silently wrong one.
     const skippedClips = [];
+    const sourceAudioMissing = new Set();
     const effectWarnings = [
         ...collectTimelineEffectWarnings(allClips, { clipLutFilters }),
         ...allClips.filter(clip => clip._effectWarning).map(clip => `${clip.name || 'A clip'}: ${clip._effectWarning}`),
@@ -3643,6 +3729,9 @@ module.exports = async function processExportJob(job) {
         const speed   = clip.speed || 1.0;
         const isImage = clip.type === 'image';
         const speedRetime = !isImage ? clip._speedRetime : null;
+        if (!isImage && clip.muted !== true && vol > 0 && !(await hasAudioStream(src))) {
+            sourceAudioMissing.add(clip.name || clip.id || 'A video clip');
+        }
 
         // R67 — "blur background" (Object Intelligence). A genuinely different
         // render path (two-input alpha compositing, see
@@ -3715,6 +3804,9 @@ module.exports = async function processExportJob(job) {
                 await renderMattedSegment(clip, src, segPath, {
                     targetWidth, targetHeight, targetFps, codec, profile, audioBitrate,
                     maskLocalPath, bgImagePath, sandwichFilter, clipLutFilters,
+                });
+                await restoreSegmentAudioIfMissing(segPath, src, clip, {
+                    tmpDir, audioBitrate, trackVolume: clip.trackVolume,
                 });
                 segments.push(segPath);
                 segOutputStarts.push(cumulativeOut);
@@ -4033,6 +4125,9 @@ module.exports = async function processExportJob(job) {
                                 duration: dur, bitrate: audioBitrate, hasVideo: true,
                             });
                         }
+                        await restoreSegmentAudioIfMissing(segPath, src, clip, {
+                            tmpDir, audioBitrate, trackVolume: clip.trackVolume,
+                        });
                         segments.push(segPath);
                         // Record this clip's output start time BEFORE incrementing.
                         segOutputStarts.push(cumulativeOut);
@@ -5595,6 +5690,9 @@ module.exports = async function processExportJob(job) {
         console.warn(`  ⚠️  [ExportJob ${job.id}] ${fontWarningMsg}`);
     }
     const captionWarning = captionError || fontWarningMsg || undefined;
+    const audioWarning = sourceAudioMissing.size
+        ? `Original audio was unavailable in ${sourceAudioMissing.size} video clip${sourceAudioMissing.size === 1 ? '' : 's'}; those sections contain no source sound.`
+        : undefined;
 
     return {
         success: true,
@@ -5603,6 +5701,7 @@ module.exports = async function processExportJob(job) {
         // Populated when the caption burn-in step failed outright (no captions
         // at all) OR when captions rendered but with a substituted font.
         captionWarning,
+        audioWarning,
         // Populated when the overlay compositing pass (STEP 2.5) failed and the
         // video was exported WITHOUT its overlay layers. Surfaced rather than
         // swallowed: the export succeeded, but not as the user composed it, and
@@ -5649,6 +5748,7 @@ module.exports.rotationFromProbeStream = rotationFromProbeStream;
 module.exports.buildSmoothZoomFilter = buildSmoothZoomFilter;
 module.exports.atempoChain = atempoChain;
 module.exports.joinSegments = joinSegments;
+module.exports.restoreSegmentAudioIfMissing = restoreSegmentAudioIfMissing;
 // R100 — pure helpers, exported for scripts/test_base_clip_transform_export.mjs.
 module.exports.fitContainSizePx = fitContainSizePx;
 module.exports.hasBaseClipTransform = hasBaseClipTransform;
