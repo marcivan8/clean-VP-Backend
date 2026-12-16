@@ -364,7 +364,10 @@ const useAgentRunStore = create((set, get) => ({
         try {
             const { mediaExecutionEngine } = await import('../agent/MediaExecutionEngine.js');
             const execution = await mediaExecutionEngine.execute([{
-                engine: 'STORE',
+                // MediaExecutionEngine dispatches lowercase engine IDs
+                // (`ENGINE_TYPES.STORE === 'store'`). Uppercase STORE makes
+                // the Shorts run fail before it can inspect the edited timeline.
+                engine: 'store',
                 action: 'repurpose_shorts',
                 args: { count: run.plan.count + (run.learned?.usable ? LEARNING_EXTRA : 0), platforms: run.plan.platforms, maxSeconds: run.plan.maxSeconds || null, brief: run.goal.request || '', runId: run.id },
                 meta: { source_step_id: 'find', description: 'Find shorts for an agent run' },

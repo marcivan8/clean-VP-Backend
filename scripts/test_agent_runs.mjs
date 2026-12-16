@@ -139,6 +139,9 @@ console.log('\n§2 run state machine');
 
 // ── §3 ──────────────────────────────────────────────────────────────────────
 console.log('\n§3 client and server agree');
+const shortsStore = read('client/src/store/useAgentRunStore.js');
+const mediaEngine = read('client/src/agent/MediaExecutionEngine.js');
+ok(/engine: 'store'/.test(shortsStore) && /STORE:\s*'store'/.test(mediaEngine), 'the Shorts run dispatches through the supported lowercase STORE engine');
 const routesPath = require.resolve('../routes/agentRunRoutes.js');
 const fakeDb = { agent_runs: [], projects: [{ id: '22222222-2222-4222-8222-222222222222', user_id: 'u1' }, { id: '33333333-3333-4333-8333-333333333333', user_id: 'u2' }] };
 let seq = 0;
