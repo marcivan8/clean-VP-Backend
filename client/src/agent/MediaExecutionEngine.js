@@ -3008,6 +3008,25 @@ export class MediaExecutionEngine {
                         }
                     }
                 }
+                const hasComposedGraphicMotion = clip => (clip.animations || []).some(animation =>
+                    animation?.source === COMPOSED
+                    && (animation.keyframes || []).some(keyframe => Object.keys(keyframe?.properties || {}).length > 0),
+                );
+                const generatedMotionGraphicClipIds = new Set(polished.tracks
+                    .filter(track => track.type !== 'video' && track.type !== 'audio')
+                    .flatMap(track => track.clips || [])
+                    .filter(clip => !origById.has(clip.id) && hasComposedGraphicMotion(clip))
+                    .map(clip => String(clip.id)));
+                const liveAfterFinish = useTimelineStore.getState();
+                const storedMotionGraphicClipIds = new Set((liveAfterFinish.tracks || [])
+                    .filter(track => track.type !== 'video' && track.type !== 'audio')
+                    .flatMap(track => track.clips || [])
+                    // Legacy tracks expose placement IDs as `id` and the
+                    // underlying clip-entity ID as `clipId`. Generated
+                    // graphic layers are keyed by entity ID, so check both
+                    // sides of that projection.
+                    .filter(clip => generatedMotionGraphicClipIds.has(String(clip.clipId || clip.id)) && hasComposedGraphicMotion(clip))
+                    .map(clip => String(clip.clipId || clip.id)));
                 const hasCameraMotion = clip => (clip.animations || []).some(animation =>
                     animation?.source === COMPOSED
                     && (animation.keyframes || []).some(keyframe =>
@@ -3019,7 +3038,6 @@ export class MediaExecutionEngine {
                     .flatMap(track => track.clips || [])
                     .filter(clip => origById.has(clip.id) && hasCameraMotion(clip))
                     .map(clip => String(clip.id)));
-                const liveAfterFinish = useTimelineStore.getState();
                 const storedCameraClipIds = new Set((liveAfterFinish.tracks || [])
                     .filter(track => track.type === 'video')
                     .flatMap(track => track.clips || [])
@@ -3150,7 +3168,17 @@ export class MediaExecutionEngine {
                             requested: layers?.camera === true,
                             generated: expectedCameraClipIds.size,
                             stored: storedCameraClipIds.size,
+                            generatedClipIds: [...expectedCameraClipIds],
+                            storedClipIds: [...storedCameraClipIds],
                             status: storedCameraClipIds.size > 0 ? 'stored' : expectedCameraClipIds.size > 0 ? 'not_persisted' : 'no_eligible_shots',
+                        },
+                        motionGraphics: {
+                            requested: !!text.trim() && (layers?.graphics === true || layers?.title === true || layers?.cta === true || layers?.numbers === true),
+                            generated: generatedMotionGraphicClipIds.size,
+                            stored: storedMotionGraphicClipIds.size,
+                            generatedClipIds: [...generatedMotionGraphicClipIds],
+                            storedClipIds: [...storedMotionGraphicClipIds],
+                            status: storedMotionGraphicClipIds.size > 0 ? 'stored' : generatedMotionGraphicClipIds.size > 0 ? 'not_persisted' : 'none_generated',
                         },
                         motionEngine: {
                             planned: semanticMotionPlan.length,

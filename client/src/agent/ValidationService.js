@@ -250,7 +250,6 @@ export class ValidationService {
             case 'generate_captions':
             case 'generate_transcript':
             case 'reorder_clips':
-            case 'polish_short':
             case 'repurpose_shorts':
             case 'auto_reel':
             case 'apply_style_recipe':
@@ -262,6 +261,94 @@ export class ValidationService {
                     issues: [],
                     warnings: []
                 };
+
+            case 'polish_short': {
+                const result = [...(executionResult.results || [])]
+                    .reverse()
+                    .find(item => item?.action === 'polish_short');
+                if (!result || result.success !== true) {
+                    return {
+                        outputs: [],
+                        issues: [{ type: ISSUE_TYPES.INTEGRITY_ERROR, message: result?.message || result?.error || 'Pro Finish did not complete successfully.' }],
+                        warnings: [],
+                    };
+                }
+
+                const motion = result.details?.cameraMotion;
+                const verifiedOutputs = [];
+                // Pro Finish's camera move is a core visual layer on short-form
+                // Auto edits. Previously this operation used generic
+                // validation, so a successful captions/SFX pass could mask a
+                // missing camera animation and still report the whole finish
+                // as verified.
+                if (motion?.requested === true) {
+                    const clipsById = new Map((state.tracks || [])
+                        .filter(track => track.type === 'video')
+                        .flatMap(track => (track.clips || []).map(clip => [String(clip.id), clip])));
+                    const generatedIds = Array.isArray(motion.generatedClipIds) ? motion.generatedClipIds.map(String) : [];
+                    const storedIds = Array.isArray(motion.storedClipIds) ? motion.storedClipIds.map(String) : [];
+                    const isCameraAnimation = animation => animation?.source === 'composed'
+                        && (animation.keyframes || []).some(keyframe =>
+                            Object.keys(keyframe?.properties || {}).some(property => ['scale', 'scaleX', 'scaleY', 'x', 'y'].includes(property)),
+                        );
+                    const persistedIds = generatedIds.filter(id =>
+                        storedIds.includes(id) && (clipsById.get(id)?.animations || []).some(isCameraAnimation),
+                    );
+                    if (generatedIds.length === 0 || persistedIds.length === 0 || persistedIds.length !== generatedIds.length) {
+                        return {
+                            outputs: [],
+                            issues: [{
+                                type: ISSUE_TYPES.INTEGRITY_ERROR,
+                                action: 'polish_short',
+                                message: generatedIds.length === 0
+                                    ? 'Pro Finish reported success, but no camera movement was generated for the video clips.'
+                                    : `Pro Finish reported camera movement on ${generatedIds.length} shot(s), but it was not fully saved to the timeline.`,
+                            }],
+                            warnings: [],
+                        };
+                    }
+                    verifiedOutputs.push({ action: 'polish_short', status: 'verified', cameraMotion: 'stored', count: persistedIds.length });
+                }
+
+                const graphics = result.details?.motionGraphics;
+                if (graphics?.requested === true) {
+                    const clipsById = new Map((state.tracks || [])
+                        .filter(track => track.type !== 'video' && track.type !== 'audio')
+                        .flatMap(track => (track.clips || []).flatMap(clip => [
+                            [String(clip.id), clip],
+                            ...(clip.clipId ? [[String(clip.clipId), clip]] : []),
+                        ])));
+                    const generatedIds = Array.isArray(graphics.generatedClipIds) ? graphics.generatedClipIds.map(String) : [];
+                    const storedIds = Array.isArray(graphics.storedClipIds) ? graphics.storedClipIds.map(String) : [];
+                    const hasComposedAnimation = clip => (clip?.animations || []).some(animation =>
+                        animation?.source === 'composed'
+                        && (animation.keyframes || []).some(keyframe => Object.keys(keyframe?.properties || {}).length > 0),
+                    );
+                    const persistedIds = generatedIds.filter(id =>
+                        storedIds.includes(id) && hasComposedAnimation(clipsById.get(id)),
+                    );
+                    if (generatedIds.length === 0 || persistedIds.length === 0 || persistedIds.length !== generatedIds.length) {
+                        return {
+                            outputs: [],
+                            issues: [{
+                                type: ISSUE_TYPES.INTEGRITY_ERROR,
+                                action: 'polish_short',
+                                message: generatedIds.length === 0
+                                    ? 'Pro Finish completed, but it generated no animated motion-graphics layers for the transcript.'
+                                    : `Pro Finish generated ${generatedIds.length} animated motion-graphics layer(s), but they were not fully saved to the timeline.`,
+                            }],
+                            warnings: [],
+                        };
+                    }
+                    verifiedOutputs.push({ action: 'polish_short', status: 'verified', motionGraphics: 'stored', count: persistedIds.length });
+                }
+
+                return {
+                    outputs: verifiedOutputs.length ? verifiedOutputs : [{ action: 'polish_short', status: 'verified', cameraMotion: motion?.status || 'not_requested', motionGraphics: graphics?.status || 'not_requested' }],
+                    issues: [],
+                    warnings: [],
+                };
+            }
 
             case 'resume_failed_job': {
                 const results = executionResult.results || [];

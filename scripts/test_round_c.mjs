@@ -35,6 +35,7 @@ const SF = await import('../client/src/agent/shortFinisher.js');
 const PP = await import('../client/src/agent/PlatformProfiles.js');
 const { resolveMotionAt } = await import('../client/src/motion/MotionResolver.js');
 const { clipToMotionLayer } = await import('../client/src/motion/ClipAdapter.js');
+const { ValidationService } = await import('../client/src/agent/ValidationService.js');
 
 await check('a re-cut seeks to the edit but never starts playback, and leaves no delayed pause timer', () => {
     const engine = read('client/src/agent/MediaExecutionEngine.js');
@@ -292,6 +293,43 @@ await check('"pro finish" on the main edit: one undo, a re-run replaces instead 
     assert.equal(signature(), n1, 'replaced, not stacked');
     const vid = S.getState().tracks.find(t => t.type === 'video').clips[0];
     assert.ok(vid.animations.some(a => a.presetId === 'composed:push-in'));
+    assert.ok(r.details.cameraMotion.requested);
+    assert.ok(r.details.cameraMotion.generated > 0);
+    assert.equal(r.details.cameraMotion.stored, r.details.cameraMotion.generated);
+    assert.deepEqual(r.details.cameraMotion.storedClipIds, r.details.cameraMotion.generatedClipIds);
+    assert.ok(r.details.motionGraphics.requested);
+    assert.ok(r.details.motionGraphics.generated > 0);
+    assert.equal(r.details.motionGraphics.stored, r.details.motionGraphics.generated);
+    assert.deepEqual([...r.details.motionGraphics.storedClipIds].sort(), [...r.details.motionGraphics.generatedClipIds].sort());
+});
+await check('Pro Finish verification rejects a reported camera move that is absent from the live timeline', async () => {
+    const result = await engine.executeStoreAction({ action: 'polish_short', args: { brief: 'pro finish for instagram reels' } }, null);
+    const validator = new ValidationService();
+    validator.setCallbacks({ onRollback: () => {}, onNotify: () => {} });
+    const plan = { plan_id: 'pro-finish-motion-check', steps: [{ action: 'polish_short' }] };
+    const execution = { success: true, results: [{ ...result, action: 'polish_short' }] };
+    assert.equal((await validator.validate(plan, execution)).success, true);
+
+    const before = S.getState().tracks;
+    const targetIds = new Set(result.details.cameraMotion.generatedClipIds);
+    S.setState({ tracks: before.map(track => ({
+        ...track,
+        clips: (track.clips || []).map(clip => targetIds.has(String(clip.id)) ? { ...clip, animations: [] } : clip),
+    })) });
+    const broken = await validator.validate(plan, execution);
+    assert.equal(broken.success, false, 'must not verify success after the movement disappeared');
+    assert.match(broken.issues[0]?.message || '', /camera movement.*not fully saved/i);
+    S.setState({ tracks: before });
+
+    const graphicsIds = new Set(result.details.motionGraphics.generatedClipIds);
+    S.setState({ tracks: before.map(track => ({
+        ...track,
+        clips: (track.clips || []).map(clip => graphicsIds.has(String(clip.clipId || clip.id)) ? { ...clip, animations: [] } : clip),
+    })) });
+    const missingGraphics = await validator.validate(plan, execution);
+    assert.equal(missingGraphics.success, false, 'must not verify success after animated graphics disappear');
+    assert.match(missingGraphics.issues[0]?.message || '', /motion-graphics.*not fully saved/i);
+    S.setState({ tracks: before });
 });
 const R = await import('../client/src/agent/CommandRegistry.js');
 await check('"pro finish" / "add a hook title" reach the command; Reel Auto ends with it', async () => {
