@@ -1,7 +1,8 @@
 import { useShallow } from 'zustand/react/shallow';
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Sparkles, Video, Play, Pause, Layers, Settings, Share, Upload, Palette, Move, X, ChevronLeft, ChevronRight, Zap, Smartphone, Lock, Wand2, FileText, GitCompareArrows, Mic2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Sparkles, Video, Play, Pause, Layers, Settings, Share, Upload, Palette, Move, X, ChevronLeft, ChevronRight, Zap, Smartphone, Lock, Wand2, FileText, GitCompareArrows, Mic2, LayoutDashboard } from 'lucide-react';
 import classNames from 'classnames';
 import { Player } from '@revideo/player-react';
 import { Video as RevideoVideo, Audio as RevideoAudio, Media as RevideoMedia } from '@revideo/2d';
@@ -252,6 +253,7 @@ const RevideoPreviewEffectNotice = ({ tracks }) => {
 
 const IDELayout = ({ mode = 'editor' }) => {
     const { t } = useTranslation('editor');
+    const navigate = useNavigate();
     const previewStageRef = useRef(null);
     const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
 
@@ -1250,9 +1252,9 @@ const IDELayout = ({ mode = 'editor' }) => {
             if (firstVideo) useAIStore.getState().setOpeningFile({ name: firstVideo.name, at: Date.now() });
 
             const processedAssets = [];
-            // Always detect aspect ratio from the first video in this batch.
-            // Using hasExistingClips to skip detection caused the ratio to stay
-            // locked to a stale autosaved value when the user starts a new video.
+            // Detect the starting frame from the first upload only while the
+            // timeline is empty. Later bin imports must not change the edit's
+            // aspect ratio or trigger a full-timeline reframe.
             let ratioSet = false;
 
             for (const file of files) {
@@ -1270,10 +1272,10 @@ const IDELayout = ({ mode = 'editor' }) => {
                 const isImage = file.type.startsWith('image');
                 const imageAnalysisAllowed = isImage && file.size <= 15 * 1024 * 1024;
 
-                // FIX: Set aspect ratio BEFORE building the asset list so that
-                // the Revideo player key (which includes aspectRatio) is correct
-                // when the player first mounts for this content.
-                if (isVideo && !e.referenceMaterial && !ratioSet && metadata.width && metadata.height) {
+                // Set the initial aspect ratio before adding the first source so
+                // the player mounts in the right frame. Existing edits keep their
+                // chosen aspect ratio when additional source assets are imported.
+                if (isVideo && !e.referenceMaterial && !hasExistingTimelineMedia && !ratioSet && metadata.width && metadata.height) {
                     const detected = detectAspectRatio(metadata.width, metadata.height);
                     if (detected) {
                         useTimelineStore.getState().setAspectRatio(detected);
@@ -1523,7 +1525,7 @@ const IDELayout = ({ mode = 'editor' }) => {
                                 isProxying: false,
                                 uploadPhase: 'ready'
                             });
-                            if (isVideo) applyProxyDimensions(assetId, data, ratioBeforeProxy, !e.referenceMaterial);
+                            if (isVideo) applyProxyDimensions(assetId, data, ratioBeforeProxy, !e.referenceMaterial && !hasExistingTimelineMedia);
 
                             // Backfill sourceUrl on any clips already placed on the
                             // timeline that belong to this asset — they were added
@@ -1874,21 +1876,11 @@ const IDELayout = ({ mode = 'editor' }) => {
             addAssets(processedAssets);
             if (!e.referenceMaterial) triggerHint('first_upload');
 
-            if (processedAssets.length === 1 && !e.deferTimelinePlacement && !e.referenceMaterial && !isFreshMobileCreation) {
-                // Before auto-placing, evict ghost clips (stale segments from a
-                // previous session that have no URL). Without this the new clip
-                // overlaps them visually and `currentEnd` would push it far right
-                // even after the ghost-skip fix in addAssetToTimeline.
-                const tsState = useTimelineStore.getState();
-                tsState.tracks.forEach(track => {
-                    (track.clips || []).forEach(clip => {
-                        const hasValidUrl = clip.url || clip.sourceUrl || clip.proxyUrl;
-                        if (!hasValidUrl) tsState.removeClip(track.id, clip.id);
-                    });
-                });
-
-                // Single file: auto-place immediately. The player resolves proxy URL
-                // from the asset store once processing finishes — no extra work needed.
+            if (processedAssets.length === 1 && !e.deferTimelinePlacement && !e.referenceMaterial && !isFreshMobileCreation && !hasExistingTimelineMedia) {
+                // First upload on a blank timeline: auto-place it as the initial
+                // source. When an edit already exists, importing media is a bin
+                // operation only; never remove clips, change framing, or append
+                // an unexpected shot to the user's current cut.
                 useTimelineStore.getState().addAssetToTimeline(processedAssets[0]);
                 triggerHint('first_clip');
                 // Always start preview from the beginning of the newly placed clip
@@ -2728,6 +2720,17 @@ const IDELayout = ({ mode = 'editor' }) => {
                             unused showSidebar flag that only dimmed the screen. */}
                         <MobileEditorMenu onOpenSettings={() => { setActiveTab('settings'); setMobileSheet('media'); }} />
                         <span className="studio-mono-label hidden md:inline">vibed/studio</span>
+                        <button
+                            type="button"
+                            onClick={() => navigate('/dashboard')}
+                            title={t('ideLayout.dashboard', 'Dashboard')}
+                            aria-label={t('ideLayout.dashboard', 'Dashboard')}
+                            className="hidden md:inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors hover:bg-secondary hover:text-foreground"
+                            style={{ color: 'var(--fg-2)', border: '1px solid var(--line-soft)', background: 'rgba(255,255,255,0.025)' }}
+                        >
+                            <LayoutDashboard size={14} aria-hidden="true" />
+                            {t('ideLayout.dashboard', 'Dashboard')}
+                        </button>
                     </div>
 
                     {/* Centered project name — click to rename */}

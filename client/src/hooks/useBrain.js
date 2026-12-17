@@ -29,6 +29,7 @@ import useTimelineStore from '../store/useTimelineStore';
 import { authFetch } from '../utils/authFetch';
 import useAIStore from '../store/useAIStore.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
+import { uiLanguage } from '../utils/uiLanguage.js';
 
 const fetchAssetAnalysisStatuses = fetchProjectAssetAnalysisStatuses;
 
@@ -135,6 +136,7 @@ function buildProjectState() {
 
     return {
         projectId:        state.projectId    || null,
+        responseLanguage: uiLanguage(),
         platform:         state.platform     || null,
         // R91: the editing style picked under the chat box. The server derives
         // the platform from it (reel, podcast) and every brain reads it.

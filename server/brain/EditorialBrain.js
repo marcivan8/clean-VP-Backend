@@ -371,7 +371,8 @@ class EditorialBrain {
             // When running under Groq (or when compact mode is requested), compact the prompt
             // to keep evaluation latency minimal and ensure fast token generation.
             const isCompact = isGroq || Boolean(input?.context?.isCompactPrompt);
-            const systemPrompt = this.buildSystemPrompt(context, profile, platform, session, input?.rawInput, { isCompact });
+            const responseLanguage = input?.context?.responseLanguage === 'fr' ? 'fr' : 'en';
+            const systemPrompt = this.buildSystemPrompt(context, profile, platform, session, input?.rawInput, { isCompact, responseLanguage });
 
             // Classify intent type for temperature selection
             // We use 0.2 for precise execution tasks, 0.4 for creative/advisory
@@ -553,6 +554,7 @@ class EditorialBrain {
     buildSystemPrompt(context, profile, platformKey, session, rawInput = '', options = {}) {
         const isCompact = options.isCompact === true;
         const isUltraCompact = options.ultraCompact === true;
+        const responseLanguage = options.responseLanguage === 'fr' ? 'fr' : 'en';
         const ctx      = context  || {};
         if (isCompact) ctx.isCompactPrompt = true;
         const prof     = profile  || {};
@@ -594,6 +596,7 @@ class EditorialBrain {
             : '(none permanently dismissed)';
 
         return `You are Vibed's Editorial Brain — an expert video editor and creative director with deep knowledge of content creation, platform algorithms, and editing craft. You understand what makes content perform on each platform.
+\nRESPONSE LANGUAGE: Write every user-facing response field in ${responseLanguage === 'fr' ? 'French' : 'English'}, including advice, questions, insights, warnings, and suggestions. This platform preference takes precedence over the language used in the latest prompt. Keep machine-readable intent types and executable command strings in English.
 
 ═══════════════════════════════════════════════
 PROJECT STATE

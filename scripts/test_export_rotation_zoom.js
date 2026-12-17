@@ -97,7 +97,7 @@ section('2b · speed audio and the proxy size');
         /const dims = await probeDimensions\(mp4Path\)/.test(vp) && /width:\s+dims\?\.width/.test(vp));
     const ide = fs.readFileSync(path.join(ROOT, 'client/src/layouts/IDELayout.jsx'), 'utf8');
     check('the editor reconciles each video shape from its upright proxy',
-        /if \(isVideo\) applyProxyDimensions\(assetId, data, ratioBeforeProxy, !e\.referenceMaterial\)/.test(ide)
+        /if \(isVideo\) applyProxyDimensions\(assetId, data, ratioBeforeProxy, !e\.referenceMaterial && !hasExistingTimelineMedia\)/.test(ide)
         && /data\?\.width[\s\S]*data\?\.proxyUrl/.test(ide)
         && /st\.aspectRatio === ratioBefore/.test(ide));
     // R95: proxy dimensions must be reconciled per file, independent of the
@@ -105,7 +105,7 @@ section('2b · speed audio and the proxy size');
     // from overwriting a change made while the proxy was being generated.
     check('proxy-shape reconciliation is per-file and protects later ratio changes',
         !/if \(isVideo && !ratioSet\) applyProxyDimensions/.test(ide)
-        && /if \(isVideo\) applyProxyDimensions\(assetId, data, ratioBeforeProxy, !e\.referenceMaterial\)/.test(ide)
+        && /if \(isVideo\) applyProxyDimensions\(assetId, data, ratioBeforeProxy, !e\.referenceMaterial && !hasExistingTimelineMedia\)/.test(ide)
         && /st\.aspectRatio === ratioBefore/.test(ide));
 }
 

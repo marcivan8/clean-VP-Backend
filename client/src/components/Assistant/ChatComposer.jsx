@@ -74,6 +74,17 @@ const ChatComposer = ({ inputRef, placeholder, busy, onSend, onStop, onKeyDown, 
         el.style.height = Math.min(el.scrollHeight, 160) + 'px';
     };
 
+    const handleKeyDown = (event) => {
+        // The editor registers timeline copy/paste shortcuts on window. Keep
+        // native text editing shortcuts inside chat so Ctrl+C/V (Windows/Linux)
+        // and Cmd+C/V (macOS) act on selected/input text.
+        if ((event.ctrlKey || event.metaKey)
+            && ['a', 'c', 'v', 'x', 'z', 'y'].includes(String(event.key || '').toLowerCase())) {
+            event.stopPropagation();
+        }
+        onKeyDown?.(event);
+    };
+
     return (
         <div className="chat-composer">
             <div className="chat-composer__attachments">
@@ -129,7 +140,7 @@ const ChatComposer = ({ inputRef, placeholder, busy, onSend, onStop, onKeyDown, 
                 // do not make is asking for something).
                 data-hint="assistant-input"
                 disabled={busy}
-                onKeyDown={onKeyDown}
+                onKeyDown={handleKeyDown}
                 onInput={onInput}
                 placeholder={placeholder}
                 // 16px below md: iOS Safari zooms the page on focus under 16px

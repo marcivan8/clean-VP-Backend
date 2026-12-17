@@ -158,5 +158,36 @@ await check('chat references use isolated storage and are never treated as edita
     assert.match(prompt, /guidance only \(not source footage\)[\s\S]*Do not place reference media on the timeline/);
 });
 
+await check('timeline shortcuts leave Ctrl+C/V and native editing keys to chat inputs', () => {
+    const timeline = read('../client/src/components/Timeline/Timeline.jsx');
+    const composer = read('../client/src/components/Assistant/ChatComposer.jsx');
+    assert.match(timeline, /typingTarget\(document\.activeElement\) \|\| typingTarget\(e\.target\)/);
+    assert.match(timeline, /\['INPUT', 'TEXTAREA', 'SELECT'\][\s\S]*node\.isContentEditable/);
+    assert.match(composer, /event\.stopPropagation\(\)/);
+    assert.doesNotMatch(composer, /event\.preventDefault\(\)/);
+});
+
+await check('local chat suggestions follow the selected French platform language', async () => {
+    const parser = read('../client/src/agent/IntentParser.js');
+    assert.match(parser, /static _buildCommandSuggestions\(\)[\s\S]*?const isFrench = isFrenchUi\(\)/);
+    assert.match(parser, /Je peux vous aider pour ce montage/);
+    assert.match(parser, /Dynamiser le montage/);
+    assert.match(parser, /Prêt à monter la vidéo/);
+    assert.match(parser, /Par quoi souhaitez-vous commencer/);
+});
+
+await check('French locale is sent through both AI request paths and enforced server-side', () => {
+    const parser = read('../client/src/agent/IntentParser.js');
+    const brainHook = read('../client/src/hooks/useBrain.js');
+    const controller = read('../controllers/aiAgentController.js');
+    const brain = read('../server/brain/EditorialBrain.js');
+    const routes = read('../server/routes/brainRoutes.js');
+    assert.match(parser, /responseLanguage: uiLanguage\(\)/);
+    assert.match(brainHook, /responseLanguage: uiLanguage\(\)/);
+    assert.match(controller, /LANGUE DE RÉPONSE[\s\S]*Le français choisi dans les paramètres/);
+    assert.match(brain, /responseLanguage[\s\S]*Write every user-facing response field/);
+    assert.equal((routes.match(/responseLanguage: \/\^fr/g) || []).length, 2);
+});
+
 log(failures ? `\n${failures} FAILURES` : '\nALL CHAT COMPOSER TESTS PASSED');
 process.exit(failures ? 1 : 0);

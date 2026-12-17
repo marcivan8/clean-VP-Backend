@@ -35,6 +35,9 @@
  * code still matches what is modeled here.
  */
 
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 // Mirrors IDELayout.jsx's handleFileImport loop decisions for ONE file,
 // given the batch's `ratioSet` state so far.
 function decide(ratioSetSoFar, metadata) {
@@ -114,4 +117,20 @@ if (failed > 0) {
     console.error(`MULTI-UPLOAD RESOLUTION: ${failed} check(s) failed`);
     process.exit(1);
 }
-console.log('ALL MULTI-UPLOAD RESOLUTION CHECKS PASSED');
+// Regression guard: importing media while an edit exists is a media-bin
+// operation. It must not reframe the edit, append a shot, or delete clips
+// whose source URL is resolved indirectly from the asset store.
+{
+    const layoutPath = fileURLToPath(new URL('../client/src/layouts/IDELayout.jsx', import.meta.url));
+    const layout = fs.readFileSync(layoutPath, 'utf8');
+    if (/!hasExistingTimelineMedia && !ratioSet/.test(layout)
+        && /!e\.referenceMaterial && !hasExistingTimelineMedia\);/.test(layout)
+        && /!isFreshMobileCreation && !hasExistingTimelineMedia\)/.test(layout)
+        && !/Before auto-placing, evict ghost clips/.test(layout)) {
+        ok('imports into an existing edit cannot change framing, auto-place, or evict clips');
+    } else {
+        bad('existing timeline media can still be reframed, auto-placed, or evicted during import');
+    }
+}
+
+console.log(failed ? 'MULTI-UPLOAD RESOLUTION: checks failed' : 'ALL MULTI-UPLOAD RESOLUTION CHECKS PASSED');

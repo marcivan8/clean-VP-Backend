@@ -1075,15 +1075,17 @@ export default function DashboardPage() {
                     transition: 'all 0.3s ease',
                 }}>
                     {/* Logo & Brand */}
-                    <div
-                        onClick={() => navigate('/dashboard')}
-                        style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', flexShrink: 0 }}
+                    <button
+                        type="button"
+                        aria-label={t('home', 'Vibed home')}
+                        onClick={() => navigate('/')}
+                        style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', flexShrink: 0, border: 0, padding: 0, background: 'transparent', font: 'inherit' }}
                     >
                         <Logo size={22} variant="gradient" />
                         <span style={{ fontWeight: 700, fontSize: 14.5, letterSpacing: '-0.02em', color: 'var(--fg)' }}>
                             Vibed
                         </span>
-                    </div>
+                    </button>
 
                     {/* Desktop Navigation Links */}
                     <div className="nav-only-desktop font-medium" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

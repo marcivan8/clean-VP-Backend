@@ -247,6 +247,7 @@ router.post('/command', authenticateUser, async (req, res) => {
             trigger,
             context: {
                 ...projectState,
+                responseLanguage: /^fr(?:-|$)/i.test(String(projectState.responseLanguage || '')) ? 'fr' : 'en',
                 editingStyle: sanitizeEditingStyle(projectState.editingStyle),
                 editingMode: sanitizeEditingMode(projectState.editingMode),
                 activeEditingSkills: await loadActiveEditingSkills(req.user.id),
@@ -378,6 +379,7 @@ router.post('/analyze', authenticateUser, async (req, res) => {
             adviceOnly: true,
             context: {
                 ...projectState,
+                responseLanguage: /^fr(?:-|$)/i.test(String(projectState.responseLanguage || '')) ? 'fr' : 'en',
                 editingStyle,
                 editingMode,
                 activeEditingSkills: await loadActiveEditingSkills(req.user.id),

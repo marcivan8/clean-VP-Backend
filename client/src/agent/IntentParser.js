@@ -11,6 +11,7 @@
  */
 
 import { authFetch } from '../utils/authFetch.js';
+import { uiLanguage, isFrenchUi } from '../utils/uiLanguage.js';
 import { ContextGenerator } from './ContextGenerator.js';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { zoomStyleFromText } from './EditingStyles.js';
@@ -422,6 +423,7 @@ const CAMERA_EDIT_OPERATIONS = new Set([
 
 export class IntentParser {
     static _buildCommandSuggestions() {
+        const isFrench = isFrenchUi();
         return {
             intent: INTENT_TYPES.CHAT,
             operation: OPERATIONS.CHAT,
@@ -430,14 +432,14 @@ export class IntentParser {
             confidence: 'HIGH',
             missingParameters: [],
             needs_clarification: false,
-            message: 'I can help with this edit. Choose what you want me to do:',
+            message: isFrench ? 'Je peux vous aider pour ce montage. Que souhaitez-vous faire ?' : 'I can help with this edit. Choose what you want me to do:',
             commandSuggestions: [
-                { label: 'Make it more dynamic', command: 'make it more dynamic', detail: 'Add a considered rhythm and motion.' },
-                { label: 'Clean this clip', command: 'clean this clip', detail: 'Remove silences and filler words.' },
-                { label: 'Add captions', command: 'add captions', detail: 'Generate captions from the transcript.' },
-                { label: 'Make it vertical', command: 'make it vertical', detail: 'Reframe the edit for 9:16.' },
-                { label: 'Trim to 60 seconds', command: 'trim to 60 seconds', detail: 'Shorten the edit to one minute.' },
-                { label: 'Export the video', command: 'export the video', detail: 'Render the current edit.' },
+                { label: isFrench ? 'Dynamiser le montage' : 'Make it more dynamic', command: 'make it more dynamic', detail: isFrench ? 'Ajouter un rythme et des mouvements adaptés.' : 'Add a considered rhythm and motion.' },
+                { label: isFrench ? 'Nettoyer cette séquence' : 'Clean this clip', command: 'clean this clip', detail: isFrench ? 'Supprimer les silences et les mots de remplissage.' : 'Remove silences and filler words.' },
+                { label: isFrench ? 'Ajouter des sous-titres' : 'Add captions', command: 'add captions', detail: isFrench ? 'Générer des sous-titres à partir de la transcription.' : 'Generate captions from the transcript.' },
+                { label: isFrench ? 'Passer au format vertical' : 'Make it vertical', command: 'make it vertical', detail: isFrench ? 'Recadrer le montage au format 9:16.' : 'Reframe the edit for 9:16.' },
+                { label: isFrench ? 'Raccourcir à 60 secondes' : 'Trim to 60 seconds', command: 'trim to 60 seconds', detail: isFrench ? 'Raccourcir la séquence à une minute.' : 'Shorten the edit to one minute.' },
+                { label: isFrench ? 'Exporter la vidéo' : 'Export the video', command: 'export the video', detail: isFrench ? 'Rendre le montage actuel.' : 'Render the current edit.' },
             ],
         };
     }
@@ -1447,7 +1449,7 @@ export class IntentParser {
                 // the mobile chat. The server adds this rule when the flag is true.
                 body: JSON.stringify({
                     prompt, context, conversationHistory,
-                    matchUserLanguage: true,
+                    responseLanguage: uiLanguage(),
                 }),
                 signal: controller.signal
             });
@@ -1886,6 +1888,7 @@ export class IntentParser {
      * The response tells the user what we detected and asks what they want to do.
      */
     static _buildContextualSuggestion(lower, context) {
+        const isFrench = isFrenchUi();
         const hasTalkingHead  = /\b(talking[\s-]?head|selfie|on[\s-]?camera|to[\s-]?camera|face[\s-]?cam|presenter|solo|speaker)\b/.test(lower);
         const hasPodcast      = /\b(podcast|interview|conversation|discussion|guest|host)\b/.test(lower);
         const hasVlog         = /\b(vlog|vlogger|daily|lifestyle|travel|diary)\b/.test(lower);
@@ -1905,7 +1908,13 @@ export class IntentParser {
         });
 
         if (hasTalkingHead && hasEditIntent) {
-            return chat(
+            return chat(isFrench ?
+                `Je vois une vidéo face caméra. Voici ce que je peux faire :\n\n` +
+                `• « dynamiser le montage » — ajouter un rythme de zooms pour donner un effet multicaméra\n` +
+                `• « nettoyer cette séquence » — supprimer les silences et les mots de remplissage\n` +
+                `• « ajouter des sous-titres » — générer automatiquement des sous-titres\n` +
+                `• « passer au format vertical » — recadrer en 9:16 pour TikTok ou Reels\n\n` +
+                `Que souhaitez-vous travailler en priorité ?` :
                 `I can see this is a talking head clip. Here's what I can do with it:\n\n` +
                 `• "make it more dynamic" — adds zoom rhythm for a multi-camera feel\n` +
                 `• "clean this clip" — removes silences and filler words\n` +
@@ -1916,7 +1925,13 @@ export class IntentParser {
         }
 
         if (hasPodcast && hasEditIntent) {
-            return chat(
+            return chat(isFrench ?
+                `D'accord, il s'agit d'un podcast ou d'une interview. Voici ce qui fonctionne bien :\n\n` +
+                `• « nettoyer cette séquence » — supprimer les silences et les mots de remplissage\n` +
+                `• « séparer les intervenants » — placer l'hôte et l'invité sur des pistes distinctes\n` +
+                `• « ajouter des sous-titres » — générer automatiquement des sous-titres\n` +
+                `• « dynamiser le montage » — rythmer les plans avec des zooms\n\n` +
+                `Par quoi souhaitez-vous commencer ?` :
                 `Got it — a podcast or interview clip. Here's what works best:\n\n` +
                 `• "clean this clip" — removes silences and filler words\n` +
                 `• "split speakers" — separates host and guest onto different tracks\n` +
@@ -1927,7 +1942,13 @@ export class IntentParser {
         }
 
         if (hasVlog && hasEditIntent) {
-            return chat(
+            return chat(isFrench ?
+                `C'est un vlog. Voici ce que je peux faire :\n\n` +
+                `• « dynamiser le montage » — ajouter un rythme de zooms\n` +
+                `• « nettoyer cette séquence » — supprimer les silences et les mots de remplissage\n` +
+                `• « ajouter des sous-titres » — générer automatiquement des sous-titres\n` +
+                `• « passer au format vertical » — recadrer en 9:16 pour Reels ou TikTok\n\n` +
+                `Quel est votre objectif ?` :
                 `A vlog — nice! Here's what I can do:\n\n` +
                 `• "make it more dynamic" — zoom rhythm for energy\n` +
                 `• "clean this clip" — silences and filler words removed\n` +
@@ -1938,7 +1959,13 @@ export class IntentParser {
         }
 
         if (hasTutorial && hasEditIntent) {
-            return chat(
+            return chat(isFrench ?
+                `Je peux vous aider à améliorer cette vidéo pédagogique :\n\n` +
+                `• « nettoyer cette séquence » — supprimer les silences et les mots de remplissage\n` +
+                `• « ajouter des sous-titres » — générer des sous-titres accessibles\n` +
+                `• « dynamiser le montage » — ajouter un rythme de zooms pour retenir l'attention\n` +
+                `• « raccourcir à 10 minutes » — réduire la vidéo à la durée souhaitée\n\n` +
+                `Que souhaitez-vous faire ?` :
                 `Tutorial content — I can help polish it:\n\n` +
                 `• "clean this clip" — removes silences and filler words\n` +
                 `• "add captions" — auto-generates subtitles for accessibility\n` +
@@ -1950,7 +1977,14 @@ export class IntentParser {
 
         // Generic "edit this video/clip" with no content-type context
         if (hasEditIntent && hasGenericVideo) {
-            return chat(
+            return chat(isFrench ?
+                `Prêt à monter la vidéo. Que souhaitez-vous faire ?\n\n` +
+                `• « dynamiser le montage » — ajouter du rythme pour capter l'attention\n` +
+                `• « nettoyer cette séquence » — supprimer les silences et les mots de remplissage\n` +
+                `• « ajouter des sous-titres » — générer des sous-titres\n` +
+                `• « passer au format vertical » — recadrer en 9:16\n` +
+                `• « raccourcir à 60 secondes » — réduire la durée\n` +
+                `• « exporter » — rendre la vidéo finale` :
                 `Ready to edit! What would you like to focus on?\n\n` +
                 `• "make it more dynamic" — zoom rhythm for engagement\n` +
                 `• "clean this clip" — silence + filler word removal\n` +

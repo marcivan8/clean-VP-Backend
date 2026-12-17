@@ -180,6 +180,13 @@ const LANGUAGE_RULE = `
 ═══════════════════════════════════════════════════
 Write every user-facing text you return (message, questions, explanations) in the same language as the user's latest message. Keep "type", "intent", "operation", parameter names and parameter values in English.`;
 
+function responseLanguageRule(language, matchUserLanguage) {
+    const normalized = String(language || '').trim().toLowerCase().split(/[-_]/)[0];
+    if (normalized === 'fr') return '\n\nLANGUE DE RÉPONSE\nRédige tous les textes destinés à l’utilisateur en français, y compris les questions, explications, messages, résumés et libellés de suggestions. Garde les clés JSON, les noms d’opérations, les paramètres et leurs valeurs machine en anglais. Le français choisi dans les paramètres de la plateforme prime sur la langue du dernier message utilisateur.';
+    if (normalized === 'en') return '\n\nRESPONSE LANGUAGE\nWrite all user-facing text in English, including questions, explanations, messages, summaries, and suggestion labels. Keep JSON keys, operation names, parameters, and machine values in English.';
+    return matchUserLanguage === true ? LANGUAGE_RULE : '';
+}
+
 /** Resolve a bounded source-driven clip edit without needless clarification. */
 function inferSingleSourceClipEdit(prompt, context) {
     const text = String(prompt || '').trim();
@@ -346,7 +353,8 @@ const parseIntentHandler = async (req, res) => {
         }
         const prompt = promptValue.trim().slice(0, 8000);
         recoveryPrompt = prompt;
-        const { context: requestContext, conversationHistory = [], matchUserLanguage = false } = req.body;
+        const { context: requestContext, conversationHistory = [], matchUserLanguage = false, responseLanguage } = req.body;
+        const languageRule = responseLanguageRule(responseLanguage, matchUserLanguage);
         const activeEditingSkills = await loadActiveEditingSkills(req.user?.id);
         const context = {
             ...(requestContext && typeof requestContext === 'object' ? requestContext : {}),
@@ -916,7 +924,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
         try {
             completion = await primaryAI.chat.completions.create({
                 messages: [
-                    { role: "system", content: systemPrompt + (matchUserLanguage === true ? LANGUAGE_RULE : '') },
+                    { role: "system", content: systemPrompt + languageRule },
                     { role: "user", content: userMessage }
                 ],
                 model: resolveModel('gpt-4o', { provider: activeProvider, capability: 'chat' }),
@@ -934,7 +942,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                         console.warn(`[CRL] ${activeProvider} limit reached - attempting OpenAI failover for intent parsing`);
                         completion = await openAiFailover.chat.completions.create({
                             messages: [
-                                { role: "system", content: systemPrompt + (matchUserLanguage === true ? LANGUAGE_RULE : '') },
+                                { role: "system", content: systemPrompt + languageRule },
                                 { role: "user", content: userMessage }
                             ],
                             model: resolveModel('gpt-4o', { provider: 'openai', capability: 'chat' }),
@@ -956,7 +964,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                         console.warn(`[CRL] ${activeProvider} limit reached - attempting Gemini failover for intent parsing`);
                         completion = await createGeminiChatCompletionWithFailover(geminiAi, {
                             messages: [
-                                { role: "system", content: systemPrompt + (matchUserLanguage === true ? LANGUAGE_RULE : '') },
+                                { role: "system", content: systemPrompt + languageRule },
                                 { role: "user", content: userMessage }
                             ],
                             model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
@@ -1025,7 +1033,7 @@ You MUST respond by calling the execute_video_edit function — never as plain t
                         console.warn(`[CRL] ${completionProvider} returned no structured intent; retrying intent parsing with OpenAI`);
                         completion = await openAiFailover.chat.completions.create({
                             messages: [
-                                { role: "system", content: systemPrompt + (matchUserLanguage === true ? LANGUAGE_RULE : '') },
+                                { role: "system", content: systemPrompt + languageRule },
                                 { role: "user", content: userMessage }
                             ],
                             model: resolveModel('gpt-4o', { provider: 'openai', capability: 'chat' }),

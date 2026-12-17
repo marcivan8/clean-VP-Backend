@@ -415,7 +415,13 @@ const Timeline = () => {
         // Design Studio open over the editor owns the keyboard: Delete and
         // Cmd+Z there must not also delete or undo on the video timeline.
         if (document.querySelector('[data-design-studio-overlay]')) return;
-        if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+        // Check both focus and the event target. In Windows browsers, focus can
+        // briefly report body while a React-managed chat textarea is handling
+        // Ctrl+C/V; timeline shortcuts must never steal chat editing commands.
+        const typingTarget = (node) => node && (
+            ['INPUT', 'TEXTAREA', 'SELECT'].includes(node.tagName) || node.isContentEditable
+        );
+        if (typingTarget(document.activeElement) || typingTarget(e.target)) return;
 
         const { activeClipId, tracks, deleteClipWithMagnet, splitClip, copyClip, pasteClip, currentTime } = useTimelineStore.getState();
 
