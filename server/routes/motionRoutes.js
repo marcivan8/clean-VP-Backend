@@ -313,7 +313,7 @@ const EXIT_VERBS = ['fade-out', 'sink-out', 'fly-out', 'shrink-out', 'blur-out',
  * placeholders, so the feature degrades to "structure only" rather than
  * breaking.
  */
-function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, referenceStyle = null, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {}, timelineAnchored = false }) {
+function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, referenceStyle = null, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {}, timelineAnchored = false, autoSelective = false, editingStyle = '' }) {
     // R103 — the shortlist retrieved from the knowledge base for THIS brief.
     // Absent (an older caller, or nothing scored) means the block is simply
     // not in the prompt and the model free-forms verbs exactly as before.
@@ -367,7 +367,13 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         'Graphic data and labels must come from the transcript or brief. For charts, use only numbers actually spoken. Use compact labels and no imageUrl or raw scene/layer data.',
         'Use the exact parameter names shown in the catalog; * marks a required field. List-like values are comma-separated strings unless the field clearly represents a single title or label. Omit a graphic if you cannot supply its required fields from evidence.',
         ...(transcript ? ['For each intro, point, quote, or stat beat, include "evidence": a short exact, contiguous excerpt copied from the transcript that supports the beat. Never use a paraphrase as evidence. Omit a beat when no transcript phrase supports it. A CTA is allowed only when the brief requests it or the transcript contains an invitation.'] : []),
-        'Use the available composition controls when they serve the spoken idea: optional per-beat palette, vector (arrow, chart, meter, process-flow, route-line, callout, or simple geometric shape), particles, placement, spatial, camera, cadence, motionPath, effects, runs, or atmosphere. Keep parameters restrained and frame-safe; prefer one purposeful graphic system per beat over stacking decoration. Do not emit raw nodes/layers or unsupported component names.',
+        'Use the available composition controls when they serve the spoken idea: optional per-beat palette, vector, particles, placement, spatial, camera, cadence, motionPath, effects, runs, or atmosphere. Keep generated geometry bounded and purposeful; never emit code, SVG markup, image URLs, or arbitrary raw nodes.',
+        ...(autoSelective ? [
+            `AUTO SELECTIVE GRAPHIC GENERATION (style: ${editingStyle || 'talking_head'}): use original generatedArtwork or generated3D only when an idea in the transcript is materially clearer as a visual explanation, comparison, process, object, place, or metaphor. Choose at most 2 such moments across this edit; use the existing template catalog for other beats. Ground every depicted subject and label in the transcript or brief, omit anything speculative, and keep the composition coherent with the selected style.`,
+            'Do not generate decorative graphics for ordinary conversational lines. Keep Interview and Podcast footage clean; this automatic generation mode must be disabled for those styles. A direct, explicit user request for a specific graphic is handled separately.',
+        ] : [
+            'For a direct, explicit request for original artwork or a 3D scene, you may author up to 10 editable vector layers in generatedArtwork, or one generated3D scene of up to 12 primitive/custom mesh objects with a cameraMove.',
+        ]),
         'Make adjacent beats visibly distinct while keeping one visual identity. The selected component/preset or typed graphic is executed by the scene composer; never name options outside the catalog.',
         'Composition craft: give each beat one clear focal element; use supporting text or accents only when they add hierarchy or explain the spoken point. Preserve negative space around the speaker and keep text inside platform-safe regions. Use stagger only when multiple layers should arrive in sequence; avoid making every layer move at once.',
         'Motion craft: choose a deliberate entrance, readable hold and purposeful exit from the selected technique. Prefer eased spatial movement for entrances and exits; reserve linear motion for intentional continuous drift or travel. Keep emphasis brief and subordinate to the message. Do not add motion or decoration that competes with the dialogue.',
@@ -424,7 +430,9 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         `Each beat has a "kind", one of: ${BEAT_KINDS.join(', ')}. Typical sequences open with "intro", use "point" for benefits, features or steps, "stat" for one figure worth a callout, "quote" for a testimonial, and close with "cta" when the brief implies a call to action.`,
         'Decide how many beats and which kinds actually fit the brief - do not force a shape it does not ask for.',
         ...(timelineAnchored ? [
-            'This is a full-edit motion pass. Plan 4–8 short, distinct graphics beats across the source video, not one long title or one continuous overlay.',
+            autoSelective
+                ? 'This is a full-edit Auto visual pass. Plan 3–6 short, distinct beats across the source video, not one long title or one continuous overlay. Select only the moments worth illustrating; a clean stretch with no graphic is better than filler.'
+                : 'This is a full-edit motion pass. Plan 4–8 short, distinct graphics beats across the source video, not one long title or one continuous overlay.',
             'Use 2–7 word on-screen phrases grounded in the transcript. Give each beat a short exact evidence excerpt. Keep the evidence excerpts in spoken order so each graphic can be timed to the words that support it.',
             'Build a considered visual progression: opening hook, a few varied explanatory/emphasis compositions where the dialogue supports them, and a restrained close. Vary composition and motion purposefully while preserving one coherent art direction. Do not invent a CTA or factual claims.',
         ] : []),
@@ -455,9 +463,12 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         '  "placement": "behind_speaker" | "behind_subject" | "front" (use "behind_speaker" to sandwich kinetic text behind the presenter)',
         '  "particles": {"kind": "sparks"|"dust"|"bokeh"|"neon-embers"|"confetti", "count": 20..150, "speed": 0.5..2.5, "color": "#RRGGBB"} for atmospheric particles',
         '  "vector": {"kind": "circular-meter"|"line-graph"|"progress-bar"|"circle-callout"|"arrow"|"bar-chart"|"location-badge"|"timeline-steps"|"process-flow"|"route-line"|"star"|"polygon"} for animated data callouts, geographic routes and accents',
+        '  "generatedArtwork": [{"kind":"path","x":120,"y":160,"w":760,"h":680,"pathData":"M 220 680 C 280 180 720 180 780 680 Z","fill":"#7C3AED","stroke":"#FFFFFF","strokeWidth":8,"motion":{"preset":"draw","duration":0.6},"shadow":{"color":"#000000","blur":12,"offsetX":0,"offsetY":4},"effects":[{"kind":"glow","params":{"color":"#7C3AED","intensity":0.75,"radius":18,"threshold":0.7}}]}] for original editable 2D vector artwork; normalized canvas is 0..1000; each layer may set its own shadow and glow',
+        '  "generated3D": {"camera":{"z":8,"lookAt":{"x":0,"y":0,"z":0}},"cameraMove":{"kind":"orbit-left","intensity":0.12},"ambient":0.3,"lights":[{"type":"point","position":{"x":-3,"y":4,"z":6},"intensity":0.9,"color":"#FFFFFF"}],"objects":[{"type":"mesh","name":"hero","vertices":[{"x":0,"y":1,"z":0},{"x":-1,"y":0,"z":0},{"x":1,"y":0,"z":0}],"faces":[[0,1,2]],"position":{"x":0,"y":0,"z":0},"color":"#7C3AED","autoRotate":{"y":18}}]} for an original editable 3D composition with a real camera move',
         '  "trim": {"trimStart": 0..1, "trimEnd": 0..1, "trimOffset": 0..360} for vector and SVG draw-on reveals',
         '  "expressions": {"scale": "audioAmp(\'bass\') * 0.15 + 1.0", "position": "wiggle(2, 8)"} for living physics',
         '  "effects": ["glow", "chromatic-aberration", "motion-blur"] for cinematic polish',
+        'For generatedArtwork, use only path, rect, circle, ellipse, polygon, star, arrow, or capsule. Optional per-layer shadow: {"color":"#000000","blur":0..48,"offsetX":-80..80,"offsetY":-80..80}. Optional per-layer effects: up to two {"kind":"glow"|"shadow","params":{"color":"#RRGGBB","intensity":0..1.5,"radius":1..50,"threshold":0..0.99,"blur":0..48,"x":-80..80,"y":-80..80,"opacity":0..1}}; use only the parameters relevant to the chosen effect. Effects belong only to that vector layer. For generated3D objects use box, sphere, capsule, cylinder, cone, torus, plane, text, or a mesh with at most 128 vertices and 128 valid faces. Include a cameraMove when the scene benefits from camera choreography. Keep meshes simple, watertight where practical, and within a small centered volume.',
         '',
         'Rules:',
         '- At most 8 beats.',
@@ -471,7 +482,7 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         ...standardsLines,
         '',
         'Reply as JSON only:',
-        '{"tone":"...","background":{"kind":"gradient-wash","color":"#00E5FF","color2":"#8A2BE2","opacity":0.16},"beats":[{"kind":"intro","text":"...","evidence":"exact words from the transcript","visual":{"component":"TitleSequence","preset":"cinematic"},"direction":"The title resolves from a dim outline into a clean hero lockup"},{"kind":"point","text":"...","evidence":"exact words from the transcript","kicker":"01","visual":{"component":"KineticTitle","preset":"creator"},"direction":"The key phrase lands as a single bold focal point","technique":"hook-slam-headline"},{"kind":"cta","text":"...","motion":{"enter":"slam-in","emphasis":"punch","energy":0.8}}]}',
+        '{"tone":"...","background":{"kind":"gradient-wash","color":"#00E5FF","color2":"#8A2BE2","opacity":0.16},"beats":[{"kind":"intro","text":"...","evidence":"exact words from the transcript","visual":{"component":"TitleSequence","preset":"cinematic"},"direction":"The title resolves from a dim outline into a clean hero lockup"},{"kind":"point","text":"...","evidence":"exact words from the transcript","kicker":"01","generatedArtwork":[{"kind":"path","x":120,"y":160,"w":760,"h":680,"pathData":"M 220 680 C 280 180 720 180 780 680 Z","fill":"#7C3AED","motion":{"preset":"draw"}}],"generated3D":{"cameraMove":{"kind":"orbit-left","intensity":0.12},"objects":[{"type":"sphere","color":"#7C3AED","position":{"x":0,"y":0,"z":0}}]}},{"kind":"cta","text":"...","motion":{"enter":"slam-in","emphasis":"punch","energy":0.8}}]}',
     ].filter(Boolean).join('\n');
 }
 
@@ -604,6 +615,151 @@ function cleanParticles(raw) {
     const speed = Number.isFinite(Number(raw.speed)) ? Math.max(0.1, Math.min(5, Number(raw.speed))) : 1;
     const color = typeof raw.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.color) ? raw.color : undefined;
     return { kind, count, speed, ...(color ? { color } : {}) };
+}
+
+function cleanGeneratedArtwork(raw) {
+    if (!Array.isArray(raw)) return null;
+    const allowedKinds = new Set(['path', 'rect', 'circle', 'ellipse', 'polygon', 'star', 'arrow', 'capsule']);
+    const allowedMotions = new Set(['fade', 'rise', 'scale', 'pop', 'draw']);
+    const layers = [];
+    for (const [index, item] of raw.slice(0, 10).entries()) {
+        if (!item || typeof item !== 'object' || !allowedKinds.has(item.kind)) continue;
+        const shape = { kind: item.kind };
+        for (const key of ['x', 'y', 'w', 'h']) {
+            const value = Number(item[key]);
+            if (!Number.isFinite(value)) continue;
+            shape[key] = Math.max(0, Math.min(1000, value));
+        }
+        if (!(shape.w > 0) || !(shape.h > 0)) continue;
+        if (item.kind === 'path') {
+            const pathData = typeof item.pathData === 'string' ? item.pathData.trim() : '';
+            if (!pathData || pathData.length > 3000 || !/^m[\s\S]*$/i.test(pathData)
+                || !/^[MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/.test(pathData)) continue;
+            shape.pathData = pathData;
+        }
+        for (const key of ['fill', 'stroke']) {
+            if (typeof item[key] === 'string' && /^#[\da-f]{3,8}$/i.test(item[key].trim())) shape[key] = item[key].trim();
+        }
+        const strokeWidth = Number(item.strokeWidth);
+        if (Number.isFinite(strokeWidth)) shape.strokeWidth = Math.max(0, Math.min(32, strokeWidth));
+        const opacity = Number(item.opacity);
+        if (Number.isFinite(opacity)) shape.opacity = Math.max(0, Math.min(1, opacity));
+        if (item.shadow && typeof item.shadow === 'object') {
+            const color = typeof item.shadow.color === 'string' && /^#[\da-f]{3,8}$/i.test(item.shadow.color.trim())
+                ? item.shadow.color.trim() : '#000000';
+            shape.shadow = {
+                color,
+                blur: Number.isFinite(Number(item.shadow.blur)) ? Math.max(0, Math.min(48, Number(item.shadow.blur))) : 12,
+                offsetX: Number.isFinite(Number(item.shadow.offsetX)) ? Math.max(-80, Math.min(80, Number(item.shadow.offsetX))) : 0,
+                offsetY: Number.isFinite(Number(item.shadow.offsetY)) ? Math.max(-80, Math.min(80, Number(item.shadow.offsetY))) : 4,
+            };
+        }
+        if (Array.isArray(item.effects)) {
+            const effects = [];
+            for (const effect of item.effects.slice(0, 2)) {
+                const kind = String(effect?.kind || '').toLowerCase();
+                if (!['glow', 'shadow', 'drop-shadow'].includes(kind)) continue;
+                const rawParams = effect?.params && typeof effect.params === 'object' ? effect.params : effect;
+                const params = {};
+                if (typeof rawParams.color === 'string' && /^#[\da-f]{3,8}$/i.test(rawParams.color.trim())) params.color = rawParams.color.trim();
+                if (kind === 'glow') {
+                    params.intensity = Number.isFinite(Number(rawParams.intensity)) ? Math.max(0, Math.min(1.5, Number(rawParams.intensity))) : 0.75;
+                    params.radius = Number.isFinite(Number(rawParams.radius)) ? Math.max(1, Math.min(50, Number(rawParams.radius))) : 18;
+                    params.threshold = Number.isFinite(Number(rawParams.threshold)) ? Math.max(0, Math.min(0.99, Number(rawParams.threshold))) : 0.7;
+                    effects.push({ kind: 'glow', params });
+                } else {
+                    params.blur = Number.isFinite(Number(rawParams.blur)) ? Math.max(0, Math.min(48, Number(rawParams.blur))) : 12;
+                    params.x = Number.isFinite(Number(rawParams.x ?? rawParams.offsetX)) ? Math.max(-80, Math.min(80, Number(rawParams.x ?? rawParams.offsetX))) : 0;
+                    params.y = Number.isFinite(Number(rawParams.y ?? rawParams.offsetY)) ? Math.max(-80, Math.min(80, Number(rawParams.y ?? rawParams.offsetY))) : 4;
+                    params.opacity = Number.isFinite(Number(rawParams.opacity)) ? Math.max(0, Math.min(1, Number(rawParams.opacity))) : 0.55;
+                    effects.push({ kind: 'shadow', params });
+                }
+            }
+            if (effects.length) shape.effects = effects;
+        }
+        if (item.motion && allowedMotions.has(item.motion.preset)) {
+            shape.motion = { preset: item.motion.preset, duration: Math.max(0.08, Math.min(3, Number(item.motion.duration) || 0.45)), easing: 'easeOutCubic' };
+        }
+        shape.id = `generated-art-${index + 1}`;
+        layers.push(shape);
+    }
+    return layers.length ? layers : null;
+}
+
+function cleanGenerated3D(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const allowedTypes = new Set(['box', 'sphere', 'capsule', 'cylinder', 'cone', 'torus', 'plane', 'text', 'mesh']);
+    const number = (value, min, max, fallback) => Number.isFinite(Number(value)) ? Math.max(min, Math.min(max, Number(value))) : fallback;
+    const vector3 = (value, fallback = {}) => ({
+        x: number(value?.x, -20, 20, Number(fallback.x) || 0),
+        y: number(value?.y, -20, 20, Number(fallback.y) || 0),
+        z: number(value?.z, -20, 20, Number(fallback.z) || 0),
+    });
+    const cameraRaw = raw.camera && typeof raw.camera === 'object' ? raw.camera : {};
+    const camera = {
+        x: number(cameraRaw.x, -20, 20, 0), y: number(cameraRaw.y, -20, 20, 0),
+        z: number(cameraRaw.z, 3, 30, 8), yaw: number(cameraRaw.yaw, -180, 180, 0),
+        pitch: number(cameraRaw.pitch, -85, 85, 0), roll: number(cameraRaw.roll, -180, 180, 0),
+        fov: number(cameraRaw.fov, 250, 1400, 780),
+        lookAt: vector3(cameraRaw.lookAt, { x: 0, y: 0, z: 0 }),
+    };
+    const objects = [];
+    for (const [index, item] of (Array.isArray(raw.objects) ? raw.objects : []).slice(0, 12).entries()) {
+        if (!item || typeof item !== 'object' || !allowedTypes.has(item.type)) continue;
+        const object = {
+            id: `generated-3d-${index + 1}`,
+            name: typeof item.name === 'string' ? item.name.trim().slice(0, 48) : `Generated object ${index + 1}`,
+            type: item.type,
+            position: vector3(item.position),
+            rotation: vector3(item.rotation),
+            color: typeof item.color === 'string' && /^#[\da-f]{6}$/i.test(item.color) ? item.color : '#7C3AED',
+            size: vector3(item.size, { x: 1, y: 1, z: 1 }),
+            radius: number(item.radius, 0.05, 5, 0.7),
+            height: number(item.height, 0.05, 10, 1.5),
+            tube: number(item.tube, 0.02, 2, 0.2),
+        };
+        if (item.type === 'text') {
+            object.content = typeof item.content === 'string' ? item.content.trim().slice(0, 64) : '';
+            object.fontSize = number(item.fontSize, 0.1, 2, 0.65);
+            object.depth = number(item.depth, 0, 30, 4);
+        }
+        if (item.type === 'mesh') {
+            const vertices = Array.isArray(item.vertices) ? item.vertices.slice(0, 128) : [];
+            const faces = Array.isArray(item.faces) ? item.faces.slice(0, 128) : [];
+            const cleanVertices = vertices.map(vertex => ({ x: number(vertex?.x, -5, 5, NaN), y: number(vertex?.y, -5, 5, NaN), z: number(vertex?.z, -5, 5, NaN) }));
+            if (cleanVertices.some(vertex => ![vertex.x, vertex.y, vertex.z].every(Number.isFinite))) continue;
+            const cleanFaces = faces.filter(face => Array.isArray(face) && face.length >= 3 && face.length <= 16
+                && face.every(vertexIndex => Number.isInteger(vertexIndex) && vertexIndex >= 0 && vertexIndex < cleanVertices.length));
+            if (cleanVertices.length < 3 || !cleanFaces.length) continue;
+            object.vertices = cleanVertices;
+            object.faces = cleanFaces;
+        }
+        if (item.autoRotate && typeof item.autoRotate === 'object') {
+            object.autoRotate = { x: number(item.autoRotate.x, -180, 180, 0), y: number(item.autoRotate.y, -180, 180, 0), z: number(item.autoRotate.z, -180, 180, 0) };
+        }
+        if (item.material && typeof item.material === 'object') {
+            object.material = {
+                roughness: number(item.material.roughness, 0.04, 1, 0.62),
+                metalness: number(item.material.metalness, 0, 1, 0.08),
+                emissiveIntensity: number(item.material.emissiveIntensity, 0, 4, 0),
+            };
+        }
+        objects.push(object);
+    }
+    if (!objects.length) return null;
+    const lights = (Array.isArray(raw.lights) ? raw.lights : []).slice(0, 3).map((light, index) => ({
+        id: `generated-light-${index + 1}`,
+        type: ['point', 'directional', 'sun', 'spot', 'area'].includes(light?.type) ? light.type : 'point',
+        position: vector3(light?.position, { x: -3 + index * 3, y: 4, z: 6 }),
+        intensity: number(light?.intensity, 0.1, 2, index === 0 ? 0.9 : 0.35),
+        color: typeof light?.color === 'string' && /^#[\da-f]{6}$/i.test(light.color) ? light.color : '#FFFFFF',
+    }));
+    const cameraMoveRaw = raw.cameraMove && typeof raw.cameraMove === 'object' ? raw.cameraMove : {};
+    const cameraMove = {
+        kind: ['dolly-in', 'dolly-out', 'orbit-left', 'orbit-right', 'pan-left', 'pan-right', 'crane-up', 'crane-down', 'tilt-up', 'tilt-down'].includes(cameraMoveRaw.kind) ? cameraMoveRaw.kind : 'dolly-in',
+        intensity: number(cameraMoveRaw.intensity, 0.05, 0.35, 0.12),
+    };
+    return { camera, objects, lights, ambient: number(raw.ambient, 0.05, 0.8, 0.3), cameraMove };
 }
 
 function cleanVector(raw) {
@@ -936,6 +1092,8 @@ function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}
     const charAnim = cleanCharAnim(raw.charAnim);
     const effects = cleanEffects(raw.effects);
     const nodes = Array.isArray(raw.nodes) ? raw.nodes.slice(0, 16) : undefined;
+    const generatedArtwork = cleanGeneratedArtwork(raw.generatedArtwork);
+    const generated3D = cleanGenerated3D(raw.generated3D);
 
     return {
         kind,
@@ -972,6 +1130,8 @@ function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}
         ...(charAnim ? { charAnim } : {}),
         ...(effects ? { effects } : {}),
         ...(nodes ? { nodes } : {}),
+        ...(generatedArtwork ? { generatedArtwork } : {}),
+        ...(generated3D ? { generated3D } : {}),
     };
 }
 
@@ -1064,6 +1224,8 @@ router.post('/short-plan', authenticateUser, async (req, res) => {
 router.post('/scene-plan', authenticateUser, async (req, res) => {
     // Rate limiter: mounted under aiLimiter in index.js (LLM call).
     const { brief, transcript, beats, tone, platform, timeoutMs: requestedTimeoutMs } = req.body || {};
+    const editingStyle = sanitizeEditingStyle(req.body?.editingStyle);
+    const autoSelective = req.body?.autoSelective === true && ['vlog', 'talking_head', 'reel'].includes(editingStyle);
     const skillGuidance = String(req.body?.skillGuidance || '').trim().slice(0, 4000);
     const cleanBrief = String(brief || '').trim().slice(0, 600);
     if (!cleanBrief) return res.status(400).json({ error: 'brief is required' });
@@ -1153,7 +1315,7 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
     // its structured response; clamp client input so it cannot extend this.
     const sceneTimeoutMs = Number(requestedTimeoutMs) > 0
         ? Math.min(45_000, Math.max(1_000, Number(requestedTimeoutMs)))
-        : undefined;
+        : 45_000;
 
     // R103 — retrieve the knowledge-base shortlist for this brief before the
     // model is asked anything, and hand it to the prompt builder through a
@@ -1229,7 +1391,10 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
             tone: cleanTone,
             platform: cleanPlatform,
             timeoutMs: sceneTimeoutMs,
-            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, referenceStyle: cleanReferenceStyle, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, useVibedStandards: true, timelineAnchored }),
+            // Original artwork and 3D meshes are long answers; at the default
+            // budget the JSON is cut off and the whole plan is lost.
+            maxTokens: 3500,
+            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, referenceStyle: cleanReferenceStyle, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, useVibedStandards: true, timelineAnchored, autoSelective, editingStyle }),
             cleanPlan: (raw) => cleanScenePlan(raw, visualCatalog, cleanTranscript, graphicCatalog, templateDefaults, `${cleanTranscript}\n${cleanBrief}`, timelineWords),
         });
         return res.json({

@@ -198,7 +198,7 @@ async function approvedPerformanceGuidance(platform) {
 }
 
 /** Optional AI-directed generative scene plan from /api/motion/scene-plan (desktop After Effects-grade scene plan). */
-export async function fetchGenerativeScenePlan({ brief, transcript, platform, tone, signal } = {}) {
+export async function fetchGenerativeScenePlan({ brief, transcript, platform, tone, editingStyle, autoSelective = false, signal } = {}) {
     try {
         const res = await fetchWithTimeout('/api/motion/scene-plan', {
             method: 'POST',
@@ -207,6 +207,8 @@ export async function fetchGenerativeScenePlan({ brief, transcript, platform, to
                 transcript: String(transcript || '').slice(0, 2000),
                 platform: platform || 'reels',
                 tone: tone || 'punchy',
+                ...(editingStyle ? { editingStyle } : {}),
+                ...(autoSelective ? { autoSelective: true } : {}),
                 timeoutMs: PLAN_TIMEOUT_MS,
             }),
             ...(signal ? { signal } : {}),
@@ -311,7 +313,10 @@ export async function finishShort(state, short, opts = {}) {
     const guidanceAwareScenePlan = (isDesktop && isReel && opts.scenePlan === undefined && opts.generative === true && text)
         ? performanceGuidancePromise.then(guidance => fetchGenerativeScenePlan({
             brief: `Pro finish for ${profile.id === 'reels' ? 'Instagram Reels' : profile.id === 'shorts' ? 'YouTube Shorts' : 'TikTok'}: open strong, surface the key point, and close with a punchy call to action.${guidance ? ` Follow user-approved performance guidance where relevant: ${guidance}` : ''}`,
-            transcript: text, platform: profile.id, tone: 'punchy', signal: opts.signal,
+            transcript: text, platform: profile.id, tone: 'punchy',
+            editingStyle: state.editingStyle || opts.editingStyle || (isReel ? 'reel' : undefined),
+            autoSelective: ['vlog', 'talking_head', 'reel'].includes(state.editingStyle || opts.editingStyle || (isReel ? 'reel' : '')),
+            signal: opts.signal,
         }))
         : Promise.resolve(null);
     const [performanceGuidance, plan, techniques, visualContext, generativePlan] = wantsPolish ? await Promise.all([

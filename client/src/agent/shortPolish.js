@@ -1294,6 +1294,8 @@ export function polishShort(built, profile, opts = {}) {
             (typeof b.text === 'string' && b.text.trim())
             || (b.kind === 'stat' && typeof b.value === 'string' && b.value.trim())
             || (b.graphic && typeof b.graphic.kind === 'string')
+            || (Array.isArray(b.generatedArtwork) && b.generatedArtwork.length > 0)
+            || (Array.isArray(b.generated3D?.objects) && b.generated3D.objects.length > 0)
         ));
         const openingBeats = planBeats.filter(b => b.kind !== 'cta' && b.kind !== 'outro').filter(usable);
         // Fall back to the flat title/points shape for a plan that has no
@@ -1759,6 +1761,8 @@ export function polishShort(built, profile, opts = {}) {
                 ...(moment.placement ? { placement: moment.placement } : {}),
                 ...(moment.spatial ? { spatial: moment.spatial } : {}),
                 ...(moment.vector ? { vector: moment.vector } : {}),
+                ...(Array.isArray(moment.generatedArtwork) ? { generatedArtwork: moment.generatedArtwork } : {}),
+                ...(moment.generated3D ? { generated3D: moment.generated3D } : {}),
                 ...(moment.motionPath ? { motionPath: moment.motionPath } : {}),
                 ...(moment.runs ? { runs: moment.runs } : {}),
                 ...(moment.palette ? { palette: moment.palette } : {}),
@@ -1811,6 +1815,10 @@ export function polishShort(built, profile, opts = {}) {
         for (const moment of opts.scenePlan.timedMoments) {
             const at = Number(moment?.start);
             if (!Number.isFinite(at) || at < hookSpan + 0.4 || at >= duration - 0.8) continue;
+            // A transcript-authored scene already explains this moment; do not
+            // stack a second heuristic icon over the original composition.
+            if ((Array.isArray(moment.generatedArtwork) && moment.generatedArtwork.length)
+                || (Array.isArray(moment.generated3D?.objects) && moment.generated3D.objects.length)) continue;
             const icon = iconFromText(moment.text);
             if (!icon || picks.some(item => item.icon === icon || Math.abs(item.start - at) < 5)) continue;
             if (!VECTOR_ILLUSTRATIONS.some(item => item.icon === icon && item.treatment === treatment)) continue;

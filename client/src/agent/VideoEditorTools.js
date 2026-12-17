@@ -537,7 +537,7 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: 'design_scene',
-        description: 'Design and place a complete editable motion-graphics sequence from the user brief. Use attached reference media as style guidance only, preserve source footage, adapt composition to the footage, and place the result as editable timeline clips.',
+        description: 'Design and place a complete editable motion-graphics sequence from the user brief. When explicitly requested, create original 2D vector artwork or an original 3D scene from scratch, including animated objects and a cinematic camera move; use the validated scene generator, not stock footage or a fixed template. Use attached reference media as style guidance only, preserve source footage, adapt composition to the footage, and place the result as editable timeline clips.',
         parameters: { type: 'object', properties: { brief: { type: 'string', description: 'What the sequence should communicate and its intended tone.' }, as_compound: { type: 'boolean', description: 'Bundle the designed sequence into one draggable compound clip. Defaults to false; bundled text does not export yet.' } }, required: ['brief'] },
     },
     {

@@ -1276,9 +1276,22 @@ export function drawVectorGraphic(ctx, shape = {}) {
             drawArrow(ctx, x, cy, x + w, cy, shape);
             break;
 
-        case 'path':
-            drawSvgPath(ctx, pathCommands);
+        case 'path': {
+            const viewBox = Array.isArray(shape.pathViewBox) ? shape.pathViewBox : null;
+            // [minX, minY, width, height], as in SVG.
+            const [viewX, viewY, viewBoxW, viewBoxH] = (viewBox || []).map(Number);
+            if (viewBoxW > 0 && viewBoxH > 0 && w > 0 && h > 0) {
+                ctx.save();
+                ctx.translate(x, y);
+                ctx.scale(w / viewBoxW, h / viewBoxH);
+                ctx.translate(-(viewX || 0), -(viewY || 0));
+                drawSvgPath(ctx, pathCommands);
+                ctx.restore();
+            } else {
+                drawSvgPath(ctx, pathCommands);
+            }
             break;
+        }
 
         case 'rect':
         default:

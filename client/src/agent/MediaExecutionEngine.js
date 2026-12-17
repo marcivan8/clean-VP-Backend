@@ -1695,6 +1695,69 @@ export class MediaExecutionEngine {
 
                 let cuts = [];
                 const videoClips = (st.tracks || []).filter(t => t.type === 'video').flatMap(t => t.clips || []);
+                const autoStyle = String(st.editingStyle || 'talking_head');
+                // Eligible Auto styles can replace the fixed storyboard with a
+                // transcript-anchored scene plan when the planner actually
+                // authors original vector/3D moments. Interview and Podcast
+                // never enter this path; the server enforces the same gate.
+                if (!args.dryRun && ['vlog', 'talking_head', 'reel'].includes(autoStyle)) {
+                    const timelineEnd = Math.max(Number(st.duration) || 0,
+                        ...videoClips.map(clip => (Number(clip.start) || 0) + (Number(clip.duration) || 0)));
+                    const timelineWords = words.slice(0, 800).map(word => ({
+                        word: String(word.word ?? word.text ?? '').slice(0, 80),
+                        start: Number(word.start), end: Number(word.end),
+                    })).filter(word => word.word && Number.isFinite(word.start) && Number.isFinite(word.end) && word.end >= word.start);
+                    if (timelineWords.length >= 12 && timelineEnd > 0) {
+                        try {
+                            const transcript = timelineWords.map(word => word.word).join(' ').slice(0, 3000);
+                            const generationBrief = `Auto ${autoStyle} visual storyboard. Use original artwork only for a few transcript moments that benefit from an explanatory illustration or 3D scene. Keep other moments clean and style-appropriate.`;
+                            const response = await authFetch('/api/motion/scene-plan', {
+                                method: 'POST',
+                                signal: job?.signal,
+                                body: JSON.stringify({
+                                    brief: generationBrief,
+                                    transcript,
+                                    timelineWords,
+                                    timelineAnchored: true,
+                                    editingStyle: autoStyle,
+                                    autoSelective: true,
+                                    skillGuidance: String(args.skillGuidance || '').slice(0, 4000),
+                                }),
+                            });
+                            const scenePlan = response.ok ? (await response.json().catch(() => ({})))?.plan : null;
+                            const hasOriginalScene = Array.isArray(scenePlan?.beats) && scenePlan.beats.some(beat =>
+                                (Array.isArray(beat.generatedArtwork) && beat.generatedArtwork.length > 0)
+                                || (Array.isArray(beat.generated3D?.objects) && beat.generated3D.objects.length > 0));
+                            if (hasOriginalScene) {
+                                const composed = this._callStore(store, 'designScene', generationBrief, {
+                                    plan: scenePlan,
+                                    start: 0,
+                                    duration: timelineEnd,
+                                    wholeVideo: true,
+                                    timelineAnchored: true,
+                                    asCompound: false,
+                                });
+                                if (composed?.success && Number(composed.clipCount) > 0) {
+                                    const fresh = useTimelineStore.getState();
+                                    const clipIds = (fresh.tracks || []).flatMap(track => track.clips || [])
+                                        .filter(clip => !clipsBefore.has(clip.id)
+                                            && (clip.template?.params?.generated || clip.vector?.generated))
+                                        .map(clip => clip.id);
+                                    const generatedCount = clipIds.length;
+                                    return {
+                                        action,
+                                        success: true,
+                                        message: `Auto placed ${generatedCount} original transcript-grounded vector/3D layer(s) across ${autoStyle} story moments. Interview and Podcast styles remain excluded from automatic graphics.`,
+                                        details: { clipIds, generatedCount, style: autoStyle, source: 'scene-plan' },
+                                    };
+                                }
+                            }
+                        } catch (err) {
+                            if (job?.signal?.aborted) throw err;
+                            console.warn('[storyboard_video] selective scene generation unavailable; using the standard storyboard:', err.message);
+                        }
+                    }
+                }
                 const base = videoClips.slice().sort((a, b) => (Number(a.start) || 0) - (Number(b.start) || 0))[0] || null;
                 if (base) {
                     const sourceUrl = this._clipSourceUrl(st, base);
@@ -2579,9 +2642,15 @@ export class MediaExecutionEngine {
                             if (pp.placed > 0) done.push(`${pp.placed} number pop(s)`);
                         }
                         if (recipe.illustrations) {
-                            const illustrations = tools.placeContextualIllustrations({ max: recipe.illustrations.max });
-                            if (illustrations.placed > 0) done.push(`${illustrations.placed} contextual vector illustration(s)`);
-                            else skipped.push(`illustrations (${illustrations.message})`);
+                            const hasGeneratedScene = (useTimelineStore.getState().tracks || []).some(track =>
+                                (track.clips || []).some(clip => clip.template?.params?.generated || clip.vector?.generated));
+                            if (hasGeneratedScene) {
+                                skipped.push('extra heuristic illustrations (the transcript storyboard already has original generated visuals)');
+                            } else {
+                                const illustrations = tools.placeContextualIllustrations({ max: recipe.illustrations.max });
+                                if (illustrations.placed > 0) done.push(`${illustrations.placed} contextual vector illustration(s)`);
+                                else skipped.push(`illustrations (${illustrations.message})`);
+                            }
                         }
                     } else if (recipe.broll || recipe.numberPops || recipe.illustrations) {
                         skipped.push('b-roll, illustrations and number pops (need captions)');
@@ -2917,6 +2986,8 @@ export class MediaExecutionEngine {
                                 transcript: text,
                                 platform,
                                 tone: 'punchy',
+                                editingStyle: st.editingStyle || (isReel ? 'reel' : null),
+                                autoSelective: ['vlog', 'talking_head', 'reel'].includes(st.editingStyle || (isReel ? 'reel' : '')),
                                 signal: job?.signal,
                             })
                             : Promise.resolve(null),

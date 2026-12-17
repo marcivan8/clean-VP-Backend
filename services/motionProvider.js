@@ -382,7 +382,8 @@ async function executeChatCompletionWithFailover({
                         model: secondaryModel,
                         max_tokens: Number(process.env.MOTION_AI_MAX_TOKENS) > 0
                             ? Number(process.env.MOTION_AI_MAX_TOKENS)
-                            : (/gemini|^o\d|gpt-5/i.test(secondaryModel) ? 2000 : 700),
+                            : Math.max(/gemini|^o\d|gpt-5/i.test(secondaryModel) ? 2000 : 700,
+                                secondaryProvider === 'groq' ? 0 : Number(requestParams.max_tokens) || 0),
                     };
                     if (secondaryProvider !== 'gemini') delete secondaryParams.reasoning_effort;
                     else secondaryParams.reasoning_effort = 'low';
@@ -440,6 +441,7 @@ async function generateScenePlan({
     signal,
     buildPrompt,
     cleanPlan,
+    maxTokens = 0,
 }) {
     const startTime = Date.now();
     const cleanBrief = String(brief || '').trim().slice(0, 600);
@@ -540,7 +542,11 @@ async function generateScenePlan({
             // models that reason by default.
             max_tokens: Number(process.env.MOTION_AI_MAX_TOKENS) > 0
                 ? Number(process.env.MOTION_AI_MAX_TOKENS)
-                : (/gemini|^o\d|gpt-5/i.test(model) ? 2000 : 700),
+                // A caller asking for authored geometry needs a bigger answer.
+                // Groq's free tier counts max_tokens against a small
+                // per-minute budget, so it keeps the small one.
+                : Math.max(/gemini|^o\d|gpt-5/i.test(model) ? 2000 : 700,
+                    effectiveProvider === 'groq' ? 0 : Number(maxTokens) || 0),
         };
         // Scene planning is a constrained JSON drafting job, not deep
         // reasoning. Gemini 3.8 Flash defaults to medium thinking; Google's

@@ -492,6 +492,8 @@ export function planFromBrief(brief, opts = {}) {
                 charAnim: (b?.charAnim && typeof b.charAnim === 'object') ? b.charAnim : null,
                 effects: Array.isArray(b?.effects) ? b.effects : null,
                 nodes: Array.isArray(b?.nodes) ? b.nodes : (Array.isArray(b?.layers) ? b.layers : null),
+                generatedArtwork: Array.isArray(b?.generatedArtwork) ? b.generatedArtwork : null,
+                generated3D: b?.generated3D && typeof b.generated3D === 'object' ? b.generated3D : null,
             });
         }
         rationale.push(`The sequence follows the ${beats.length} beats in the plan.`);
@@ -820,7 +822,88 @@ export function composeSceneFromBrief(brief, opts = {}) {
         }
 
         let innerChildren = [];
-        if (beat.graphic) {
+        if (beat.generatedArtwork?.length || beat.generated3D) {
+            if (beat.generated3D?.objects?.length) {
+                const scene3D = { ...beat.generated3D };
+                const camera = { ...(scene3D.camera || {}) };
+                const move = scene3D.cameraMove || {};
+                const amount = Math.max(0.05, Math.min(0.35, Number(move.intensity) || 0.12));
+                const durationSeconds = Math.max(0.5, duration);
+                const from = {}, to = {};
+                switch (move.kind) {
+                    case 'dolly-out': from.z = Number(camera.z || 8) - amount * 8; to.z = Number(camera.z || 8); break;
+                    case 'orbit-left': from.yaw = Number(camera.yaw || 0) - amount * 55; to.yaw = Number(camera.yaw || 0) + amount * 55; break;
+                    case 'orbit-right': from.yaw = Number(camera.yaw || 0) + amount * 55; to.yaw = Number(camera.yaw || 0) - amount * 55; break;
+                    case 'pan-left': from.x = Number(camera.x || 0) + amount * 2; to.x = Number(camera.x || 0) - amount * 2; break;
+                    case 'pan-right': from.x = Number(camera.x || 0) - amount * 2; to.x = Number(camera.x || 0) + amount * 2; break;
+                    case 'crane-up': from.y = Number(camera.y || 0) - amount * 1.5; to.y = Number(camera.y || 0) + amount * 1.5; break;
+                    case 'crane-down': from.y = Number(camera.y || 0) + amount * 1.5; to.y = Number(camera.y || 0) - amount * 1.5; break;
+                    case 'tilt-up': from.pitch = Number(camera.pitch || 0) + amount * 35; to.pitch = Number(camera.pitch || 0) - amount * 35; break;
+                    case 'tilt-down': from.pitch = Number(camera.pitch || 0) - amount * 35; to.pitch = Number(camera.pitch || 0) + amount * 35; break;
+                    default: from.z = Number(camera.z || 8) + amount * 8; to.z = Number(camera.z || 8) - amount * 8;
+                }
+                camera.animations = [...(Array.isArray(camera.animations) ? camera.animations : []), {
+                    startTime: 0,
+                    duration: durationSeconds,
+                    keyframes: [
+                        { time: 0, properties: from, easing: 'easeInOutSine' },
+                        { time: durationSeconds, properties: to, easing: 'easeInOutSine' },
+                    ],
+                }];
+                scene3D.camera = camera;
+                delete scene3D.cameraMove;
+                innerChildren.push(createNode(NODE_TYPES.SHAPE, {
+                    name: `${beat.kind} · Generated 3D Scene`,
+                    start: 0,
+                    duration,
+                    // Overlay clips draw at 25% of the frame width times
+                    // scale, so a full-frame scene needs scale 4.
+                    transform: { x: 50, y: 50, scale: 4 },
+                    size: { w: frame.w, h: frame.h },
+                    template: { kind: '3d-scene', params: { scene: scene3D, w: frame.w, h: frame.h, generated: true } },
+                    // Composed on its own canvas: moving or shrinking one layer
+                    // into the platform safe area would break the picture.
+                    constraints: { keepInSafeArea: false },
+                    origin: { role: 'generated-3d-scene', beat: beat.kind },
+                }));
+            }
+            for (const [layerIndex, vector] of (beat.generatedArtwork || []).entries()) {
+                // Each layer is authored as a box on a 0..1000 canvas. A vector
+                // clip renders only its own box (preview and export both draw it
+                // at 0,0), so the box's position and size go on the node.
+                const bx = Number(vector.x || 0), by = Number(vector.y || 0);
+                const bw = Number(vector.w || 0), bh = Number(vector.h || 0);
+                if (!(bw > 0 && bh > 0)) continue;
+                const boxW = bw * frame.w / 1000;
+                const boxH = bh * frame.h / 1000;
+                const { effects: layerEffects, ...vectorShape } = vector;
+                innerChildren.push(createNode(NODE_TYPES.SHAPE, {
+                    name: `${beat.kind} · Original Vector ${layerIndex + 1}`,
+                    start: 0,
+                    duration,
+                    transform: { x: (bx + bw / 2) / 10, y: (by + bh / 2) / 10, scale: bw / 250 },
+                    size: { w: boxW, h: boxH },
+                    vector: {
+                        ...vectorShape,
+                        generated: true,
+                        x: 0,
+                        y: 0,
+                        w: boxW,
+                        h: boxH,
+                        // Path commands stay in canvas coordinates.
+                        ...(vectorShape.kind === 'path' ? { pathViewBox: [bx, by, bw, bh] } : {}),
+                    },
+                    ...(Array.isArray(layerEffects) && layerEffects.length ? { effects: layerEffects } : {}),
+                    constraints: { keepInSafeArea: false },
+                    origin: { role: 'generated-vector-art', beat: beat.kind, layer: layerIndex + 1 },
+                }));
+            }
+            if (text) {
+                const titleScene = composeComponentScene(spec.component, preset, params, { frame, safeZone: opts.safeZone, rect: placement.rect });
+                const titleNode = titleScene?.nodes?.[0];
+                if (titleNode?.children?.length) innerChildren.push(...titleNode.children);
+            }
+        } else if (beat.graphic) {
             // A typed template is a complete, editable composition beat. Its
             // own text hierarchy replaces the generic title treatment so we
             // do not stack a second oversized headline over the graphic.
