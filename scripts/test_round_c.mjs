@@ -178,7 +178,7 @@ await check('every layer is added, tuned per platform, and the input is not chan
     const before = JSON.stringify(SHORT);
     const r = SPo.polishShort(SHORT, PP.PLATFORM_PROFILES.tiktok, { words: WORDS, events: [{ eventType: 'REVEAL', timelineTime: 5 }], popOut: true, layers: FULL_LAYERS });
     assert.equal(JSON.stringify(SHORT), before, 'input untouched');
-    assert.deepEqual(r.applied.map(a => a.split(' (')[0]), ['hook title', 'captions', 'camera moves', 'storyboard scenes', 'moment graphics', 'transitions', 'speaker pop-out']);
+    assert.deepEqual(r.applied.map(a => a.split(' (')[0]), ['hook title', 'captions', 'camera moves', 'storyboard scenes', 'moment graphics', 'speaker pop-out']);
     const hookClips = r.tracks.flatMap(t => t.clips).filter(c => String(c.id).startsWith('short-hook-'));
     assert.ok(hookClips.length > 0, 'the hook is present as designed text or graphics');
     assert.ok(hookClips.some(c => c.animations?.some(a => a.presetId === 'composed:slam-in')) && hookClips.some(c => c.animations?.some(a => a.anchor === 'out')));
@@ -200,7 +200,7 @@ await check('every layer is added, tuned per platform, and the input is not chan
     assert.ok(vids.every(c => c.animations?.some(a => a.presetId === 'composed:push-in')));
     assert.ok(vids[0].animations.some(a => a.presetId === 'composed:punch'), 'punch-in on the reveal at 5 s');
     assert.ok(vids.every(c => c.animations.every(a => a.keyframes.every(k => !('opacity' in k.properties)))), 'camera never fades the video');
-    assert.equal(vids[0].transition?.type ? 1 : 0 + (vids[1].transition ? 1 : 0), 1, 'the cut gets a transition, the last clip none');
+    assert.ok(!vids[0].transition && !vids[1].transition, 'no transition is added unless the user asks for one');
     assert.equal(vids[0].layerTarget, 'background');
     assert.equal(vids[0].layerMask.settings.mode, 'dim');
     assert.ok(!vids[1].layerTarget, 'no mask → no pop-out');
@@ -338,7 +338,10 @@ await check('"pro finish" / "add a hook title" reach the command; Reel Auto ends
     // Names the platform explicitly so MediaExecutionEngine's polish_short
     // handler doesn't have to re-derive it from the live editingStyle store
     // value, which can silently default to 'tiktok' (see EditingStyles.js).
-    assert.equal(ES.buildAutopilotSteps('reel', 'edit it', { hasTranscript: true }).at(-1).prompt, 'Pro finish for Instagram Reels');
+    assert.match(ES.buildAutopilotSteps('reel', 'edit it', { hasTranscript: true }).at(-1).prompt, /^Pro finish for Instagram Reels\. ROKA Auto creative direction/);
+    // The brief after "Pro finish" mentions motion graphics and scenes; it must still reach polish_short.
+    const IP = (await import('../client/src/agent/IntentParser.js')).IntentParser;
+    assert.equal((await IP.parse(ES.buildAutopilotSteps('reel', 'edit it', { hasTranscript: true }).at(-1).prompt)).operation, 'polish_short');
 });
 await check('the AI short plan: prompt and clean-up', () => {
     const stub = (rel, exp) => { const p = require.resolve(path.join(ROOT, rel)); require.cache[p] = { id: p, filename: p, loaded: true, exports: exp }; };

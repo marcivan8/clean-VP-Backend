@@ -100,30 +100,30 @@ await check('generic requests and questions', () => {
 });
 await check('playbooks: cuts first, captions after them, levelling after cuts', () => {
     const keys = (id, req = 'edit it', facts = { hasTranscript: true }) => ES.buildAutopilotSteps(id, req, facts).map(s => s.key);
-    // Interview and podcast Auto use clean, restrained treatments instead of
-    // the general motion storyboard; only Interview gets speaker cards.
-    // Reel Pro Finish owns its own scene planner and creative treatment.
-    assert.deepEqual(keys('talking_head'), ['cleanup', 'captions', 'storyboard', 'recipe']);
-    assert.deepEqual(keys('vlog'), ['silences', 'enhance', 'captions', 'storyboard', 'recipe']);
-    assert.deepEqual(keys('podcast'), ['cleanup', 'captions', 'recipe']);
-    assert.deepEqual(keys('interview'), ['cleanup', 'captions', 'recipe']);
+    // ROKA directs the creative pass instead of a fixed recipe. Interview and
+    // podcast skip the creative scene plan and keep the footage clean; only
+    // Interview gets speaker cards. Reel Pro Finish owns its own scene planner.
+    assert.deepEqual(keys('talking_head'), ['cleanup', 'captions', 'creative', 'motion']);
+    assert.deepEqual(keys('vlog'), ['silences', 'enhance', 'captions', 'creative', 'motion']);
+    assert.deepEqual(keys('podcast'), ['cleanup', 'captions', 'motion']);
+    assert.deepEqual(keys('interview'), ['cleanup', 'captions', 'speaker_cards', 'motion']);
     assert.deepEqual(keys('reel'), ['short', 'vertical', 'cleanup', 'finish']);
     assert.deepEqual(keys('reel', 'go', {}), ['transcript', 'short', 'vertical', 'cleanup', 'finish']);
     const referenceSteps = ES.buildAutopilotSteps('reel', 'I want to edit my video just like this reference video', { hasTranscript: true, hasStyleReference: true });
     assert.equal(referenceSteps[0].key, 'short');
-    assert.ok(referenceSteps.at(-1).prompt.includes('attached reference video'));
-    assert.ok(referenceSteps.at(-1).prompt.includes('never add the reference video as footage'));
+    assert.ok(referenceSteps.at(-1).prompt.includes('attached reference only as visual guidance'));
+    assert.ok(/do not repeat a fixed template or style recipe/.test(referenceSteps.at(-1).prompt));
     // A specific request runs ALONE ("animate" used to also run the clean up).
     assert.deepEqual(keys('interview', 'cut the intro'), ['request']);
     assert.deepEqual(keys('talking_head', 'animate it'), ['request']);
     assert.deepEqual(keys('podcast', 'remove the repetitions'), ['request']);
     assert.deepEqual(keys('interview', 'add a logo card at 00:12'), ['request']);
     assert.deepEqual(keys('podcast', 'add a lower third at 00:12'), ['request']);
-    const interviewReference = ES.buildAutopilotSteps('interview', 'edit it like this reference', { hasTranscript: true, hasStyleReference: true }).at(-1).prompt;
+    const interviewReference = ES.buildAutopilotSteps('interview', 'edit it like this reference', { hasTranscript: true, hasStyleReference: true }).map(step => step.prompt).join('\n');
     assert.match(interviewReference, /speaker introduction cards/i);
-    assert.match(interviewReference, /only when the user explicitly names what and where/i);
-    const podcastReference = ES.buildAutopilotSteps('podcast', 'edit it like this reference', { hasTranscript: true, hasStyleReference: true }).at(-1).prompt;
-    assert.match(podcastReference, /do not add speaker cards/i);
+    assert.match(interviewReference, /Do not invent identity details/i);
+    const podcastReference = ES.buildAutopilotSteps('podcast', 'edit it like this reference', { hasTranscript: true, hasStyleReference: true }).map(step => step.prompt).join('\n');
+    assert.ok(!/speaker introduction cards/i.test(podcastReference));
     assert.deepEqual(keys('nope'), []);
     assert.deepEqual(keys('talking_head', 'edit it', { hasTranscript: false, visualOnly: true }), ['montage']);
     assert.deepEqual(keys('reel', 'edit it', { hasTranscript: false, visualOnly: true }), ['montage', 'vertical']);
@@ -353,9 +353,11 @@ await check('runs the playbook in order as ONE undo step and reports skips', asy
         S.getState().addTemplateClip('counter', {}, { start: 2, select: false });
         return { success: true, jobId: 'j2' };
     } });
-    assert.deepEqual(prompts, ['Clean up the video', 'Add captions', 'Storyboard the whole video', 'Apply the punchy style recipe']);
+    assert.equal(prompts.length, 4);
+    assert.deepEqual([prompts[0], prompts[1], prompts[3]], ['Clean up the video', 'Add captions', 'Animate automatically']);
+    assert.match(prompts[2], /^Storyboard the whole video\. ROKA Auto creative direction/);
     assert.equal(r.success, true); assert.equal(r.operation, 'auto_edit');
-    assert.match(r.message, /Talking head/); assert.match(r.message, /style recipe/);
+    assert.match(r.message, /Talking head/); assert.match(r.message, /ROKA creative direction/);
     assert.equal(S.getState().past.length, before + 1);
     assert.equal(S.getState()._historyGroupDepth, 0);
 });
@@ -364,18 +366,19 @@ await check('Reel Auto delegates captions and creative styling to one Pro Finish
     S.getState().setEditingStyle('reel');
     const prompts = [];
     const r = await runAutopilot('edit it', { run: async prompt => { prompts.push(prompt); return { success: true }; } });
-    assert.deepEqual(prompts, [
+    assert.equal(prompts.length, 4);
+    assert.deepEqual(prompts.slice(0, 3), [
         'Extract a short of the strongest moment',
         'Set the aspect ratio to 9:16',
         'Clean up the video',
-        'Pro finish for Instagram Reels',
     ]);
+    assert.match(prompts[3], /^Pro finish for Instagram Reels\. ROKA Auto creative direction/);
     assert.equal(r.success, true);
 });
 await check('a weak Pro Finish composition is surfaced as needs-review, not complete', async () => {
     setTimeline(40, { captions: words });
     S.getState().setEditingStyle('reel');
-    const r = await runAutopilot('edit it', { run: async prompt => prompt === 'Pro finish for Instagram Reels'
+    const r = await runAutopilot('edit it', { run: async prompt => /^Pro finish for Instagram Reels/.test(prompt)
         ? { success: true, details: { visualQuality: {
             status: 'needs_review', bodyScenes: 0, targetBodyScenes: 1,
             reasons: ['No transcript-led story scene was saved.'],
@@ -397,7 +400,7 @@ await check('reference-guided Reel Auto keeps reference media out of the source 
         run: async prompt => { prompts.push(prompt); return { success: true }; },
     });
     assert.equal(r.success, true);
-    assert.ok(prompts.at(-1).includes('reference video'));
+    assert.ok(prompts.at(-1).includes('attached reference only as visual guidance'));
     assert.ok(!prompts.some(prompt => /Create a video from the uploaded video clips/.test(prompt)));
 });
 await check('Auto mode builds from a video in the Media Bin and excludes a brand logo from source footage', async () => {
@@ -422,7 +425,7 @@ await check('no style picked: Talking head, said so; clarifications skipped; a t
     const r = await runAutopilot('go', { run: async (p) => {
         prompts.push(p);
         if (p === 'Add captions') return { success: false, requiresClarification: true, jobId: 'x' };
-        if (p === 'Apply the punchy style recipe') throw new Error('boom');
+        if (p === 'Animate automatically') throw new Error('boom');
         return { success: true };
     } });
     assert.equal(prompts.length, 4);

@@ -116,8 +116,10 @@ export function buildStyleReferencePlan(raw) {
         const shotType = validEnum(item.shotType, new Set(['talking_head', 'broll', 'product', 'screen', 'graphic', 'unknown']));
         const mainShot = String(item.mainShot || '').trim().slice(0, 140);
         const overlay = String(item.overlay || '').trim().slice(0, 140);
-        if (time === null || confidence === null || confidence < 0.4 || (!mainShot && !overlay)) return null;
-        return { time, shotType: shotType || 'unknown', mainShot: mainShot || null, overlay: overlay || null, confidence };
+        const captionText = String(item.captionText || '').trim().slice(0, 120);
+        const overlayText = String(item.overlayText || '').trim().slice(0, 120);
+        if (time === null || confidence === null || confidence < 0.4 || (!mainShot && !overlay && !captionText && !overlayText)) return null;
+        return { time, shotType: shotType || 'unknown', mainShot: mainShot || null, overlay: overlay || null, captionText: captionText || null, overlayText: overlayText || null, confidence };
     }).filter(Boolean) : [];
     const evidenceCount = [motionEnergy, captionTreatment, titleTreatment, graphicsDensity, transitionPacing, visualTone]
         .filter(Boolean).length + (colors.length ? 1 : 0) + (motifs.length ? 1 : 0)
@@ -194,6 +196,7 @@ export function buildStyleReferencePlan(raw) {
         sceneDirections,
         motionCues,
         referenceEditMap,
+        ...(String(raw.referenceAudioSummary || '').trim() ? { referenceAudioSummary: String(raw.referenceAudioSummary).trim().slice(0, 1800) } : {}),
         evidence: {
             mediaKind: raw.mediaKind || 'unknown',
             sampleCount: Number.isFinite(Number(raw.sampleCount)) ? Number(raw.sampleCount) : null,

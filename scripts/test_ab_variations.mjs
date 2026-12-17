@@ -218,8 +218,11 @@ await check('Reel iterations make full-video treatments and never add long-form 
     const videos = await IterationEngine.generateVariations('', 3);
     assert.equal(videos.length, 3);
     assert.ok(videos.every(v => v.mode === 'video' && v.styleId === 'reel'));
-    const effects = videos.map(v => v.snapshot.tracks.find(t => t.id === 'main-video').clips.map(c => c.transition?.type).filter(Boolean));
-    assert.ok(effects.every(list => list.length > 0), 'full-video variants should carry distinct timeline edits');
+    const clipsOf = v => v.snapshot.tracks.find(t => t.id === 'main-video').clips;
+    // Variants differ in pace (clip speed); none adds an unrequested transition.
+    assert.ok(videos.every(v => clipsOf(v).every(c => !c.transition)), 'no transition is added unless the user asks for one');
+    const paces = new Set(videos.map(v => clipsOf(v).map(c => c.speed).join(',')));
+    assert.ok(paces.size > 1, 'full-video variants should carry distinct timeline edits');
     assert.ok(videos.every(v => !v.snapshot.tracks.some(t => (t.clips || []).some(c => String(c.id).startsWith('iteration-hook-')))));
     assert.deepEqual(useTimelineStore.getState().tracks, originalTracks, 'video variation generation should preserve the source timeline');
 });

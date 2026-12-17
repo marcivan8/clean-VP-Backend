@@ -226,7 +226,7 @@ function normalizeVisualStyleProfile(raw, { mediaKind, frames, duration }) {
         && item.endSec !== undefined && item.endSec >= item.startSec
         && item.confidence >= 0.55);
     return {
-        profileVersion: 5,
+        profileVersion: 6,
         mediaKind,
         confidence,
         sampleCount: sampleTimes.length,
@@ -251,8 +251,10 @@ function normalizeVisualStyleProfile(raw, { mediaKind, frames, duration }) {
                 ? item.shotType : 'unknown';
             const mainShot = String(item.mainShot || '').trim().slice(0, 140);
             const overlay = String(item.overlay || '').trim().slice(0, 140);
-            if (time === null || confidence < 0.4 || (!mainShot && !overlay)) return null;
-            return { time, shotType, mainShot: mainShot || null, overlay: overlay || null, confidence };
+            const captionText = String(item.captionText || '').trim().slice(0, 120);
+            const overlayText = String(item.overlayText || '').trim().slice(0, 120);
+            if (time === null || confidence < 0.4 || (!mainShot && !overlay && !captionText && !overlayText)) return null;
+            return { time, shotType, mainShot: mainShot || null, overlay: overlay || null, captionText: captionText || null, overlayText: overlayText || null, confidence };
         }).filter(Boolean),
         sceneDirections,
         motionCues,
@@ -556,7 +558,9 @@ Also return "visualStyleProfile" describing only the visible editing/design gram
     "time": <sample timestamp in seconds from its label>,
     "shotType": "talking_head|broll|product|screen|graphic|unknown",
     "mainShot": "brief factual description of the visible main full-frame shot, or empty if absent",
-    "overlay": "brief factual description of visible overlay text/graphic/cutaway, or empty if absent",
+    "overlay": "brief factual description of visible overlay graphic/cutaway, or empty if absent",
+    "captionText": "exact short visible spoken caption/subtitle when clearly legible, or empty",
+    "overlayText": "exact short visible title/label in a separate graphic, or empty",
     "confidence": 0-1
   }],
   "motionEnergy": "low|medium|high|unknown",
@@ -610,8 +614,8 @@ Also return "visualStyleProfile" describing only the visible editing/design gram
     "confidence": 0-1
   }]
 }
-For referenceEditMap, return one entry for each labeled sample in chronological order. Describe only what is visible at that sampled instant: separate the primary full-frame shot from any overlaid text, graphic, picture-in-picture, or cutaway. Use an empty string when a layer is not visible; do not infer continuity between samples or invent exact cut boundaries. This map is approximate sample evidence, not a frame-accurate edit decision list. For captionTreatment, use these visual definitions: "boxed" means caption words sit on a visible solid or translucent filled panel; "clean" means plain text without a panel; "word_highlight" means one spoken word is singled out with a distinct color or shape; "bold" means consistently heavy caption text without a panel; "kinetic" means the words visibly change position or scale. Choose the treatment repeated most consistently across the sampled frames. A one-off title card is not the caption treatment. If the frames do not show enough captions, use "unknown". For titleTreatment, use "editorial_serif" when the reference repeatedly uses a high-contrast serif display face for its main titles, even if captions use sans-serif; reserve "minimal" for restrained sans-serif titles.
-For fontFamily choose only from: Inter, Anton, Montserrat, Poppins, DM Sans, Playfair Display, Cormorant Garamond, Rajdhani, JetBrains Mono, Oswald, Bebas Neue. Describe the closest visual match, not a claimed exact font identification. Measure x/y as the text block's center in frame percentages (origin top-left); use null when it is not visible. Color values must be sampled visually and may be null. referenceEditMap, sceneDirections, and motionCues must correspond to labeled samples; sceneDirections may contain at most 25 entries. motionCues should summarize at most 12 recurring or clearly changing elements across adjacent labeled samples; use the first/last observed sample times, not invented precision. For from/to, report only a visible position/scale change, otherwise null. Infer animation type only when the sampled sequence supports it; a still alone is not proof. transitionAfter may only name a transition when adjacent samples show evidence; otherwise use unknown. Keep low-confidence items out. Do not infer story content or transcribe text. Motifs may describe visible patterns such as social proof metrics, comment or DM cards, product or document cards, archive-photo layouts, split-screen comparisons, large two-tone headlines, speaker cutouts, or phone frames. Do not claim to see sound effects from still frames.` : ''}
+For referenceEditMap, return one entry for each labeled sample in chronological order. Describe only what is visible at that sampled instant: separate the primary full-frame shot, overlay graphic/cutaway, spoken caption text, and non-caption overlay text. Transcribe visible text only when clearly legible; never infer missing words. Use an empty string when a layer is not visible; do not infer continuity between samples or invent exact cut boundaries. This map is approximate sample evidence, not a frame-accurate edit decision list. For captionTreatment, use these visual definitions: "boxed" means caption words sit on a visible solid or translucent filled panel; "clean" means plain text without a panel; "word_highlight" means one spoken word is singled out with a distinct color or shape; "bold" means consistently heavy caption text without a panel; "kinetic" means the words visibly change position or scale. Choose the treatment repeated most consistently across the sampled frames. A one-off title card is not the caption treatment. If the frames do not show enough captions, use "unknown". For titleTreatment, use "editorial_serif" when the reference repeatedly uses a high-contrast serif display face for its main titles, even if captions use sans-serif; reserve "minimal" for restrained sans-serif titles.
+For fontFamily choose only from: Inter, Anton, Montserrat, Poppins, DM Sans, Playfair Display, Cormorant Garamond, Rajdhani, JetBrains Mono, Oswald, Bebas Neue. Describe the closest visual match, not a claimed exact font identification. Measure x/y as the text block's center in frame percentages (origin top-left); use null when it is not visible. Color values must be sampled visually and may be null. referenceEditMap, sceneDirections, and motionCues must correspond to labeled samples; sceneDirections may contain at most 25 entries. motionCues should summarize at most 12 recurring or clearly changing elements across adjacent labeled samples; use the first/last observed sample times, not invented precision. For from/to, report only a visible position/scale change, otherwise null. Infer animation type only when the sampled sequence supports it; a still alone is not proof. transitionAfter may only name a transition when adjacent samples show evidence; otherwise use unknown. Keep low-confidence items out. Do not infer story content; transcribe only clearly legible text into captionText or overlayText. Motifs may describe visible patterns such as social proof metrics, comment or DM cards, product or document cards, archive-photo layouts, split-screen comparisons, large two-tone headlines, speaker cutouts, or phone frames. Do not claim to see sound effects from still frames.` : ''}
 Return ONLY the JSON object, no explanation.`;
 
             const request = {

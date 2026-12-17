@@ -123,11 +123,15 @@ await check('Auto playbooks: every style gets one style-aware creative pass', ()
     const steps = id => ES.buildAutopilotSteps(id, 'edit it', { hasTranscript: true });
     const engine = read('client/src/agent/MediaExecutionEngine.js');
     assert.ok(steps('reel').some(s => s.key === 'finish'));
-    for (const id of ['vlog', 'talking_head', 'podcast', 'interview']) {
-        assert.ok(steps(id).some(s => s.key === 'recipe'), id);
+    // ROKA directs the creative pass (no fixed recipe); the semantic motion
+    // and sound pass runs after it.
+    for (const id of ['vlog', 'talking_head']) {
+        assert.ok(steps(id).some(s => s.key === 'creative'), id);
     }
-    // The recipe itself owns motion/SFX; a separate Auto animation step
-    // would make the same pass run twice.
+    for (const id of ['vlog', 'talking_head', 'podcast', 'interview']) {
+        assert.ok(steps(id).some(s => s.key === 'motion'), id);
+        assert.ok(!steps(id).some(s => s.key === 'recipe'), id);
+    }
     assert.match(engine, /action: 'animate_automatically'/);
 });
 await check('post-edit Brain refreshes coalesce Auto operation bursts', () => {

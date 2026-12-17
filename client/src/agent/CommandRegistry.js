@@ -525,6 +525,15 @@ export const COMMANDS = [
     },
     {
         // R90 (to-do A7) — style recipes (motion/StyleRecipes.js).
+        id: 'speaker_intro_cards',
+        category: 'text',
+        label: 'Add speaker introduction cards',
+        summary: 'Creates editable lower thirds for interview speakers using verified names and roles.',
+        phrases: ['add editable speaker introduction cards', 'add speaker introduction cards', 'add interview speaker cards', 'add speaker lower thirds'],
+        negative: ['remove', 'clear', 'undo'],
+        destructive: false,
+    },
+    {
         id: 'apply_style_recipe',
         category: 'macro',
         label: 'Apply a style recipe',

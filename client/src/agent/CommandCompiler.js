@@ -1211,6 +1211,7 @@ const COMMAND_REGISTRY = new Map([
     ['place_contextual_illustrations', { compiler: compileAtomicStore('place_contextual_illustrations', 'Place contextual animated vector illustrations') }],
     ['sync_cutaways',             { compiler: compileAtomicStore('sync_cutaways', 'Place cutaways and number pops on the words') }],
     ['extract_short',             { compiler: compileAtomicStore('extract_short', 'Keep the strongest moment as a short') }],
+    ['speaker_intro_cards',       { compiler: compileAtomicStore('speaker_intro_cards', 'Add editable speaker introduction cards') }],
     ['apply_style_recipe',        { compiler: compileAtomicStore('apply_style_recipe', 'Apply a style recipe') }],
     ['compose_motion',            { compiler: compileAtomicStore('compose_motion', 'Write custom motion') }],
     ['apply_motion_expression',   { compiler: compileAtomicStore('apply_motion_expression', 'Apply an After Effects motion expression') }],

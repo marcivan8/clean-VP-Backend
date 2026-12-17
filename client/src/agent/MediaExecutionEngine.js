@@ -40,8 +40,7 @@ import { EventBus, EVENT_TYPES } from './EventBus.js';
 // groupWordsIntoCaptions below and client/src/motion/CaptionModel.js.
 import { groupWordsIntoSegments, stylePackToClipFields, CAPTION_STYLE_PACKS } from '../motion/CaptionModel.js';
 import { getEditingStyle } from './EditingStyles.js';
-import { STYLE_RECIPES, recipeTransitionForCut, pickTransitionCuts } from '../motion/StyleRecipes.js';
-import { TRANSITION_DEFAULT_DURATION } from '../motion/TransitionFX.js';
+import { STYLE_RECIPES } from '../motion/StyleRecipes.js';
 import { autoEmphasizeCaptions } from '../utils/captionEmphasis.js';
 import { mapTranscriptToTimeline, listMainTrackSources, resolveClipSourcePath } from '../timeline/transcriptMap.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
@@ -96,10 +95,10 @@ async function styleReferenceProfileFor(state, visualProfiles = [], signal) {
     });
     const cached = visualProfiles.find(profile =>
         profile?.isReference && ids.has(String(profile.assetId)) && profile?.visualStyleProfile
-        && Number(profile.visualStyleProfile.profileVersion) >= 5
+        && Number(profile.visualStyleProfile.profileVersion) >= 6
     )?.visualStyleProfile;
     if (cached && reference?.referenceAudioSummary) return attachAudioSummary(cached);
-    const localProfile = reference?.visualStyleProfile?.profileVersion >= 5 ? reference.visualStyleProfile : null;
+    const localProfile = reference?.visualStyleProfile?.profileVersion >= 6 ? reference.visualStyleProfile : null;
     if (localProfile && reference?.referenceAudioSummary) return attachAudioSummary(localProfile);
     if (!reference) return null;
     try {
@@ -1710,7 +1709,7 @@ export class MediaExecutionEngine {
                     if (timelineWords.length >= 12 && timelineEnd > 0) {
                         try {
                             const transcript = timelineWords.map(word => word.word).join(' ').slice(0, 3000);
-                            const generationBrief = `Auto ${autoStyle} visual storyboard. Use original artwork only for a few transcript moments that benefit from an explanatory illustration or 3D scene. Keep other moments clean and style-appropriate.`;
+                            const generationBrief = `ROKA Auto creative direction for ${autoStyle}: inspect the transcript and scenes, then build original motion visuals that clarify the story. Let the story determine which moments need visuals and how they look; do not repeat a fixed template or style recipe.`;
                             const response = await authFetch('/api/motion/scene-plan', {
                                 method: 'POST',
                                 signal: job?.signal,
@@ -1720,7 +1719,7 @@ export class MediaExecutionEngine {
                                     timelineWords,
                                     timelineAnchored: true,
                                     editingStyle: autoStyle,
-                                    autoSelective: true,
+                                    autoCreative: true,
                                     skillGuidance: String(args.skillGuidance || '').slice(0, 4000),
                                 }),
                             });
@@ -1962,6 +1961,8 @@ export class MediaExecutionEngine {
                             transcript,
                             timelineWords: timelineWords.length ? timelineWords : undefined,
                             timelineAnchored: wholeVideo && timelineWords.length > 0,
+                            editingStyle: st.editingStyle || null,
+                            ...(args.autoCreative === true ? { autoCreative: true } : {}),
                             referenceStyle,
                         }),
                     });
@@ -1980,11 +1981,14 @@ export class MediaExecutionEngine {
                     const anchoredBeats = Array.isArray(plan?.beats)
                         ? plan.beats.filter(beat => Number.isFinite(Number(beat.timelineStart)) && Number.isFinite(Number(beat.timelineEnd)))
                         : [];
-                    if (anchoredBeats.length < 2) {
+                    if (anchoredBeats.length < (args.autoCreative === true ? 1 : 2)) {
+                        if (args.autoCreative === true) {
+                            return { action, success: false, message: 'ROKA could not build a transcript-timed creative direction for this edit, so the timeline was left unchanged.' };
+                        }
                         plan = buildTranscriptMotionFallback(timelineWords, referenceStyle);
                         usedAiPlan = false;
                     }
-                    if (!plan || !Array.isArray(plan.beats) || plan.beats.length < 2) {
+                    if (!plan || !Array.isArray(plan.beats) || plan.beats.length < (args.autoCreative === true ? 1 : 2)) {
                         return { action, success: false, message: 'I could not find enough timed speech to build a multi-beat motion sequence, so I left the timeline unchanged.' };
                     }
                 }
@@ -2504,6 +2508,15 @@ export class MediaExecutionEngine {
                 };
             }
 
+            case 'speaker_intro_cards': {
+                const result = await import('./interviewPresentationCards.js').then(({ placeInterviewPresentationCards }) =>
+                    placeInterviewPresentationCards(useTimelineStore));
+                const placed = Number(result?.placed) || 0;
+                return placed > 0
+                    ? { action, success: true, message: `Added ${placed} editable speaker introduction card(s) using verified speaker details.`, details: { placed } }
+                    : { action, success: false, message: `No speaker cards were added: ${result?.skipped || 'verified speaker names and roles were not available.'}` };
+            }
+
             // ── R90 (A7): one-click style recipes ────────────────────────────
             case 'apply_style_recipe': {
                 const recipeBase = STYLE_RECIPES[args.recipeId];
@@ -2531,17 +2544,11 @@ export class MediaExecutionEngine {
                     referenceStyle = buildStyleReferencePlan(rawStyle);
                     referenceAnalysisStatus = referenceStyle ? 'applied' : rawStyle ? 'low_confidence' : 'unavailable';
                     if (referenceStyle) {
-                        const cycle = referenceStyle.transitionTypes.length
-                            ? referenceStyle.transitionTypes
-                            : referenceStyle.transitionPacing === 'fast'
-                                ? ['flash', 'whip-left', 'zoom-punch', 'whip-right']
-                                : referenceStyle.transitionPacing === 'slow' ? ['dip'] : baseRecipe.transitions?.cycle;
                         recipe = {
                             ...baseRecipe,
                             captionPack: referenceStyle.captionPack || baseRecipe.captionPack,
                             rhythmZoom: referenceStyle.motionEnergy === 'low' ? 'subtle'
                                 : referenceStyle.motionEnergy === 'high' ? 'dynamic' : baseRecipe.rhythmZoom,
-                            transitions: cycle ? { ...baseRecipe.transitions, cycle } : baseRecipe.transitions,
                             illustrations: baseRecipe.illustrations
                                 ? { ...baseRecipe.illustrations, max: Math.min(baseRecipe.illustrations.max, referenceStyle.graphicsMax) }
                                 : baseRecipe.illustrations,
@@ -2585,31 +2592,8 @@ export class MediaExecutionEngine {
                         const r = await autoEmphasizeCaptions({ useLLM: true, source: 'assistant' });
                         if (r.updated > 0) done.push(`key words on ${r.updated} caption(s)`);
                     }
-                    // 3. Transitions on the cuts that are scene changes, plus spaced
-                    // jump cuts for punchy recipes (R91: not one on every jump cut).
-                    const live = useTimelineStore.getState();
-                    const base = (live.tracks || []).find(t => t.type === 'video' && (t.clips || []).length > 0);
-                    const picked = base ? pickTransitionCuts(base.clips, recipe) : [];
-                    if (picked.length > 0) {
-                        picked.forEach((clipId, i) => {
-                            const sourceClip = base?.clips?.find(clip => clip.id === clipId);
-                            const cutTime = sourceClip ? (Number(sourceClip.start) || 0) + (Number(sourceClip.duration) || 0) : 0;
-                            const cutProgress = (Number(live.duration) || 0) > 0 ? cutTime / Number(live.duration) : 0;
-                            const transitionCue = (referenceStyle?.motionCues || [])
-                                .filter(cue => cue?.role === 'transition')
-                                .sort((a, b) => {
-                                    const distance = cue => cutProgress < cue.startProgress ? cue.startProgress - cutProgress
-                                        : cutProgress > cue.endProgress ? cutProgress - cue.endProgress : 0;
-                                    return distance(a) - distance(b) || (Number(b.confidence) || 0) - (Number(a.confidence) || 0);
-                                })[0];
-                            const tr = recipeTransitionForCut(recipe, i);
-                            if (tr && transitionCue?.transitionAfter) tr.type = transitionCue.transitionAfter;
-                            if (tr) useTimelineStore.getState().addTransition(clipId, tr.type, tr.duration || TRANSITION_DEFAULT_DURATION[tr.type]);
-                        });
-                        done.push(`transitions on ${picked.length} cut(s)`);
-                    } else if (recipe.transitions) {
-                        skipped.push(base && base.clips.length > 1 ? 'transitions (no scene change to mark)' : 'transitions (only one clip, no cut)');
-                    }
+                    // Transitions are added only by an explicit transition command.
+                    // Applying a visual recipe must not change the edit's cut style.
                     // 4. Zoom rhythm (needs a transcript; reported if it cannot run).
                     if (recipe.rhythmZoom) {
                         try {
@@ -2987,7 +2971,7 @@ export class MediaExecutionEngine {
                                 platform,
                                 tone: 'punchy',
                                 editingStyle: st.editingStyle || (isReel ? 'reel' : null),
-                                autoSelective: ['vlog', 'talking_head', 'reel'].includes(st.editingStyle || (isReel ? 'reel' : '')),
+                                autoCreative: args.autoCreative === true,
                                 signal: job?.signal,
                             })
                             : Promise.resolve(null),
@@ -3039,7 +3023,7 @@ export class MediaExecutionEngine {
                     ? args.layers
                     : (isReel ? reelLayers : undefined);
                 const polished = polishShort({ tracks: sourceTracks, duration: total, aspectRatio: st.aspectRatio },
-                    profile, { words, events, plan, scenePlan, referenceStyleProfile, captionStyle, assets: st.assets || [], layers });
+                    profile, { words, events, plan, scenePlan, referenceStyleProfile, captionStyle, assets: st.assets || [], layers, autoCreative: args.autoCreative === true });
                 // The semantic-motion endpoint returns concrete preset IDs,
                 // but the original Pro Finish path kept only event timestamps
                 // for its local camera planner. Apply the resolved motion
@@ -3203,13 +3187,17 @@ export class MediaExecutionEngine {
                 let sfxMissing = [];
                 const lvl = sfxLevel(useTimelineStore.getState().editingStyle) === 'none' ? 'none' : profile.sfx;
                 if (lvl !== 'none') {
-                    const cues = mergeSfxCues(
-                        collectSfxCues(useTimelineStore.getState().tracks, { level: lvl }),
-                        scenePlan?.sfxCues,
-                    ).filter(cue => lvl !== 'subtle' || cue.kind !== 'impact');
-                    if (cues.length) {
-                        sfxRequested = cues.length;
-                        const r = await this._placeSfxCues(cues, lvl);
+                    const liveForSfx = useTimelineStore.getState();
+                    const cues = args.autoCreative === true
+                        ? await this._fetchSemanticSfxCues(liveForSfx, job?.signal, String(args.skillGuidance || ''))
+                        : mergeSfxCues(
+                            collectSfxCues(liveForSfx.tracks, { level: lvl }),
+                            scenePlan?.sfxCues,
+                        );
+                    const safeCues = cues.filter(cue => lvl !== 'subtle' || cue.kind !== 'impact');
+                    if (safeCues.length) {
+                        sfxRequested = safeCues.length;
+                        const r = await this._placeSfxCues(safeCues, lvl);
                         sfxPlaced = r.placed || 0;
                         sfxMissing = r.missing || [];
                         if (r.placed) sfxNote = `, ${r.placed} sound effect(s)`;

@@ -511,7 +511,7 @@ export class IntentParser {
         const autoMontageStage = /^Build an editable montage from the uploaded (?:video clips only|video and image assets) as the first stage of this request\./i.test(prompt);
         if (autoMontageStage) {
             const latestReference = (useTimelineStore.getState().assets || []).filter(isReferenceAsset).slice(-1)[0] || null;
-            if (latestReference?.id && (!(Number(latestReference.visualStyleProfile?.profileVersion) >= 5) || !latestReference.referenceAudioSummary)) {
+            if (latestReference?.id && (!(Number(latestReference.visualStyleProfile?.profileVersion) >= 6) || !latestReference.referenceAudioSummary)) {
                 try {
                     const analysis = await getReferenceStyleProfile(latestReference.id, signal);
                     if (analysis) {
@@ -780,7 +780,12 @@ export class IntentParser {
     static tryRegistry(prompt) {
         let resolved;
         try {
-            resolved = resolveCommand(prompt);
+            // An explicit leading "Pro finish" names its command. The brief
+            // after it may describe motion graphics or scenes, whose words
+            // belong to other commands' phrases and must not take over.
+            resolved = /^\s*pro finish\b/i.test(String(prompt || ''))
+                ? resolveCommand(String(prompt).split(/[.:]/)[0])
+                : resolveCommand(prompt);
         } catch (err) {
             console.warn('[IntentParser] registry resolve failed:', err.message);
             return null;

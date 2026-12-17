@@ -234,16 +234,6 @@ class IterationEngineClass {
 
             });
 
-            const sequence = (track.clips || []).slice().sort((a, b) => (Number(a.start) || 0) - (Number(b.start) || 0));
-            sequence.slice(0, -1).forEach((clip, index) => {
-                if (pace === 'fast' && index % 2 !== 0) return;
-                const transition = pace === 'fast'
-                    ? { type: 'whip-left', duration: 0.2 }
-                    : pace === 'slow'
-                        ? { type: 'dip', duration: 0.48 }
-                        : { type: 'zoom-punch', duration: 0.28 };
-                clip.transition = transition;
-            });
         });
 
         // FIX: was useEditorStore.setState(...)

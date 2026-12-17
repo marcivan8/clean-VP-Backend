@@ -150,8 +150,8 @@ function mockFetchFor({ vectorHits = true, videoHits = true, photoHits = true } 
     assert.equal(clips[0].volume, 0);
     assert.equal(clips[1].volume, 1);
     assert.equal(r.details.animatedStills, 1);
-    assert.equal(r.details.transitions, 1);
-    ok('uploaded stills and silent event footage become a timed montage with gentle motion and a transition');
+    assert.ok(clips.every(clip => !clip.transition), 'no transition is added unless the user asks for one');
+    ok('uploaded stills and silent event footage become a timed montage with gentle motion and no unrequested transition');
 }
 
 {

@@ -271,7 +271,7 @@ class MediaIntelligencePipeline {
         // Old reference profiles stored only broad labels and cannot direct
         // scene typography/placement/motion. Re-analyse those once with the
         // timestamped, detailed profile schema.
-        let styleProfile = Number(asset.visual_style_profile?.profileVersion) >= 5
+        let styleProfile = Number(asset.visual_style_profile?.profileVersion) >= 6
             ? asset.visual_style_profile
             : null;
         let transcriptText = String(asset.transcript_text || '').trim();

@@ -313,7 +313,7 @@ const EXIT_VERBS = ['fade-out', 'sink-out', 'fly-out', 'shrink-out', 'blur-out',
  * placeholders, so the feature degrades to "structure only" rather than
  * breaking.
  */
-function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, referenceStyle = null, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {}, timelineAnchored = false, autoSelective = false, editingStyle = '' }) {
+function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, referenceStyle = null, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {}, timelineAnchored = false, autoCreative = false, editingStyle = '' }) {
     // R103 — the shortlist retrieved from the knowledge base for THIS brief.
     // Absent (an older caller, or nothing scored) means the block is simply
     // not in the prompt and the model free-forms verbs exactly as before.
@@ -341,9 +341,9 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
     const craftSkill = buildMotionCraftSkill({ brief, transcript, platform, tone });
     const referenceBlock = referenceStyle ? [
         '',
-        'REFERENCE-DERIVED ART DIRECTION (style guidance only; never use the reference as footage or copy its exact artwork, wording, layout, or sequence):',
+        'REFERENCE EDIT MAP (guidance only; never use the reference media as timeline footage):',
         JSON.stringify(referenceStyle),
-        'Translate the measured palette, type character, hierarchy, composition, graphic motifs, and motion cadence into an original sequence for this brief and source footage. Use the profile as a consistent visual system across beats; do not make a generic title card the entire answer. Match motion cues only where the reference profile contains temporal evidence. Preserve negative space for the speaker and keep every beat frame-safe.',
+        'Use each sampled referenceEditMap entry to distinguish the main shot, overlay/cutaway, spoken caption, and separate overlay text. Map each role to the most relevant source footage and its source transcript; keep the main speaker audible/visible under overlays when the reference does. Match the reference composition, layer hierarchy, and sequence rhythm where supported by samples. Captions must reflect source audio, never copied reference dialogue. Match transitions only at sampled boundaries with explicit transition evidence; otherwise leave cuts clean. Keep reference media off the timeline and keep every element frame-safe.',
     ] : [];
 
     const hasStructure = Array.isArray(beats) && beats.length > 0;
@@ -368,9 +368,9 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         'Use the exact parameter names shown in the catalog; * marks a required field. List-like values are comma-separated strings unless the field clearly represents a single title or label. Omit a graphic if you cannot supply its required fields from evidence.',
         ...(transcript ? ['For each intro, point, quote, or stat beat, include "evidence": a short exact, contiguous excerpt copied from the transcript that supports the beat. Never use a paraphrase as evidence. Omit a beat when no transcript phrase supports it. A CTA is allowed only when the brief requests it or the transcript contains an invitation.'] : []),
         'Use the available composition controls when they serve the spoken idea: optional per-beat palette, vector, particles, placement, spatial, camera, cadence, motionPath, effects, runs, or atmosphere. Keep generated geometry bounded and purposeful; never emit code, SVG markup, image URLs, or arbitrary raw nodes.',
-        ...(autoSelective ? [
-            `AUTO SELECTIVE GRAPHIC GENERATION (style: ${editingStyle || 'talking_head'}): use original generatedArtwork or generated3D only when an idea in the transcript is materially clearer as a visual explanation, comparison, process, object, place, or metaphor. Choose at most 2 such moments across this edit; use the existing template catalog for other beats. Ground every depicted subject and label in the transcript or brief, omit anything speculative, and keep the composition coherent with the selected style.`,
-            'Do not generate decorative graphics for ordinary conversational lines. Keep Interview and Podcast footage clean; this automatic generation mode must be disabled for those styles. A direct, explicit user request for a specific graphic is handled separately.',
+        ...(autoCreative ? [
+            `ROKA AUTONOMOUS CREATIVE DIRECTION (style: ${editingStyle || 'talking_head'}): build the visual language from this video's ideas, not from a fixed style recipe or a repeated stock layout. Decide which spoken moments benefit from graphics, how many scenes the story needs, and how each one should look and move. Use original editable generatedArtwork or generated3D when a custom illustration, object, comparison, process, place, or metaphor will clarify the words; use catalog components only when they genuinely fit. Vary composition, palette, typography, per-layer shadow/glow, animation, and camera choreography according to each concept. Do not force a graphic on every line. Ground all factual claims and labels in the transcript or brief, and omit anything speculative.`,
+            'Interview and Podcast automatic visual generation remains disabled. Preserve clean Interview/Podcast footage and their existing speaker-card rules. A direct, explicit user request for a specific graphic is handled separately.',
         ] : [
             'For a direct, explicit request for original artwork or a 3D scene, you may author up to 10 editable vector layers in generatedArtwork, or one generated3D scene of up to 12 primitive/custom mesh objects with a cameraMove.',
         ]),
@@ -430,8 +430,8 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         `Each beat has a "kind", one of: ${BEAT_KINDS.join(', ')}. Typical sequences open with "intro", use "point" for benefits, features or steps, "stat" for one figure worth a callout, "quote" for a testimonial, and close with "cta" when the brief implies a call to action.`,
         'Decide how many beats and which kinds actually fit the brief - do not force a shape it does not ask for.',
         ...(timelineAnchored ? [
-            autoSelective
-                ? 'This is a full-edit Auto visual pass. Plan 3–6 short, distinct beats across the source video, not one long title or one continuous overlay. Select only the moments worth illustrating; a clean stretch with no graphic is better than filler.'
+            autoCreative
+                ? 'This is a full-edit ROKA creative direction pass. Let the story determine the number, pacing, and form of beats. Plan only moments that benefit from a visual, up to the scene-plan capacity; a clean stretch with no graphic is better than filler.'
                 : 'This is a full-edit motion pass. Plan 4–8 short, distinct graphics beats across the source video, not one long title or one continuous overlay.',
             'Use 2–7 word on-screen phrases grounded in the transcript. Give each beat a short exact evidence excerpt. Keep the evidence excerpts in spoken order so each graphic can be timed to the words that support it.',
             'Build a considered visual progression: opening hook, a few varied explanatory/emphasis compositions where the dialogue supports them, and a restrained close. Vary composition and motion purposefully while preserving one coherent art direction. Do not invent a CTA or factual claims.',
@@ -1225,7 +1225,7 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
     // Rate limiter: mounted under aiLimiter in index.js (LLM call).
     const { brief, transcript, beats, tone, platform, timeoutMs: requestedTimeoutMs } = req.body || {};
     const editingStyle = sanitizeEditingStyle(req.body?.editingStyle);
-    const autoSelective = req.body?.autoSelective === true && ['vlog', 'talking_head', 'reel'].includes(editingStyle);
+    const autoCreative = req.body?.autoCreative === true && ['vlog', 'talking_head', 'reel'].includes(editingStyle);
     const skillGuidance = String(req.body?.skillGuidance || '').trim().slice(0, 4000);
     const cleanBrief = String(brief || '').trim().slice(0, 600);
     if (!cleanBrief) return res.status(400).json({ error: 'brief is required' });
@@ -1292,6 +1292,18 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
         titleStyle: cleanTextStyle(rawReferenceStyle.titleStyle),
         captionStyle: cleanTextStyle(rawReferenceStyle.captionStyle),
         motifs: (Array.isArray(rawReferenceStyle.motifs) ? rawReferenceStyle.motifs : []).map(value => String(value || '').trim().slice(0, 60)).filter(Boolean).slice(0, 4),
+        referenceAudioSummary: String(rawReferenceStyle.referenceAudioSummary || '').trim().slice(0, 1800),
+        referenceEditMap: (Array.isArray(rawReferenceStyle.referenceEditMap) ? rawReferenceStyle.referenceEditMap : [])
+            .slice(0, 25).map(item => ({
+                time: Number.isFinite(Number(item?.time)) ? Math.max(0, Math.min(24 * 60 * 60, Number(item.time))) : null,
+                shotType: ['talking_head', 'broll', 'product', 'screen', 'graphic', 'unknown'].includes(item?.shotType) ? item.shotType : 'unknown',
+                mainShot: String(item?.mainShot || '').trim().slice(0, 140),
+                overlay: String(item?.overlay || '').trim().slice(0, 140),
+                captionText: String(item?.captionText || '').trim().slice(0, 120),
+                overlayText: String(item?.overlayText || '').trim().slice(0, 120),
+                confidence: Math.max(0, Math.min(1, Number(item?.confidence) || 0)),
+            })).filter(item => item.time !== null && item.confidence >= 0.4
+                && (item.mainShot || item.overlay || item.captionText || item.overlayText)),
         sceneDirections: (Array.isArray(rawReferenceStyle.sceneDirections) ? rawReferenceStyle.sceneDirections : [])
             .slice(0, 12).map(cleanSceneDirection).filter(direction => direction.confidence >= 0.45),
         motionCues: (Array.isArray(rawReferenceStyle.motionCues) ? rawReferenceStyle.motionCues : []).slice(0, 8).map(cue => ({
@@ -1393,8 +1405,8 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
             timeoutMs: sceneTimeoutMs,
             // Original artwork and 3D meshes are long answers; at the default
             // budget the JSON is cut off and the whole plan is lost.
-            maxTokens: 3500,
-            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, referenceStyle: cleanReferenceStyle, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, useVibedStandards: true, timelineAnchored, autoSelective, editingStyle }),
+            maxTokens: autoCreative ? 6000 : 3500,
+            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, referenceStyle: cleanReferenceStyle, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, useVibedStandards: true, timelineAnchored, autoCreative, editingStyle }),
             cleanPlan: (raw) => cleanScenePlan(raw, visualCatalog, cleanTranscript, graphicCatalog, templateDefaults, `${cleanTranscript}\n${cleanBrief}`, timelineWords),
         });
         return res.json({

@@ -1103,16 +1103,16 @@ export function polishShort(built, profile, opts = {}) {
     const sourceAccent = sourcePalette.find(color => /^#[\da-f]{6}$/i.test(String(color || '')));
     const look = {
         ...baseLook,
-        ...(opts.scenePlan?.tone === 'editorial' ? { recipe: 'explainer' }
+        ...(!opts.autoCreative ? (opts.scenePlan?.tone === 'editorial' ? { recipe: 'explainer' }
             : opts.scenePlan?.tone === 'warm' ? { recipe: 'travel' }
-                : opts.scenePlan?.tone === 'technology' ? { recipe: 'punchy' } : {}),
+                : opts.scenePlan?.tone === 'technology' ? { recipe: 'punchy' } : {}) : {}),
         ...(sourceAccent ? { accent: sourceAccent } : {}),
         ...(opts.scenePlan?.tone === 'warm' ? { accent: sourceAccent || '#D88A5B' }
             : opts.scenePlan?.tone === 'technology' ? { accent: sourceAccent || '#4F7FE8' }
                 : opts.scenePlan?.tone === 'editorial' ? { accent: sourceAccent || '#536B8E' }
                     : opts.scenePlan?.tone === 'premium' ? { accent: sourceAccent || '#A9895B' } : {}),
         ...(referenceStyle ? {
-        ...(referenceStyle.recipe ? { recipe: referenceStyle.recipe } : {}),
+        ...(!opts.autoCreative && referenceStyle.recipe ? { recipe: referenceStyle.recipe } : {}),
         ...(referenceStyle.titleComponent ? { titleComponent: referenceStyle.titleComponent } : {}),
         ...(referenceStyle.titlePreset ? { titlePreset: referenceStyle.titlePreset } : {}),
         ...(referenceStyle.accent ? { accent: referenceStyle.accent } : {}),
@@ -1126,6 +1126,9 @@ export function polishShort(built, profile, opts = {}) {
     // reference video: it is the one look the user asked for by name.
     const brand = opts.brand ? normalizeBrand(opts.brand) : null;
     if (brand) Object.assign(look, { accent: brand.accent, titleColor: brand.text, titleFont: brand.display });
+    // Auto-generated scenes own their visual direction. A platform or tone
+    // recipe must not quietly choose their palette of graphic templates.
+    if (opts.autoCreative) look.recipe = null;
     look.cameraEnergy = Math.max(0.2, Math.min(0.9,
         baseLook.cameraEnergy * (referenceStyle?.motionScale || 1) * approvedCameraEnergy));
     // ── R158 — which layers a short gets by default ──────────────────────────
@@ -1160,6 +1163,12 @@ export function polishShort(built, profile, opts = {}) {
         popOut: !!opts.popOut,
         ...(opts.layers || {}),
     };
+    // If ROKA could not return a directed scene plan, keep the core short
+    // finish (captions and camera) but do not silently substitute the old
+    // fixed title, callout, illustration, or transition recipes.
+    if (opts.autoCreative && (!opts.scenePlan || opts.scenePlan.source === 'local-fallback')) {
+        Object.assign(want, { title: false, cta: false, numbers: false, graphics: false, cuts: false });
+    }
     const tracks = (built?.tracks || []).map(t => ({ ...t, clips: (t.clips || []).map(c => ({ ...c })) }));
     const duration = Math.max(0.5, Number(built?.duration) || 0);
     const frame = resolveFrame(built?.aspectRatio || '9:16');
@@ -1678,7 +1687,7 @@ export function polishShort(built, profile, opts = {}) {
     // hook title was the ONLY place the designed scene engine showed up in a
     // short; Marc asked for the engine to carry the whole short, not just
     // its opening couple of seconds.
-    if (want.numbers && !storyboardFitted) {
+    if (want.numbers && !storyboardFitted && !opts.autoCreative) {
         const hookEnd = want.title ? hookSpan : 0;
         const nums = spokenNumbers(words).filter(n => n.t > 0.3 && n.t < duration - 1);
         let momentTextN = 0, momentGfxN = 0, momentsCount = 0;
@@ -1845,8 +1854,8 @@ export function polishShort(built, profile, opts = {}) {
         }
     }
 
-    // 5. Transitions on real cuts (major scene/topic shifts and B-roll cutaways only; dialogue jump-cuts stay clean)
-    if (want.cuts) {
+    // Transitions are user-directed. A style or cleanup recipe must not add them implicitly.
+    if (want.cuts && opts.transitionsRequested === true) {
         const recipe = STYLE_RECIPES[look.recipe];
         const base = tracks.find(t => t.type === 'video' && t.clips.length > 1);
         if (recipe && base) {

@@ -94,6 +94,7 @@ export const CAPABILITIES = Object.freeze({
     split_by_speaker:    { requires: [R.CLIPS, R.DIARIZATION] },
     edit_multicam_interview: { requires: [R.CLIPS, R.TRANSCRIPT], prefers: [R.DIARIZATION] },
     extract_short:       { requires: [R.CLIPS, R.TRANSCRIPT] },
+    speaker_intro_cards: { requires: [R.CLIPS, R.TRANSCRIPT] },
     repurpose_shorts:    { requires: [R.CLIPS, R.TRANSCRIPT] },
     sync_cutaways:       { requires: [R.CLIPS, R.TRANSCRIPT], prefers: [R.ASSETS, R.SCENE_ANALYSIS] },
 

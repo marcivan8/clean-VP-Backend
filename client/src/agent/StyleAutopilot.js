@@ -20,8 +20,8 @@ import { authFetch } from '../utils/authFetch.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 
 const STEP_LABEL = {
-    captions: 'captions', transcript: 'transcript', short: 'best moment kept', vertical: 'vertical 9:16', request: 'your request', montage: 'visual montage', storyboard: 'motion storyboard',
-    silences: 'silences removed', fillers: 'filler words removed', audio: 'audio levelled', recipe: 'style recipe',
+    captions: 'captions', transcript: 'transcript', short: 'best moment kept', vertical: 'vertical 9:16', request: 'your request', montage: 'visual montage', storyboard: 'motion storyboard', creative: 'ROKA creative direction', speaker_cards: 'speaker introduction cards', motion: 'semantic motion and sound',
+    silences: 'silences removed', fillers: 'filler words removed', audio: 'audio levelled',
     multicam: 'virtual camera angles',
     broll: 'b-roll placed',
     // Steps the policy adds because the playbook needed them first.
@@ -69,8 +69,7 @@ export async function runAutopilot(request, opts = {}) {
     const chosen = opts.styleId || inferEditingStyle(request) || store.editingStyle;
     const styleId = getEditingStyle(chosen) ? chosen : 'talking_head';
     if (chosen && getEditingStyle(chosen) && store.editingStyle !== chosen) {
-        // The style is shared input for ROKA, illustration placement, recipe
-        // effects and the short finisher. Keep them on the same inferred style
+        // The style is shared input for ROKA, scene planning and the short finisher. Keep them on the same inferred style
         // for this project instead of only decorating the prompt text.
         store.setEditingStyle?.(chosen);
     }

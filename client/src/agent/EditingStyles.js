@@ -237,13 +237,8 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
     if (style.id === 'interview' && facts.singleAngleInterview) {
         steps.push({ key: 'multicam', prompt: 'Apply virtual multicam to this interview' });
     }
-    // Captions run after cuts for styles that use a standalone recipe. The
-    // recipe is the one coordinated motion pass for Vlog/Talking Head/
-    // Interview/Podcast; it owns cutaways, illustrations, graphics,
-    // transitions, motion and matching sounds.
-    // Reel Pro Finish owns caption generation/styling and the creative
-    // treatment, so standalone caption and recipe steps would duplicate work
-    // and stack competing designs over the same moments.
+    // Auto keeps the editing stages explicit, then gives the creative pass to
+    // ROKA. It no longer applies a fixed style recipe after captions.
     if (style.id === 'reel') {
         // Names the platform explicitly: MediaExecutionEngine's polish_short
         // handler resolves the platform from the prompt text first and only
@@ -255,26 +250,25 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
         steps.push({
             key: 'finish',
             prompt: facts.hasStyleReference
-                ? 'Pro finish for Instagram Reels. Match the attached reference video’s typography, colors, pacing, captions, graphics, motion, and transitions. Choose relevant b-roll, animated vector illustrations, and SFX for the source content. Use only source footage on the timeline; never add the reference video as footage.'
-                : 'Pro finish for Instagram Reels',
+                ? 'Pro finish for Instagram Reels. ROKA Auto creative direction: inspect the transcript and actual scenes, then build original motion graphics and animations that clarify the story. Choose the composition, vector or 3D artwork, layer styling, and sound effects for each moment; do not repeat a fixed template or style recipe. Preserve source audio and use the attached reference only as visual guidance. Keep the 9:16 format and readable captions.'
+                : 'Pro finish for Instagram Reels. ROKA Auto creative direction: inspect the transcript and actual scenes, then build original motion graphics and animations that clarify the story. Choose the composition, vector or 3D artwork, layer styling, and sound effects for each moment; do not repeat a fixed template or style recipe. Preserve source audio, keep the 9:16 format and readable captions.',
         });
     } else {
         steps.push({ key: 'captions', prompt: 'Add captions' });
-        // Generic Auto used to jump from captions straight to a fixed recipe.
-        // This adds sparse, transcript-grounded visual beats before the
-        // selected style's finishing treatment.
-        // Interview and podcast Auto keep the footage clean. The generic
-        // storyboard adds unrelated highlight boxes, underlines and topic
-        // graphics; Interview's recipe adds speaker introductions separately.
-        if (!['interview', 'podcast'].includes(style.id)) steps.push({ key: 'storyboard', prompt: 'Storyboard the whole video' });
-        steps.push({
-            key: 'recipe',
-            prompt: facts.hasStyleReference
-                ? ['interview', 'podcast'].includes(style.id)
-                    ? `Apply the ${style.id} style recipe. Use the reference for pacing and caption typography. Keep the footage clean; ${style.id === 'interview' ? 'use editable speaker introduction cards' : 'do not add speaker cards'}. Add any other graphic only when the user explicitly names what and where. Use source footage only; never put the reference video on the timeline.`
-                    : `Apply the ${style.recipeId} style recipe. Match the attached reference video’s typography, colors, pacing, captions, graphics, motion, and transitions. Choose relevant b-roll, animated vector illustrations, and SFX for the source content. Use only source footage on the timeline; never add the reference video as footage.`
-                : `Apply the ${style.recipeId} style recipe`,
-        });
+        if (!['interview', 'podcast'].includes(style.id)) {
+            steps.push({
+                key: 'creative',
+                prompt: facts.hasStyleReference
+                    ? 'Storyboard the whole video. ROKA Auto creative direction: inspect the transcript and scenes, then build original motion visuals that clarify the story. Choose the composition, vector or 3D artwork, layer styling, animation, and semantic sound effects for each moment; do not repeat a fixed template or style recipe. Preserve source audio and use the attached reference only as visual guidance.'
+                    : 'Storyboard the whole video. ROKA Auto creative direction: inspect the transcript and scenes, then build original motion visuals that clarify the story. Choose the composition, vector or 3D artwork, layer styling, animation, and semantic sound effects for each moment; do not repeat a fixed template or style recipe. Preserve source audio.',
+            });
+        } else if (style.id === 'interview') {
+            steps.push({ key: 'speaker_cards', prompt: 'Add editable speaker introduction cards for interview speakers with verified names and roles. Do not invent identity details.' });
+        }
+        // The semantic motion pass plans camera movement and sound from this
+        // edit's transcript and scene changes; it is separate from the creative
+        // scene planner so style recipes never supply a fixed SFX/motion pack.
+        if (style.id !== 'reel') steps.push({ key: 'motion', prompt: 'Animate automatically' });
     }
     return steps;
 }

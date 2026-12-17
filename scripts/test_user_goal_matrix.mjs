@@ -138,7 +138,7 @@ await runAutopilot('edit it', {
     onPlan: plan => referencePlan.push(...plan),
     run: async () => ({ success: true, operation: 'mock_edit', commands: [{ action: 'mock' }] }),
 });
-assert.ok(referencePlan.some(step => /never add the reference video as footage/i.test(step.prompt)),
+assert.ok(referencePlan.some(step => /attached reference only as visual guidance/i.test(step.prompt)),
     'reference guidance should reach the creative finishing step without making references source footage');
 
 // Large bins keep every editable asset addressable; references stay segregated.

@@ -183,8 +183,8 @@
       "execution": "This Brain response is advisory only; do not claim Auto ran or report an edit as complete."
     }
   },
-  "commandCount": 73,
-  "registryDeclaredCount": 71,
+  "commandCount": 74,
+  "registryDeclaredCount": 72,
   "supplementCount": 2,
   "commands": [
     {
@@ -1007,6 +1007,28 @@
       "provides": [
         "brandKit"
       ],
+      "inputs": [],
+      "effects": "May update timeline or project state.",
+      "cost": "local",
+      "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
+      "destructive": false,
+      "readOnly": false,
+      "macro": null
+    },
+    {
+      "id": "speaker_intro_cards",
+      "executes": "speaker_intro_cards",
+      "phrase": "Add speaker introduction cards",
+      "category": "text",
+      "registryDeclared": true,
+      "label": "Add speaker introduction cards",
+      "summary": "Creates editable lower thirds for interview speakers using verified names and roles.",
+      "requires": [
+        "clips",
+        "transcript"
+      ],
+      "prefers": [],
+      "provides": [],
       "inputs": [],
       "effects": "May update timeline or project state.",
       "cost": "local",

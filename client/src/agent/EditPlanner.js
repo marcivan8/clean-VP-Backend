@@ -494,8 +494,10 @@ export class EditPlanner {
                 ]);
             }
             case 'polish_short': {
+                const brief = String(intent.originalPrompt || '').slice(0, 600);
+                const autoCreative = /ROKA Auto creative direction/i.test(brief);
                 return this.buildPlan(planId, 'polish_short', [
-                    { step_id: 'step_1', action: 'polish_short', args: { brief: String(intent.originalPrompt || '').slice(0, 300) }, reason: 'Give the short a pro finish for its platform' },
+                    { step_id: 'step_1', action: 'polish_short', args: { brief, ...(autoCreative ? { autoCreative: true } : {}) }, reason: autoCreative ? 'Let ROKA direct the creative finish from the transcript and footage' : 'Give the short a pro finish for its platform' },
                 ]);
             }
             case 'repurpose_shorts': {
@@ -721,11 +723,12 @@ export class EditPlanner {
                 // for previews, where the user is only asking what would be
                 // placed and has not approved any timeline changes.
                 if (!dryRun) {
+                    const autoCreative = /ROKA Auto creative direction/i.test(asked);
                     return this.buildPlan(planId, 'design_scene', [{
                         step_id: 'step_1',
                         action: 'design_scene',
-                        args: { brief: String(intent.originalPrompt || 'Create a contextual motion graphics sequence').trim(), wholeVideo: true, asCompound: false },
-                        reason: 'Design an evidence-led motion sequence and place it across the full edit',
+                        args: { brief: String(intent.originalPrompt || 'Create a contextual motion graphics sequence').trim(), wholeVideo: true, asCompound: false, ...(autoCreative ? { autoCreative: true } : {}) },
+                        reason: autoCreative ? 'Let ROKA build and animate original visuals for the moments that need them' : 'Design an evidence-led motion sequence and place it across the full edit',
                     }]);
                 }
                 return this.buildPlan(planId, 'storyboard_video', [
@@ -745,13 +748,14 @@ export class EditPlanner {
                 // beyond passing the words through intact.
                 const brief = String(intent.originalPrompt || intent.constraints?.brief || '').trim();
                 const wholeVideo = /\b(?:throughout|across (?:the )?(?:whole|entire) (?:video|edit|timeline)|through (?:the )?(?:whole )?video|whole[- ]video|full[- ]edit|entire video|from beginning to end)\b/i.test(brief);
+                const autoCreative = /ROKA Auto creative direction/i.test(brief);
                 return this.buildPlan(planId, 'design_scene', [{
                     step_id: 'step_1', action: 'design_scene',
                     // Not bundled by default: text layers inside a compound clip have no
                     // export source yet, and the server then drops every overlay.
-                    args: { brief, wholeVideo, asCompound: false },
+                    args: { brief, wholeVideo, asCompound: false, ...(autoCreative ? { autoCreative: true } : {}) },
                     reason: wholeVideo
-                        ? 'Design an evidence-led motion sequence across the full edit'
+                        ? autoCreative ? 'Let ROKA build an original transcript-grounded visual direction across the edit' : 'Design an evidence-led motion sequence across the full edit'
                         : 'Design the requested graphics sequence on the timeline',
                 }]);
             }
@@ -843,6 +847,7 @@ export class EditPlanner {
             case 'apply_lut':      return this.planApplyLUT(planId, constraints, intent.originalPrompt);
             case 'clear_lut':      return this.planClearLUT(planId, constraints);
             case 'recommend_luts': return this.planRecommendLUTs(planId, constraints);
+            case 'speaker_intro_cards': return this.planSingleStep(planId, 'speaker_intro_cards', 'Add editable speaker introduction cards for verified interview speakers');
             case 'detect_speakers': return this.planSingleStep(planId, 'detect_speakers', 'Detect who is speaking (no timeline changes)');
             case 'detect_scene':    return this.planSingleStep(planId, 'detect_scene', 'Analyse framing and plan camera angles (no timeline changes)');
             case 'virtual_multicam': return this.planSingleStep(planId, 'virtual_multicam', 'Cut between camera angles that follow whoever is speaking');
