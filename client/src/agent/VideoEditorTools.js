@@ -2479,6 +2479,13 @@ export class VideoEditorTools {
             Number.isFinite(Number(word?.start)) && Number.isFinite(Number(word?.end)) && Number(word.end) > Number(word.start)
         ).length;
 
+        // A transcript too thin to outline is refused BEFORE the model call:
+        // the analysis counts as an AI operation and would be thrown away.
+        const transcriptText = String(transcriptPayload.text).trim();
+        if (!analysis && (timestampedWordCount < 20 || transcriptText.length < 100
+            || transcriptText.split(/\s+/).length < 20)) {
+            return { success: true, skipped: true, chaptersCreated: 0, message: 'Transcript is too short for reliable chapter markers.' };
+        }
         const result = analysis || await ContentAnalyzer.analyze({ signal });
         if (!result?.success || result.localFallback) {
             return { success: true, skipped: true, chaptersCreated: 0, message: 'Story intelligence did not return a grounded chapter outline.' };

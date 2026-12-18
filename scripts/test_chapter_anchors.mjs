@@ -9,7 +9,7 @@ const timeline = (footage, markers) => [{ id: 'v', type: 'video', clips: footage
 const markers = [marker('m1', 0, 20, 0), marker('m2', 20, 20, 20), marker('m3', 40, 20, 40)];
 
 // Untouched timeline: nothing to write.
-assert.deepEqual(planChapterRemap(timeline([clip('x', 0, 60, 0)], markers)), { moves: [], drops: [] });
+assert.deepEqual(planChapterRemap(timeline([clip('x', 0, 60, 0)], markers)), { moves: [], drops: [], renames: [] });
 assert.deepEqual(chapterAnchorAt(timeline([clip('x', 0, 60, 0)], []), 25), { source: 'a', time: 25 });
 
 // 10s cut from the middle of chapter 1: later chapters move 10s earlier.
@@ -30,14 +30,23 @@ plan = planChapterRemap(timeline([clip('x', 0, 30, 0, { speed: 2 })], markers));
 assert.deepEqual(plan.moves.map(m => m.start), [0, 10, 20]);
 
 // Hand-made markers and an empty timeline are left alone.
-assert.deepEqual(planChapterRemap(timeline([clip('x', 0, 5, 0)], [{ id: 'h', type: 'marker', start: 30, duration: 2 }])), { moves: [], drops: [] });
-assert.deepEqual(planChapterRemap(timeline([], markers)), { moves: [], drops: [] });
+assert.deepEqual(planChapterRemap(timeline([clip('x', 0, 5, 0)], [{ id: 'h', type: 'marker', start: 30, duration: 2 }])), { moves: [], drops: [], renames: [] });
+assert.deepEqual(planChapterRemap(timeline([], markers)), { moves: [], drops: [], renames: [] });
 
-// Wiring: the automatic path never asks the model.
+// A dropped chapter renumbers the ones after it.
+const numbered = markers.map((m, i) => ({ ...m, chapterRole: 'chapter', label: `Chapter ${i + 1} — t${i + 1}` }));
+plan = planChapterRemap(timeline([clip('x', 0, 20, 0), clip('y', 20, 20, 40)], numbered));
+assert.deepEqual(plan.renames.map(r => [r.clipId, r.label]), [['m3', 'Chapter 2 — t3']]);
+
+// Wiring: repositioning is arithmetic; the model is only asked for a FIRST
+// outline, in the long-talk styles, when no chapter exists.
 const engine = fs.readFileSync(new URL('../client/src/agent/MediaExecutionEngine.js', import.meta.url), 'utf8');
 assert.match(engine, /planChapterRemap\(currentState\.tracks\)/);
-assert.doesNotMatch(engine, /refreshChapterMarkersFromStory/);
+assert.match(engine, /AUTO_CHAPTER_STYLES = new Set\(\['podcast', 'interview', 'talking_head'\]\)/);
+assert.match(engine, /eligibleStyle && hasTranscript && !hasAnyChapter/);
 const tools = fs.readFileSync(new URL('../client/src/agent/VideoEditorTools.js', import.meta.url), 'utf8');
 assert.match(tools, /payload\.metadata = \{ chapterAnchor: anchor \}/);
+
+assert.match(tools, /if \(!analysis && \(timestampedWordCount < 20[\s\S]{0,300}await ContentAnalyzer\.analyze/);
 
 console.log('ALL CHAPTER ANCHOR CHECKS PASSED');

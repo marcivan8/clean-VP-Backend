@@ -65,12 +65,14 @@ export function planChapterRemap(tracks) {
         .map(clip => ({ trackId: track.id, clip, time: timelineTimeFor(clips, clip.metadata.chapterAnchor) })));
     const moves = [];
     const drops = [];
+    const renames = [];
     // With no footage left there is nothing to measure against.
-    if (!clips.length) return { moves, drops };
+    if (!clips.length) return { moves, drops, renames };
 
     for (const m of markers.filter(m => m.time === null)) drops.push({ trackId: m.trackId, clipId: m.clip.id });
     const placed = markers.filter(m => m.time !== null)
         .sort((a, b) => (a.time - b.time) || (a.clip.metadata.chapterAnchor.time - b.clip.metadata.chapterAnchor.time));
+    const surviving = [];
     placed.forEach((m, i) => {
         const nextTime = i + 1 < placed.length ? placed[i + 1].time : end;
         const duration = nextTime - m.time;
@@ -78,10 +80,19 @@ export function planChapterRemap(tracks) {
             drops.push({ trackId: m.trackId, clipId: m.clip.id });
             return;
         }
+        surviving.push(m);
         if (Math.abs(m.time - (Number(m.clip.start) || 0)) > EPS
             || Math.abs(duration - (Number(m.clip.duration) || 0)) > EPS) {
             moves.push({ trackId: m.trackId, clipId: m.clip.id, start: m.time, duration });
         }
     });
-    return { moves, drops };
+    let chapterNumber = 0;
+    for (const marker of surviving) {
+        if (marker.clip.chapterRole !== 'chapter') continue;
+        chapterNumber++;
+        const oldLabel = String(marker.clip.label || marker.clip.name || '');
+        const nextLabel = oldLabel.replace(/^Chapter\s+\d+\b/i, `Chapter ${chapterNumber}`);
+        if (nextLabel !== oldLabel) renames.push({ trackId: marker.trackId, clipId: marker.clip.id, label: nextLabel });
+    }
+    return { moves, drops, renames };
 }

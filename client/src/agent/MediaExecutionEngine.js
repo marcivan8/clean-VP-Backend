@@ -80,6 +80,18 @@ import { quotaReason } from '../lib/quotaReason.js';
 
 // See _deriveAudioPeaksForClip below.
 const DERIVED_PEAK_DB_FLOOR = -8;
+const AUTO_CHAPTER_STYLES = new Set(['podcast', 'interview', 'talking_head']);
+const AUTO_CHAPTER_RETRY_COOLDOWN_MS = 5 * 60 * 1000;
+const autoChapterAttemptAt = new Map();
+
+function chapterTranscriptKey(state) {
+    const text = (state?.captions || []).map(word => String(word?.word ?? word?.text ?? '').trim())
+        .filter(Boolean).join(' ').toLowerCase().replace(/\s+/g, ' ');
+    if (!text) return '';
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+    return `${state?.projectId || 'project'}:${state?.editingStyle || ''}:${text.length}:${hash >>> 0}`;
+}
 
 // Chapter markers only need repositioning when the main edit changes. Keep
 // this signature limited to editorial video state and exclude markers so a
@@ -532,7 +544,9 @@ export class MediaExecutionEngine {
         job.startTime = Date.now();
         job.setState(EXECUTION_STATES.RUNNING);
 
-        const timelineSignatureBefore = chapterTimelineSignature(useTimelineStore.getState());
+        const initialTimeline = useTimelineStore.getState();
+        const timelineSignatureBefore = chapterTimelineSignature(initialTimeline);
+        const transcriptKeyBefore = chapterTranscriptKey(initialTimeline);
 
         const isMultiStep = Array.isArray(job.commands) && job.commands.length > 1;
         if (isMultiStep) {
@@ -565,7 +579,7 @@ export class MediaExecutionEngine {
             const verified = await this.verifyExecution(job);
 
             if (verified) {
-                const currentState = useTimelineStore.getState();
+                let currentState = useTimelineStore.getState();
                 const timelineChanged = timelineSignatureBefore !== chapterTimelineSignature(currentState);
                 if (timelineChanged) {
                     // Arithmetic only, never a model call: the outline is written
@@ -573,7 +587,7 @@ export class MediaExecutionEngine {
                     // follows its source moment. skipHistory folds the move into
                     // the edit's own undo step.
                     try {
-                        const { moves, drops } = planChapterRemap(currentState.tracks);
+                        const { moves, drops, renames } = planChapterRemap(currentState.tracks);
                         for (const m of moves) {
                             useTimelineStore.getState().updateClip(m.trackId, m.clipId,
                                 { start: m.start, duration: m.duration }, { skipHistory: true });
@@ -581,8 +595,56 @@ export class MediaExecutionEngine {
                         for (const d of drops) {
                             useTimelineStore.getState().removeClip(d.trackId, d.clipId, { skipHistory: true, only: true });
                         }
+                        for (const r of renames || []) {
+                            useTimelineStore.getState().updateClip(r.trackId, r.clipId,
+                                { label: r.label, name: r.label }, { skipHistory: true });
+                        }
                     } catch (error) {
                         console.warn('[MediaExecutionEngine] Chapter marker reposition failed:', error.message);
+                    }
+                }
+
+                // First chapter outline is automatic for podcast, interview
+                // and talking-head edits once a useful transcript is present.
+                // After that, source anchors above keep markers current without
+                // another model call. Retry a failed/insufficient outline only
+                // after the transcript changes or its short cooldown expires.
+                currentState = useTimelineStore.getState();
+                const eligibleStyle = AUTO_CHAPTER_STYLES.has(String(currentState.editingStyle || '').toLowerCase());
+                const hasTranscript = Array.isArray(currentState.captions) && currentState.captions.length > 0;
+                const transcriptChanged = chapterTranscriptKey(currentState) !== transcriptKeyBefore;
+                const hasAnyChapter = (currentState.tracks || []).some(track =>
+                    (track.clips || []).some(clip => clip?.isChapter === true || clip?.type === 'marker')
+                );
+                const shouldCreateChapters = eligibleStyle && hasTranscript && !hasAnyChapter
+                    && (timelineChanged || transcriptChanged);
+                if (shouldCreateChapters) {
+                    const attemptKey = chapterTranscriptKey(currentState);
+                    const lastAttempt = autoChapterAttemptAt.get(attemptKey) || 0;
+                    if (Date.now() - lastAttempt >= AUTO_CHAPTER_RETRY_COOLDOWN_MS) {
+                        autoChapterAttemptAt.set(attemptKey, Date.now());
+                        if (autoChapterAttemptAt.size > 128) {
+                            const oldestKey = autoChapterAttemptAt.keys().next().value;
+                            autoChapterAttemptAt.delete(oldestKey);
+                        }
+                        try {
+                            const { VideoEditorTools } = await import('./VideoEditorTools.js');
+                            const refresh = await new VideoEditorTools().refreshChapterMarkersFromStory({
+                                signal: job.signal,
+                                historyAlreadyGrouped: isMultiStep,
+                            });
+                            const summary = refresh.chaptersCreated
+                                ? `${refresh.chaptersCreated} transcript-grounded chapter marker(s) added automatically.`
+                                : `Automatic chapters skipped: ${refresh.message || 'the story outline was not reliable enough.'}`;
+                            console.log(`[MediaExecutionEngine] ${summary}`);
+                            const lastResult = job.results[job.results.length - 1];
+                            if (lastResult && lastResult.success !== false) {
+                                lastResult.message = `${lastResult.message || 'Edit completed.'} ${summary}`;
+                                lastResult.chapterMarkers = refresh.chaptersCreated || 0;
+                            }
+                        } catch (error) {
+                            console.warn('[MediaExecutionEngine] Automatic chapter creation failed:', error.message);
+                        }
                     }
                 }
                 if (isMultiStep) {

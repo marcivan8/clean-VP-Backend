@@ -1267,6 +1267,7 @@ const useTimelineStore = create(
                 // Map clip-level fields
                 const clipUpdates = {};
                 if (updates.name !== undefined) clipUpdates.name = updates.name;
+                if (updates.label !== undefined) clipUpdates.label = updates.label;
                 if (updates.grading !== undefined) clipUpdates.grading = updates.grading;
                 if (updates.filter !== undefined) clipUpdates.filter = updates.filter;
                 if (updates.filterIntensity !== undefined) clipUpdates.filterIntensity = updates.filterIntensity;
