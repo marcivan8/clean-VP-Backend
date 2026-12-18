@@ -1,5 +1,6 @@
 import useTimelineStore from '../store/useTimelineStore.js';
 import { authFetch } from '../utils/authFetch';
+import { mergeColorGrade, normalizeColorGradeAdjustments } from './colorGradeUtils.js';
 
 /**
  * Validator Agent for Viral Pilot
@@ -210,8 +211,10 @@ export class ValidationService {
             case 'add_transition':
             case 'add_filter':
             case 'add_text':
-            case 'color_grade':
                 return this.validateEffect(plan, state);
+
+            case 'color_grade':
+                return this.validateColorGrade(plan, state, executionResult);
 
             case 'apply_motion_effect_stack':
             case 'storyboard_video':
@@ -673,6 +676,46 @@ export class ValidationService {
             issues: [],
             warnings: [{ message: 'Effect applied (visual verification recommended)' }]
         };
+    }
+
+    validateColorGrade(plan, state, executionResult) {
+        const step = (plan.steps || []).find(item => item.action === 'color_grade');
+        const result = (executionResult?.results || []).find(item => item?.action === 'applyColorGrade');
+        if (!step || result?.success === false) {
+            return { outputs: [], issues: [{ type: ISSUE_TYPES.INTEGRITY_ERROR, message: result?.error || 'Color grade was not applied.' }], warnings: [] };
+        }
+        let expected;
+        try {
+            expected = normalizeColorGradeAdjustments(step.adjustments);
+        } catch (error) {
+            return { outputs: [], issues: [{ type: ISSUE_TYPES.INTEGRITY_ERROR, message: `Color grade plan is invalid: ${error.message}` }], warnings: [] };
+        }
+        const allVideo = (state.tracks || []).flatMap(track => track.type === 'video'
+            ? (track.clips || []).map(clip => ({ track, clip })) : []);
+        let targets = [];
+        if (step.clip_id === '$ALL_CLIPS' || step.clipId === '$ALL_CLIPS') targets = allVideo;
+        else {
+            let id = step.clip_id || step.clipId;
+            if (!id || id === '$first_clip') id = state.activeClipId || result?.clipIds?.[0] || allVideo[0]?.clip?.id;
+            targets = allVideo.filter(({ clip }) => clip.id === id);
+        }
+        const matches = (expectedValue, actualValue) => {
+            if (Array.isArray(expectedValue)) return Array.isArray(actualValue) && expectedValue.length === actualValue.length
+                && expectedValue.every((value, index) => matches(value, actualValue[index]));
+            if (expectedValue && typeof expectedValue === 'object') return !!actualValue && typeof actualValue === 'object'
+                && Object.entries(expectedValue).every(([key, value]) => matches(value, actualValue[key]));
+            if (typeof expectedValue === 'number') return Number.isFinite(Number(actualValue)) && Math.abs(expectedValue - Number(actualValue)) < 0.001;
+            return expectedValue === actualValue;
+        };
+        const persisted = targets.filter(({ clip }) => matches(expected, mergeColorGrade({}, clip.grading || {})));
+        if (!targets.length || persisted.length !== targets.length || result?.success !== true) {
+            return {
+                outputs: [],
+                issues: [{ type: ISSUE_TYPES.INTEGRITY_ERROR, message: `Color grade persistence check failed (${persisted.length}/${targets.length} target clips contain the requested values).` }],
+                warnings: [],
+            };
+        }
+        return { outputs: [{ type: 'color_grade', clipIds: persisted.map(({ clip }) => clip.id), verified: true }], issues: [], warnings: [] };
     }
 
     validateExport(plan, executionResult) {

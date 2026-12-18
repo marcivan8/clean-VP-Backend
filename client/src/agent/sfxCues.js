@@ -35,7 +35,7 @@ export const SFX_QUERIES = Object.freeze({
     soft_swell: 'soft emotional cinematic swell gentle warm ambience',
     ambience: 'natural location ambience sound effect',
 });
-const CUE_KINDS = new Set(Object.keys(SFX_QUERIES));
+const CUE_KINDS = new Set([...Object.keys(SFX_QUERIES), 'custom']);
 
 /** Seconds a cue starts before its visual event (a whoosh leads the cut). */
 const LEAD = { whoosh: 0.18, pop: 0.02, impact: 0.04 };

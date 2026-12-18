@@ -2153,18 +2153,62 @@ export class IntentParser {
 
     static parseColorIntent(prompt, activeClip) {
         const adjustments = {};
-        if (/saturation/.test(prompt)) adjustments.saturation = this.extractPercentage(prompt) || 100;
-        if (/brightness/.test(prompt)) adjustments.brightness = this.extractPercentage(prompt) || 100;
-        if (/contrast/.test(prompt)) adjustments.contrast = this.extractPercentage(prompt) || 100;
-        if (/warm/.test(prompt)) adjustments.temperature = 30;
-        if (/cool/.test(prompt)) adjustments.temperature = -30;
+        const current = activeClip?.grading || {};
+        const pct = key => Number.isFinite(Number(current[key])) ? Number(current[key]) : 100;
+        const signed = key => Number.isFinite(Number(current[key])) ? Number(current[key]) : 0;
+        const absoluteOrDelta = (key, neutral = 100) => {
+            const base = pct(key);
+            const explicit = prompt.match(new RegExp(`\\b(?:to|at|set(?:\\s+it)?\\s+to)\\s*(-?\\d+(?:\\.\\d+)?)\\s*%?`));
+            if (explicit) return Number(explicit[1]);
+            const delta = prompt.match(/\b(?:by|de|decreased? by|increased? by)\s+(\d+(?:\.\d+)?)\s*%?/);
+            if (delta) return base + (/\b(?:decrease|reduce|lower|less|dim|minimise|diminish)\b/.test(prompt) ? -1 : 1) * Number(delta[1]);
+            if (/\b(?:decrease|reduce|lower|less|dim|minimise|diminish)\b/.test(prompt)) return base - 12;
+            if (/\b(?:increase|boost|raise|more|enhance|increase)\b/.test(prompt)) return base + 12;
+            return neutral;
+        };
+        const signedOrDelta = (key, direction) => {
+            const base = signed(key);
+            const explicit = prompt.match(new RegExp(`\\b(?:to|at|set(?:\\s+it)?\\s+to)\\s*(-?\\d+(?:\\.\\d+)?)\\s*%?`));
+            if (explicit) return Number(explicit[1]);
+            const delta = prompt.match(/\b(?:by|de|decreased? by|increased? by)\s+(\d+(?:\.\d+)?)\s*%?/);
+            if (delta) return base + direction * Number(delta[1]);
+            return base + direction * 18;
+        };
+
+        if (/\b(?:saturation|saturat|desaturat)\b/.test(prompt)) adjustments.saturation = absoluteOrDelta('saturation');
+        if (/\b(?:brightness|brighten|darken|exposure)\b/.test(prompt)) {
+            if (/\bexposure\b/.test(prompt)) adjustments.exposure = signedOrDelta('exposure', /\b(?:lower|reduce|decrease|darken)\b/.test(prompt) ? -1 : 1);
+            else adjustments.brightness = absoluteOrDelta('brightness');
+        }
+        if (/\bcontrast\b/.test(prompt)) adjustments.contrast = absoluteOrDelta('contrast');
+        if (/\b(?:warm|warmth|cool|cooler|temperature|temp)\b/.test(prompt)) {
+            adjustments.temperature = signedOrDelta('temperature', /\b(?:cool|cooler|cold|lower|reduce|decrease)\b/.test(prompt) ? -1 : 1);
+        }
+        if (/\b(?:tint|magenta|green cast)\b/.test(prompt)) {
+            adjustments.tint = signedOrDelta('tint', /\b(?:green|less magenta|reduce|decrease|lower)\b/.test(prompt) ? -1 : 1);
+        }
+        if (/\b(?:white balance|neutralize the color|neutralise the colour|remove the color cast|remove the colour cast)\b/.test(prompt)
+            && adjustments.temperature === undefined && adjustments.tint === undefined) {
+            adjustments.temperature = 0;
+            adjustments.tint = 0;
+        }
+        if (/\bhighlights?\b/.test(prompt)) adjustments.highlights = signedOrDelta('highlights', /\b(?:lower|reduce|decrease|pull)\b/.test(prompt) ? -1 : 1);
+        if (/\bshadows?\b/.test(prompt)) adjustments.shadows = signedOrDelta('shadows', /\b(?:lower|reduce|decrease|crush)\b/.test(prompt) ? -1 : 1);
+        if (/\bvibrance\b/.test(prompt)) adjustments.vibrance = signedOrDelta('vibrance', /\b(?:lower|reduce|decrease)\b/.test(prompt) ? -1 : 1);
 
         if (Object.keys(adjustments).length === 0) {
+            const look = prompt.match(/\b(cinematic|vibrant|warm|cool|vintage|film|natural|moody)\b/);
+            if (look) {
+                return this.createIntent(INTENT_TYPES.APPLY_EFFECT, OPERATIONS.COLOR_GRADE, {
+                    targets: activeClip ? [activeClip.id] : [],
+                    constraints: { style: look[1] }
+                });
+            }
             return this.needsClarification('What color adjustments? (e.g., "increase saturation", "add warmth")');
         }
         return this.createIntent(INTENT_TYPES.APPLY_EFFECT, OPERATIONS.COLOR_GRADE, {
             targets: activeClip ? [activeClip.id] : [],
-            constraints: adjustments
+            constraints: { adjustments }
         });
     }
 

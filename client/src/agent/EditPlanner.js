@@ -1230,16 +1230,26 @@ export class EditPlanner {
         ]);
     }
 
-    /**
-     * "color grade", "make it cinematic", "warm it up" → a LUT look from the
-     * LUT library, applied to every video clip. The old step wrote
-     * brightness/contrast/saturation/temperature (all undefined for typed
-     * requests, and `saturation`/`temperature` are keys nothing reads) into
-     * ONE clip's grading, which the export never applies anyway: only the
-     * project LUT reaches the exported video. apply_lut sets per-clip grading
-     * for the preview AND projectLUTId for the export.
-     */
+    /** A detailed grade uses renderer-backed per-clip controls; a look-only
+     * request still searches the curated LUT library instead of inventing a LUT. */
     static planColorGrade(planId, clip, constraints, originalPrompt = '') {
+        const supported = ['brightness', 'contrast', 'saturation', 'saturate', 'hueRotate', 'temperature', 'tint', 'exposure', 'highlights', 'shadows', 'vibrance', 'wheels', 'curves', 'selective'];
+        const supplied = constraints?.adjustments && typeof constraints.adjustments === 'object'
+            ? constraints.adjustments
+            : Object.fromEntries(supported.filter(key => constraints?.[key] !== undefined).map(key => [key, constraints[key]]));
+        if (Object.keys(supplied).length) {
+            const applyToAll = constraints?.target === 'all' || constraints?.applyToAll === true || constraints?.apply_to_all === true;
+            const clipId = applyToAll ? '$ALL_CLIPS' : (constraints?.clipId || constraints?.clip_id || clip?.id || constraints?.targets?.[0] || '$first_clip');
+            return this.buildPlan(planId, 'color_grade', [
+                {
+                    step_id: 'step_1',
+                    action: 'color_grade',
+                    clip_id: clipId,
+                    adjustments: supplied,
+                    reason: `Apply a detailed color grade${applyToAll ? ' to all video clips' : ' to the selected clip'}`,
+                }
+            ]);
+        }
         const query = colorLookQuery(constraints, originalPrompt);
         return this.buildPlan(planId, 'color_grade', [
             {

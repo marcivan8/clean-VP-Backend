@@ -493,6 +493,7 @@ export function planFromBrief(brief, opts = {}) {
                 effects: Array.isArray(b?.effects) ? b.effects : null,
                 nodes: Array.isArray(b?.nodes) ? b.nodes : (Array.isArray(b?.layers) ? b.layers : null),
                 generatedArtwork: Array.isArray(b?.generatedArtwork) ? b.generatedArtwork : null,
+                illustrationGroups: Array.isArray(b?.illustrationGroups) ? b.illustrationGroups : [],
                 generated3D: b?.generated3D && typeof b.generated3D === 'object' ? b.generated3D : null,
             });
         }
@@ -822,6 +823,7 @@ export function composeSceneFromBrief(brief, opts = {}) {
         }
 
         let innerChildren = [];
+        const generatedIllustrationMembers = new Map();
         if (beat.generatedArtwork?.length || beat.generated3D) {
             if (beat.generated3D?.objects?.length) {
                 const scene3D = { ...beat.generated3D };
@@ -876,8 +878,10 @@ export function composeSceneFromBrief(brief, opts = {}) {
                 if (!(bw > 0 && bh > 0)) continue;
                 const boxW = bw * frame.w / 1000;
                 const boxH = bh * frame.h / 1000;
-                const { effects: layerEffects, ...vectorShape } = vector;
-                innerChildren.push(createNode(NODE_TYPES.SHAPE, {
+                const { effects: layerEffects, animations: layerAnimations, motionPath: layerMotionPath,
+                    groupId, id: vectorId, ...vectorShape } = vector;
+                const vectorNode = createNode(NODE_TYPES.SHAPE, {
+                    ...(vectorId ? { id: vectorId } : {}),
                     name: `${beat.kind} · Original Vector ${layerIndex + 1}`,
                     start: 0,
                     duration,
@@ -894,10 +898,36 @@ export function composeSceneFromBrief(brief, opts = {}) {
                         ...(vectorShape.kind === 'path' ? { pathViewBox: [bx, by, bw, bh] } : {}),
                     },
                     ...(Array.isArray(layerEffects) && layerEffects.length ? { effects: layerEffects } : {}),
+                    ...(Array.isArray(layerAnimations) && layerAnimations.length ? { animations: layerAnimations } : {}),
+                    ...(layerMotionPath ? { path: { ...layerMotionPath } } : {}),
                     constraints: { keepInSafeArea: false },
-                    origin: { role: 'generated-vector-art', beat: beat.kind, layer: layerIndex + 1 },
-                }));
+                    origin: { role: 'generated-vector-art', beat: beat.kind, layer: layerIndex + 1, ...(groupId ? { groupId } : {}) },
+                });
+                if (groupId) {
+                    if (!generatedIllustrationMembers.has(groupId)) generatedIllustrationMembers.set(groupId, []);
+                    generatedIllustrationMembers.get(groupId).push(vectorNode);
+                } else {
+                    innerChildren.push(vectorNode);
+                }
             }
+            for (const group of beat.illustrationGroups || []) {
+                const members = generatedIllustrationMembers.get(group.id);
+                if (!members?.length) continue;
+                innerChildren.push(createGroup({
+                    id: `${beat.kind}-${group.id}`,
+                    name: group.name || `${beat.kind} illustration group`,
+                    start: 0,
+                    duration,
+                    ...(Array.isArray(group.animations) && group.animations.length ? { animations: group.animations } : {}),
+                    ...(group.motionPath ? { path: { ...group.motionPath } } : {}),
+                    children: members,
+                    origin: { role: 'generated-vector-assembly', beat: beat.kind, groupId: group.id },
+                }));
+                generatedIllustrationMembers.delete(group.id);
+            }
+            // Layers with a groupId whose group definition was rejected are
+            // retained as ordinary editable vector layers instead of dropped.
+            for (const members of generatedIllustrationMembers.values()) innerChildren.push(...members);
             if (text) {
                 const titleScene = composeComponentScene(spec.component, preset, params, { frame, safeZone: opts.safeZone, rect: placement.rect });
                 const titleNode = titleScene?.nodes?.[0];
@@ -1020,7 +1050,13 @@ export function composeSceneFromBrief(brief, opts = {}) {
 
         // 7. Motion path trajectory (e.g. driving, flight route, moving pointer)
         const path = beat.motionPath || beat.path;
-        if (path && typeof path === 'object' && Array.isArray(path.points)) {
+        // A beat-level path is a legacy whole-composition gesture. When the
+        // beat contains a custom illustration, its parts must opt into travel
+        // through illustrationGroups or their own layer path; otherwise a
+        // Point A label, Point B marker, title, and route line would all ride
+        // along with the moving subject.
+        const hasAuthoredIllustration = Boolean(beat.generatedArtwork?.length || beat.generated3D?.objects?.length);
+        if (path && typeof path === 'object' && Array.isArray(path.points) && !hasAuthoredIllustration) {
             for (const child of innerChildren) {
                 if (!child.path && !child.motionPath) {
                     child.path = { ...path };

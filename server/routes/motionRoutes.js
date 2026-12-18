@@ -20,7 +20,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const { authenticateUser } = require('../../middleware/auth.js');
 const { getAIClient, getAIFor, isAIConfigured, resolveModel, resolveProvider } = require('../../services/AIProvider');
-const { sanitizeEditingStyle, isCalmStyle } = require('../brain/editingStyles');
+const { sanitizeEditingStyle, isCalmStyle, sfxLevel } = require('../brain/editingStyles');
 const { generateScenePlan, generateMotionScript, repairAndParseJSON } = require('../../services/motionProvider.js');
 // R103 — the Motion Design Knowledge Base. Retrieval is deterministic and
 // local (see MotionTechniqueIndex.js on why it is not the asset search engine
@@ -40,6 +40,7 @@ const {
     searchMotionKnowledge,
 } = require('../knowledge/vibedMotionKnowledge.js');
 const { buildMotionCraftSkill, buildMotionCriticSkill } = require('../knowledge/engineCraftSkills.js');
+const { SFX_LIBRARY } = require('../audio-engine/library/starterLibrary.js');
 
 const router = express.Router();
 
@@ -313,7 +314,31 @@ const EXIT_VERBS = ['fade-out', 'sink-out', 'fly-out', 'shrink-out', 'blur-out',
  * placeholders, so the feature degrades to "structure only" rather than
  * breaking.
  */
-function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, referenceStyle = null, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {}, timelineAnchored = false, autoCreative = false, editingStyle = '' }) {
+function sceneSfxCatalogFor(text, level = 'full', limit = 20) {
+    const tokens = [...new Set(String(text || '').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])];
+    const allowed = SFX_LIBRARY.filter(asset => level !== 'none' && (level !== 'subtle' || Number(asset.energyLevel || 0) <= 3));
+    const ranked = allowed.map(asset => {
+        const searchable = [asset.name, asset.displayName, asset.description, asset.category,
+            ...(asset.searchKeywords || []), ...(asset.bestUseCases || []), ...(asset.editingIntents || []),
+            ...(asset.emotionTags || [])].join(' ').toLowerCase();
+        const score = tokens.reduce((sum, token) => sum + (searchable.includes(token) ? (token.length > 5 ? 2 : 1) : 0), 0);
+        return { asset, score };
+    }).sort((a, b) => b.score - a.score || Number(a.asset.energyLevel || 0) - Number(b.asset.energyLevel || 0));
+    return ranked.slice(0, Math.max(0, Math.min(24, limit))).map(({ asset }) => ({
+        key: String(asset.name || '').slice(0, 100),
+        name: String(asset.displayName || asset.name || '').slice(0, 100),
+        description: String(asset.description || '').slice(0, 180),
+        category: String(asset.category || '').slice(0, 40),
+        keywords: (asset.searchKeywords || []).slice(0, 8).map(value => String(value).slice(0, 40)),
+        bestUseCases: (asset.bestUseCases || []).slice(0, 4).map(value => String(value).slice(0, 80)),
+        intents: (asset.editingIntents || []).slice(0, 8),
+        duration: Number(asset.duration) || 0,
+        energy: Number(asset.energyLevel) || 0,
+        recommendedVolume: Number(asset.recommendedVolume) || 0.6,
+    }));
+}
+
+function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, referenceStyle = null, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {}, sfxCatalog = [], timelineAnchored = false, autoCreative = false, editingStyle = '' }) {
     // R103 — the shortlist retrieved from the knowledge base for THIS brief.
     // Absent (an older caller, or nothing scored) means the block is simply
     // not in the prompt and the model free-forms verbs exactly as before.
@@ -368,11 +393,19 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         'Use the exact parameter names shown in the catalog; * marks a required field. List-like values are comma-separated strings unless the field clearly represents a single title or label. Omit a graphic if you cannot supply its required fields from evidence.',
         ...(transcript ? ['For each intro, point, quote, or stat beat, include "evidence": a short exact, contiguous excerpt copied from the transcript that supports the beat. Never use a paraphrase as evidence. Omit a beat when no transcript phrase supports it. A CTA is allowed only when the brief requests it or the transcript contains an invitation.'] : []),
         'Use the available composition controls when they serve the spoken idea: optional per-beat palette, vector, particles, placement, spatial, camera, cadence, motionPath, effects, runs, or atmosphere. Keep generated geometry bounded and purposeful; never emit code, SVG markup, image URLs, or arbitrary raw nodes.',
+        ...(sfxCatalog.length ? ['Sound may be designed with the motion: select at most one exact asset from the supplied SFX catalog for a beat, state its purpose, exact transcript evidence, and whether it should lead the entrance, land on the action, or follow its resolution. Do not add a sound simply because a graphic exists.'] : []),
+        ...(sfxCatalog.length ? [
+            '',
+            'SOUND DESIGN CATALOG (these are the actual SFX assets available in the editor library; choose by meaning and intended use, not by filename alone):',
+            JSON.stringify(sfxCatalog),
+            'A beat may include one optional sfx object: {"asset":"<catalog key>","purpose":"why this sound supports this visual beat","trigger":"before"|"on"|"after","evidence":"exact contiguous transcript words"}. Omit it when sound adds no clear value. Never invent an asset name. Place a whoosh/riser just before a motion/reveal, a click/pop exactly at a small UI/text reveal, and an impact only on a real visual hit; choose Foley/ambience only when the pictured action/setting supports it. Keep dialogue intelligible and avoid repetitive cues. The exact evidence phrase anchors the cue to the timeline.',
+            ...(editingStyle === 'talking_head' ? ['Talking-head sound effects must stay soft; do not choose high-energy impacts.'] : []),
+        ] : []),
         ...(autoCreative ? [
             `ROKA AUTONOMOUS CREATIVE DIRECTION (style: ${editingStyle || 'talking_head'}): build the visual language from this video's ideas, not from a fixed style recipe or a repeated stock layout. Decide which spoken moments benefit from graphics, how many scenes the story needs, and how each one should look and move. Use original editable generatedArtwork or generated3D when a custom illustration, object, comparison, process, place, or metaphor will clarify the words; use catalog components only when they genuinely fit. Vary composition, palette, typography, per-layer shadow/glow, animation, and camera choreography according to each concept. Do not force a graphic on every line. Ground all factual claims and labels in the transcript or brief, and omit anything speculative.`,
             'Interview and Podcast automatic visual generation remains disabled. Preserve clean Interview/Podcast footage and their existing speaker-card rules. A direct, explicit user request for a specific graphic is handled separately.',
         ] : [
-            'For a direct, explicit request for original artwork or a 3D scene, you may author up to 10 editable vector layers in generatedArtwork, or one generated3D scene of up to 12 primitive/custom mesh objects with a cameraMove.',
+            'For original artwork, author up to 18 editable vector layers in generatedArtwork. Group parts that move together with a shared groupId and define that assembly once in illustrationGroups with its own motionPath or keyframes. Keep anchors, endpoint labels, and scenery outside the moving assembly. Give layers independent keyframes for details such as wheel rotation, light pulses, or draw-on reveals. For original 3D artwork, author up to 24 editable objects, with object-level transforms/keyframes, useful materials/lights, and camera keyframes where they improve the explanation.',
         ]),
         'Make adjacent beats visibly distinct while keeping one visual identity. The selected component/preset or typed graphic is executed by the scene composer; never name options outside the catalog.',
         'Composition craft: give each beat one clear focal element; use supporting text or accents only when they add hierarchy or explain the spoken point. Preserve negative space around the speaker and keep text inside platform-safe regions. Use stagger only when multiple layers should arrive in sequence; avoid making every layer move at once.',
@@ -463,12 +496,12 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         '  "placement": "behind_speaker" | "behind_subject" | "front" (use "behind_speaker" to sandwich kinetic text behind the presenter)',
         '  "particles": {"kind": "sparks"|"dust"|"bokeh"|"neon-embers"|"confetti", "count": 20..150, "speed": 0.5..2.5, "color": "#RRGGBB"} for atmospheric particles',
         '  "vector": {"kind": "circular-meter"|"line-graph"|"progress-bar"|"circle-callout"|"arrow"|"bar-chart"|"location-badge"|"timeline-steps"|"process-flow"|"route-line"|"star"|"polygon"} for animated data callouts, geographic routes and accents',
-        '  "generatedArtwork": [{"kind":"path","x":120,"y":160,"w":760,"h":680,"pathData":"M 220 680 C 280 180 720 180 780 680 Z","fill":"#7C3AED","stroke":"#FFFFFF","strokeWidth":8,"motion":{"preset":"draw","duration":0.6},"shadow":{"color":"#000000","blur":12,"offsetX":0,"offsetY":4},"effects":[{"kind":"glow","params":{"color":"#7C3AED","intensity":0.75,"radius":18,"threshold":0.7}}]}] for original editable 2D vector artwork; normalized canvas is 0..1000; each layer may set its own shadow and glow',
-        '  "generated3D": {"camera":{"z":8,"lookAt":{"x":0,"y":0,"z":0}},"cameraMove":{"kind":"orbit-left","intensity":0.12},"ambient":0.3,"lights":[{"type":"point","position":{"x":-3,"y":4,"z":6},"intensity":0.9,"color":"#FFFFFF"}],"objects":[{"type":"mesh","name":"hero","vertices":[{"x":0,"y":1,"z":0},{"x":-1,"y":0,"z":0},{"x":1,"y":0,"z":0}],"faces":[[0,1,2]],"position":{"x":0,"y":0,"z":0},"color":"#7C3AED","autoRotate":{"y":18}}]} for an original editable 3D composition with a real camera move',
+        '  "generatedArtwork": [{"id":"car-body","groupId":"car","kind":"path","x":120,"y":160,"w":760,"h":680,"pathData":"M 220 680 C 280 180 720 180 780 680 Z","fill":"#7C3AED","stroke":"#FFFFFF","strokeWidth":8,"animations":[{"startTime":0,"duration":2.4,"keyframes":[{"time":0,"properties":{"opacity":0,"scale":0.92}},{"time":0.5,"properties":{"opacity":1,"scale":1}}]}],"shadow":{"color":"#000000","blur":12,"offsetX":0,"offsetY":4},"effects":[{"kind":"glow","params":{"color":"#7C3AED","intensity":0.75,"radius":18,"threshold":0.7}}]}], "illustrationGroups": [{"id":"car","name":"Car assembly","motionPath":{"points":[[20,60],[80,40]],"duration":2.4,"easing":"easeInOutCubic"}}] for original editable vector artwork; normalized canvas is 0..1000; use groupIds to animate assemblies together while static landmarks remain separate; individual layers may set their own keyframes, shadow, and glow',
+        '  "generated3D": {"camera":{"z":8,"lookAt":{"x":0,"y":0,"z":0},"animations":[{"startTime":0,"duration":2.4,"keyframes":[{"time":0,"properties":{"yaw":-8}},{"time":2.4,"properties":{"yaw":8}}]}]},"ambient":0.3,"lights":[{"type":"point","position":{"x":-3,"y":4,"z":6},"intensity":0.9,"color":"#FFFFFF"}],"objects":[{"id":"car-body","type":"mesh","name":"car body","vertices":[{"x":0,"y":1,"z":0},{"x":-1,"y":0,"z":0},{"x":1,"y":0,"z":0}],"faces":[[0,1,2]],"position":{"x":0,"y":0,"z":0},"color":"#7C3AED","animations":[{"startTime":0,"duration":2.4,"keyframes":[{"time":0,"properties":{"x":-4}},{"time":2.4,"properties":{"x":4}}]}]}]} for an original editable 3D composition with a real camera move and per-object animation',
         '  "trim": {"trimStart": 0..1, "trimEnd": 0..1, "trimOffset": 0..360} for vector and SVG draw-on reveals',
         '  "expressions": {"scale": "audioAmp(\'bass\') * 0.15 + 1.0", "position": "wiggle(2, 8)"} for living physics',
         '  "effects": ["glow", "chromatic-aberration", "motion-blur"] for cinematic polish',
-        'For generatedArtwork, use only path, rect, circle, ellipse, polygon, star, arrow, or capsule. Optional per-layer shadow: {"color":"#000000","blur":0..48,"offsetX":-80..80,"offsetY":-80..80}. Optional per-layer effects: up to two {"kind":"glow"|"shadow","params":{"color":"#RRGGBB","intensity":0..1.5,"radius":1..50,"threshold":0..0.99,"blur":0..48,"x":-80..80,"y":-80..80,"opacity":0..1}}; use only the parameters relevant to the chosen effect. Effects belong only to that vector layer. For generated3D objects use box, sphere, capsule, cylinder, cone, torus, plane, text, or a mesh with at most 128 vertices and 128 valid faces. Include a cameraMove when the scene benefits from camera choreography. Keep meshes simple, watertight where practical, and within a small centered volume.',
+        'For generatedArtwork, use only path, rect, circle, ellipse, polygon, star, arrow, or capsule (up to 18 layers per beat). Each layer may set a stable id, optional groupId, up to 4 animations (each up to 8 keyframes using x, y, scale, scaleX, scaleY, rotation, opacity, blur, glow, or reveal), and an independent motionPath. illustrationGroups is an optional array of {id,name,motionPath,animations}; group motion moves only its members. Prefer group motion for a vehicle/process assembly, and keep Point A, Point B, route lines, labels, and background as separate ungrouped layers unless they should move with it. Use exact transcript evidence to place the whole illustration over the relevant spoken beat. For generated3D, use up to 24 objects with per-object animations (position x/y/z, rotationX/Y/Z, scale, opacity; up to 4 animations and 8 keyframes each), stable ids and parentId to assemble moving parts; camera supports its own animations. Meshes may use up to 512 vertices and 512 faces. Optional per-layer shadow: {"color":"#000000","blur":0..48,"offsetX":-80..80,"offsetY":-80..80}. Use up to two per-layer effects from the renderer catalog above, with bounded parameters; use only parameters relevant to the chosen effect. Effects belong only to that vector layer. Keep meshes simple, watertight where practical, and within a small centered volume.',
         '',
         'Rules:',
         '- At most 8 beats.',
@@ -482,7 +515,7 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         ...standardsLines,
         '',
         'Reply as JSON only:',
-        '{"tone":"...","background":{"kind":"gradient-wash","color":"#00E5FF","color2":"#8A2BE2","opacity":0.16},"beats":[{"kind":"intro","text":"...","evidence":"exact words from the transcript","visual":{"component":"TitleSequence","preset":"cinematic"},"direction":"The title resolves from a dim outline into a clean hero lockup"},{"kind":"point","text":"...","evidence":"exact words from the transcript","kicker":"01","generatedArtwork":[{"kind":"path","x":120,"y":160,"w":760,"h":680,"pathData":"M 220 680 C 280 180 720 180 780 680 Z","fill":"#7C3AED","motion":{"preset":"draw"}}],"generated3D":{"cameraMove":{"kind":"orbit-left","intensity":0.12},"objects":[{"type":"sphere","color":"#7C3AED","position":{"x":0,"y":0,"z":0}}]}},{"kind":"cta","text":"...","motion":{"enter":"slam-in","emphasis":"punch","energy":0.8}}]}',
+        '{"tone":"...","background":{"kind":"gradient-wash","color":"#00E5FF","color2":"#8A2BE2","opacity":0.16},"beats":[{"kind":"intro","text":"...","evidence":"exact words from the transcript","visual":{"component":"TitleSequence","preset":"cinematic"},"direction":"The title resolves from a dim outline into a clean hero lockup"},{"kind":"point","text":"...","evidence":"exact words from the transcript","kicker":"01","generatedArtwork":[{"id":"car-body","groupId":"car","kind":"path","x":120,"y":160,"w":760,"h":680,"pathData":"M 220 680 C 280 180 720 180 780 680 Z","fill":"#7C3AED","motion":{"preset":"draw"}}],"illustrationGroups":[{"id":"car","name":"Car assembly","motionPath":{"points":[[20,60],[80,40]],"duration":2.4}}],"generated3D":{"cameraMove":{"kind":"orbit-left","intensity":0.12},"objects":[{"type":"sphere","color":"#7C3AED","position":{"x":0,"y":0,"z":0}}]}},{"kind":"cta","text":"...","motion":{"enter":"slam-in","emphasis":"punch","energy":0.8}}]}',
     ].filter(Boolean).join('\n');
 }
 
@@ -617,14 +650,71 @@ function cleanParticles(raw) {
     return { kind, count, speed, ...(color ? { color } : {}) };
 }
 
+const GENERATED_2D_ANIMATABLE = new Set(['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation', 'opacity', 'blur', 'glow', 'reveal']);
+const GENERATED_3D_ANIMATABLE = new Set(['x', 'y', 'z', 'rotationX', 'rotationY', 'rotationZ', 'scale', 'scaleX', 'scaleY', 'scaleZ', 'opacity', 'colorR', 'colorG', 'colorB', 'emissiveR', 'emissiveG', 'emissiveB']);
+const GENERATED_EASINGS = new Set(['linear', 'easeInOutCubic', 'easeInOutSine', 'easeOutCubic', 'easeOutExpo', 'easeInExpo', 'easeInOutQuad', 'easeOutQuad', 'springGentle', 'springSnappy']);
+const GENERATED_GRAPHIC_EFFECTS = new Set(['shadow', 'drop-shadow', 'glow', 'blur', 'blur_gaussian', 'blur_radial', 'blur_motion', 'shake', 'grain', 'gradient-fill', 'stroke', 'inner-shadow', 'brightness', 'contrast', 'saturation', 'saturate', 'hue', 'hue-rotate', 'grayscale', 'sepia', 'invert', 'chromatic-aberration', 'rgb_split', 'film_grain', 'film-grain', 'motion-blur', 'distortion', 'color_grade', 'vignette', 'glitch', 'fade_in', 'fade_out']);
+
+function cleanGeneratedAnimations(raw, allowedProperties, maxDuration = 12) {
+    if (!Array.isArray(raw)) return [];
+    const animations = [];
+    const finite = value => value !== null && value !== undefined && typeof value !== 'boolean'
+        && !(typeof value === 'string' && value.trim() === '') && Number.isFinite(Number(value));
+    const durationLimit = Math.max(0.08, Math.min(12, maxDuration));
+    for (const animation of raw.slice(0, 4)) {
+        if (!animation || typeof animation !== 'object' || !Array.isArray(animation.keyframes)) continue;
+        const startTime = finite(animation.startTime) ? Math.max(0, Math.min(durationLimit, Number(animation.startTime))) : 0;
+        const duration = finite(animation.duration) ? Math.max(0.08, Math.min(durationLimit, Number(animation.duration))) : durationLimit;
+        const keyframes = [];
+        for (const keyframe of animation.keyframes.slice(0, 8)) {
+            const time = Number(keyframe?.time);
+            if (!finite(keyframe?.time) || time < 0 || time > duration || !keyframe?.properties || typeof keyframe.properties !== 'object') continue;
+            const properties = {};
+            for (const [property, value] of Object.entries(keyframe.properties)) {
+                const number = Number(value);
+                if (!allowedProperties.has(property) || !finite(value)) continue;
+                const range = property === 'opacity' || property === 'reveal' ? [0, 1]
+                    : property.startsWith('scale') ? [0, 6]
+                    : property.includes('color') || property.includes('emissive') ? [0, 255]
+                    : property === 'blur' || property === 'glow' ? [0, 60]
+                    : property === 'rotation' || property.startsWith('rotation') ? [-1440, 1440]
+                    : [-120, 120];
+                properties[property] = Math.max(range[0], Math.min(range[1], number));
+            }
+            if (Object.keys(properties).length) keyframes.push({ time, properties,
+                ...(GENERATED_EASINGS.has(keyframe.easing) ? { easing: keyframe.easing } : {}) });
+        }
+        keyframes.sort((a, b) => a.time - b.time);
+        if (keyframes.length >= 2 && keyframes.at(-1).time > keyframes[0].time) animations.push({ startTime, duration,
+            anchor: animation.anchor === 'out' ? 'out' : 'in',
+            easing: GENERATED_EASINGS.has(animation.easing) ? animation.easing : 'easeOutCubic', keyframes });
+    }
+    return animations;
+}
+
+function cleanGeneratedId(value, fallback) {
+    const id = typeof value === 'string' ? value.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 48) : '';
+    return id || fallback;
+}
+
+function cleanIllustrationGroups(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.slice(0, 12).filter(group => group && typeof group === 'object').map((group, index) => ({
+        id: cleanGeneratedId(group.id, `illustration-group-${index + 1}`),
+        name: typeof group.name === 'string' ? group.name.trim().slice(0, 64) : `Illustration group ${index + 1}`,
+        ...(cleanMotionPath(group.motionPath) ? { motionPath: cleanMotionPath(group.motionPath) } : {}),
+        animations: cleanGeneratedAnimations(group.animations, GENERATED_2D_ANIMATABLE),
+    }));
+}
+
 function cleanGeneratedArtwork(raw) {
     if (!Array.isArray(raw)) return null;
     const allowedKinds = new Set(['path', 'rect', 'circle', 'ellipse', 'polygon', 'star', 'arrow', 'capsule']);
     const allowedMotions = new Set(['fade', 'rise', 'scale', 'pop', 'draw']);
     const layers = [];
-    for (const [index, item] of raw.slice(0, 10).entries()) {
+    for (const [index, item] of raw.slice(0, 18).entries()) {
         if (!item || typeof item !== 'object' || !allowedKinds.has(item.kind)) continue;
-        const shape = { kind: item.kind };
+        const shape = { kind: item.kind, id: cleanGeneratedId(item.id, `generated-art-${index + 1}`) };
         for (const key of ['x', 'y', 'w', 'h']) {
             const value = Number(item[key]);
             if (!Number.isFinite(value)) continue;
@@ -658,7 +748,7 @@ function cleanGeneratedArtwork(raw) {
             const effects = [];
             for (const effect of item.effects.slice(0, 2)) {
                 const kind = String(effect?.kind || '').toLowerCase();
-                if (!['glow', 'shadow', 'drop-shadow'].includes(kind)) continue;
+                if (!GENERATED_GRAPHIC_EFFECTS.has(kind)) continue;
                 const rawParams = effect?.params && typeof effect.params === 'object' ? effect.params : effect;
                 const params = {};
                 if (typeof rawParams.color === 'string' && /^#[\da-f]{3,8}$/i.test(rawParams.color.trim())) params.color = rawParams.color.trim();
@@ -667,12 +757,25 @@ function cleanGeneratedArtwork(raw) {
                     params.radius = Number.isFinite(Number(rawParams.radius)) ? Math.max(1, Math.min(50, Number(rawParams.radius))) : 18;
                     params.threshold = Number.isFinite(Number(rawParams.threshold)) ? Math.max(0, Math.min(0.99, Number(rawParams.threshold))) : 0.7;
                     effects.push({ kind: 'glow', params });
-                } else {
+                } else if (['shadow', 'drop-shadow', 'inner-shadow'].includes(kind)) {
                     params.blur = Number.isFinite(Number(rawParams.blur)) ? Math.max(0, Math.min(48, Number(rawParams.blur))) : 12;
                     params.x = Number.isFinite(Number(rawParams.x ?? rawParams.offsetX)) ? Math.max(-80, Math.min(80, Number(rawParams.x ?? rawParams.offsetX))) : 0;
                     params.y = Number.isFinite(Number(rawParams.y ?? rawParams.offsetY)) ? Math.max(-80, Math.min(80, Number(rawParams.y ?? rawParams.offsetY))) : 4;
                     params.opacity = Number.isFinite(Number(rawParams.opacity)) ? Math.max(0, Math.min(1, Number(rawParams.opacity))) : 0.55;
-                    effects.push({ kind: 'shadow', params });
+                    effects.push({ kind, params });
+                } else {
+                    const numericParams = {
+                        amount: [-1, 5], value: [-1, 5], radius: [0, 50], degrees: [-360, 360],
+                        opacity: [0, 1], intensity: [0, 3], threshold: [0, 1], frequency: [1, 60],
+                        seed: [0, 1000], randomSeed: [0, 1000], rotationAmount: [0, 180],
+                        strength: [0, 2], distortion: [-1, 1], scale: [0.1, 4], width: [0, 40],
+                    };
+                    for (const [key, bounds] of Object.entries(numericParams)) {
+                        const value = Number(rawParams[key]);
+                        if (Number.isFinite(value)) params[key] = Math.max(bounds[0], Math.min(bounds[1], value));
+                    }
+                    if (typeof rawParams.color === 'string' && /^#[\da-f]{3,8}$/i.test(rawParams.color.trim())) params.color = rawParams.color.trim();
+                    effects.push({ kind, params });
                 }
             }
             if (effects.length) shape.effects = effects;
@@ -680,7 +783,12 @@ function cleanGeneratedArtwork(raw) {
         if (item.motion && allowedMotions.has(item.motion.preset)) {
             shape.motion = { preset: item.motion.preset, duration: Math.max(0.08, Math.min(3, Number(item.motion.duration) || 0.45)), easing: 'easeOutCubic' };
         }
-        shape.id = `generated-art-${index + 1}`;
+        const groupId = typeof item.groupId === 'string' ? item.groupId.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 48) : '';
+        if (groupId) shape.groupId = groupId;
+        const animations = cleanGeneratedAnimations(item.animations, GENERATED_2D_ANIMATABLE);
+        if (animations.length) shape.animations = animations;
+        const motionPath = cleanMotionPath(item.motionPath);
+        if (motionPath) shape.motionPath = motionPath;
         layers.push(shape);
     }
     return layers.length ? layers : null;
@@ -702,12 +810,13 @@ function cleanGenerated3D(raw) {
         pitch: number(cameraRaw.pitch, -85, 85, 0), roll: number(cameraRaw.roll, -180, 180, 0),
         fov: number(cameraRaw.fov, 250, 1400, 780),
         lookAt: vector3(cameraRaw.lookAt, { x: 0, y: 0, z: 0 }),
+        animations: cleanGeneratedAnimations(cameraRaw.animations, new Set(['x', 'y', 'z', 'yaw', 'pitch', 'roll', 'fov', 'targetX', 'targetY', 'targetZ'])),
     };
     const objects = [];
-    for (const [index, item] of (Array.isArray(raw.objects) ? raw.objects : []).slice(0, 12).entries()) {
+    for (const [index, item] of (Array.isArray(raw.objects) ? raw.objects : []).slice(0, 24).entries()) {
         if (!item || typeof item !== 'object' || !allowedTypes.has(item.type)) continue;
         const object = {
-            id: `generated-3d-${index + 1}`,
+            id: cleanGeneratedId(item.id, `generated-3d-${index + 1}`),
             name: typeof item.name === 'string' ? item.name.trim().slice(0, 48) : `Generated object ${index + 1}`,
             type: item.type,
             position: vector3(item.position),
@@ -717,6 +826,8 @@ function cleanGenerated3D(raw) {
             radius: number(item.radius, 0.05, 5, 0.7),
             height: number(item.height, 0.05, 10, 1.5),
             tube: number(item.tube, 0.02, 2, 0.2),
+            ...(typeof item.parentId === 'string' ? { parentId: cleanGeneratedId(item.parentId, '') } : {}),
+            animations: cleanGeneratedAnimations(item.animations, GENERATED_3D_ANIMATABLE),
         };
         if (item.type === 'text') {
             object.content = typeof item.content === 'string' ? item.content.trim().slice(0, 64) : '';
@@ -724,8 +835,8 @@ function cleanGenerated3D(raw) {
             object.depth = number(item.depth, 0, 30, 4);
         }
         if (item.type === 'mesh') {
-            const vertices = Array.isArray(item.vertices) ? item.vertices.slice(0, 128) : [];
-            const faces = Array.isArray(item.faces) ? item.faces.slice(0, 128) : [];
+            const vertices = Array.isArray(item.vertices) ? item.vertices.slice(0, 512) : [];
+            const faces = Array.isArray(item.faces) ? item.faces.slice(0, 512) : [];
             const cleanVertices = vertices.map(vertex => ({ x: number(vertex?.x, -5, 5, NaN), y: number(vertex?.y, -5, 5, NaN), z: number(vertex?.z, -5, 5, NaN) }));
             if (cleanVertices.some(vertex => ![vertex.x, vertex.y, vertex.z].every(Number.isFinite))) continue;
             const cleanFaces = faces.filter(face => Array.isArray(face) && face.length >= 3 && face.length <= 16
@@ -1047,7 +1158,29 @@ function timelineWindowForEvidence(evidence, timelineWords = []) {
     return null;
 }
 
-function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}, templateDefaults = {}, evidenceSource = transcript, timelineWords = []) {
+function cleanSceneSfx(raw, catalog = [], transcript = '', timelineWords = []) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(catalog) || !catalog.length) return null;
+    const key = typeof raw.asset === 'string' ? raw.asset.trim() : '';
+    const asset = catalog.find(item => item.key === key);
+    const evidence = cleanTranscriptEvidence(raw.evidence, transcript);
+    const window = evidence ? timelineWindowForEvidence(evidence, timelineWords) : null;
+    if (!asset || !window) return null;
+    const trigger = ['before', 'on', 'after'].includes(raw.trigger) ? raw.trigger : 'on';
+    const purpose = cleanLine(raw.purpose, { maxWords: 16, maxChars: 120 });
+    const baseTime = trigger === 'before' ? window.start - 0.18 : trigger === 'after' ? window.end : window.start;
+    return {
+        asset: asset.key,
+        assetName: asset.name,
+        query: `${asset.name} ${asset.category}`.trim(),
+        purpose: purpose || `Support the ${trigger === 'on' ? 'visual' : trigger === 'before' ? 'entrance' : 'resolution'} beat`,
+        evidence,
+        trigger,
+        t: Math.max(0, Math.round(baseTime * 1000) / 1000),
+        kind: 'custom',
+    };
+}
+
+function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}, templateDefaults = {}, evidenceSource = transcript, timelineWords = [], sfxCatalog = []) {
     if (!raw || typeof raw !== 'object') return null;
     const kind = BEAT_KINDS.includes(raw.kind) ? raw.kind : null;
     if (!kind) return null;
@@ -1069,6 +1202,7 @@ function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}
     const direction = cleanLine(raw.direction, { maxWords: 24, maxChars: 180 });
     const evidence = cleanTranscriptEvidence(raw.evidence, transcript);
     const evidenceWindow = evidence ? timelineWindowForEvidence(evidence, timelineWords) : null;
+    const sfx = cleanSceneSfx(raw.sfx, sfxCatalog, transcript, timelineWords);
     const graphic = cleanSceneGraphic(raw.graphic, kind, graphicCatalog, templateDefaults, evidenceSource);
     const expressions = cleanExpressions(raw.expressions);
     const trackMatte = cleanTrackMatte(raw.trackMatte);
@@ -1094,6 +1228,7 @@ function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}
     const nodes = Array.isArray(raw.nodes) ? raw.nodes.slice(0, 16) : undefined;
     const generatedArtwork = cleanGeneratedArtwork(raw.generatedArtwork);
     const generated3D = cleanGenerated3D(raw.generated3D);
+    const illustrationGroups = cleanIllustrationGroups(raw.illustrationGroups);
 
     return {
         kind,
@@ -1107,6 +1242,7 @@ function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}
         ...(direction ? { direction } : {}),
         ...(evidence ? { evidence } : {}),
         ...(evidenceWindow ? { timelineStart: evidenceWindow.start, timelineEnd: evidenceWindow.end } : {}),
+        ...(sfx ? { sfx } : {}),
         ...(graphic ? { graphic } : {}),
         ...(expressions ? { expressions } : {}),
         ...(trackMatte ? { trackMatte } : {}),
@@ -1131,11 +1267,12 @@ function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}
         ...(effects ? { effects } : {}),
         ...(nodes ? { nodes } : {}),
         ...(generatedArtwork ? { generatedArtwork } : {}),
+        ...(illustrationGroups.length ? { illustrationGroups } : {}),
         ...(generated3D ? { generated3D } : {}),
     };
 }
 
-function cleanScenePlan(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}, templateDefaults = {}, evidenceSource = transcript, timelineWords = []) {
+function cleanScenePlan(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}, templateDefaults = {}, evidenceSource = transcript, timelineWords = [], sfxCatalog = []) {
     if (!raw || typeof raw !== 'object') return null;
     const title = cleanLine(raw.title, { maxWords: 7, maxChars: 70 });
     const cta = cleanLine(raw.cta, { maxWords: 5, maxChars: 40 });
@@ -1151,7 +1288,8 @@ function cleanScenePlan(raw, visualCatalog = {}, transcript = '', graphicCatalog
     // R101 PHASE 1 — when the model also decided the structure: an ordered
     // beat list and a tone word, both validated against the same vocabulary
     // SceneDirector.js itself uses.
-    const beats = Array.isArray(raw.beats) ? raw.beats.slice(0, 8).map(beat => cleanBeat(beat, visualCatalog, transcript, graphicCatalog, templateDefaults, evidenceSource, timelineWords)).filter(Boolean) : [];
+    const beats = Array.isArray(raw.beats) ? raw.beats.slice(0, 8).map(beat => cleanBeat(beat, visualCatalog, transcript, graphicCatalog, templateDefaults, evidenceSource, timelineWords, sfxCatalog)).filter(Boolean) : [];
+    const sfxCues = beats.map(beat => beat.sfx).filter(Boolean).slice(0, 8);
     const toneRaw = typeof raw.tone === 'string' ? raw.tone.trim().toLowerCase() : '';
     const tone = TONE_KEYS.includes(toneRaw) ? toneRaw : '';
     const background = cleanSceneBackground(raw.background);
@@ -1169,6 +1307,7 @@ function cleanScenePlan(raw, visualCatalog = {}, transcript = '', graphicCatalog
         cta,
         ...(stat ? { stat } : {}),
         ...(beats.length ? { beats } : {}),
+        ...(sfxCues.length ? { sfxCues } : {}),
         ...(tone ? { tone } : {}),
         ...(background ? { background } : {}),
         ...(palette ? { palette } : {}),
@@ -1229,7 +1368,11 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
     const skillGuidance = String(req.body?.skillGuidance || '').trim().slice(0, 4000);
     const cleanBrief = String(brief || '').trim().slice(0, 600);
     if (!cleanBrief) return res.status(400).json({ error: 'brief is required' });
-    const cleanTranscript = String(transcript || '').trim().slice(0, 3000);
+    const cleanTranscript = String(transcript || '').trim().slice(0, 12_000);
+    const explicitSfxRequest = /\b(?:sfx|sound effects?|sound design|add (?:a|the|some) (?:sounds?|whoosh|swoosh|riser|impact|pop|click|chime|boom))\b/i.test(`${cleanBrief} ${skillGuidance}`);
+    const configuredSfxLevel = sfxLevel(editingStyle);
+    const sceneSfxLevel = configuredSfxLevel === 'none' && explicitSfxRequest ? 'subtle' : configuredSfxLevel;
+    const sfxCatalog = sceneSfxLevel === 'none' ? [] : sceneSfxCatalogFor(`${cleanBrief} ${cleanTranscript}`, sceneSfxLevel);
     const timelineWords = (Array.isArray(req.body?.timelineWords) ? req.body.timelineWords : []).slice(0, 800).map(item => ({
         word: String(item?.word ?? item?.text ?? '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 80),
         start: Number(item?.start),
@@ -1340,7 +1483,7 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
     // from Pro Finish is deliberately generic ("open strong, surface the key
     // point") — the transcript is where the words that should drive retrieval
     // actually live.
-    const retrievalQuery = `${cleanBrief} ${cleanTranscript.slice(0, 400)}`.trim();
+    const retrievalQuery = `${cleanBrief} ${cleanTranscript}`.trim();
     let techniques = [];
     try {
         // shortlistForPlan, not findTechniques: the model has not chosen its
@@ -1406,8 +1549,8 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
             // Original artwork and 3D meshes are long answers; at the default
             // budget the JSON is cut off and the whole plan is lost.
             maxTokens: autoCreative ? 6000 : 3500,
-            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, referenceStyle: cleanReferenceStyle, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, useVibedStandards: true, timelineAnchored, autoCreative, editingStyle }),
-            cleanPlan: (raw) => cleanScenePlan(raw, visualCatalog, cleanTranscript, graphicCatalog, templateDefaults, `${cleanTranscript}\n${cleanBrief}`, timelineWords),
+            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, referenceStyle: cleanReferenceStyle, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, sfxCatalog, useVibedStandards: true, timelineAnchored, autoCreative, editingStyle }),
+            cleanPlan: (raw) => cleanScenePlan(raw, visualCatalog, cleanTranscript, graphicCatalog, templateDefaults, `${cleanTranscript}\n${cleanBrief}`, timelineWords, sfxCatalog),
         });
         return res.json({
             source: result.source,

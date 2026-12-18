@@ -10,6 +10,7 @@ import { segmentScript } from './ScriptSegmenter.js';
 import { clampToTimelineRange, wordsInTimelineRange } from '../timeline/targetRangeResolver.js';
 import { mapFindingsToTimeline } from '../timeline/targetRangeResolver.js';
 import { pollJobResult } from '../utils/jobPoller.js';
+import { mergeColorGrade, normalizeColorGradeAdjustments } from './colorGradeUtils.js';
 import { TEMPLATE_KINDS } from '../motion/TemplateGraphics.js';
 import { iconFromText } from '../motion/IconLibrary.js';
 import { applyPresetToClip } from '../motion/ClipAdapter.js';
@@ -71,6 +72,28 @@ const ROKA_FOOTAGE_EFFECT_GUIDE = ROKA_FOOTAGE_EFFECT_TYPES.map(type => {
  *      unchanged while the job reported success. Now the sub-plan is compiled
  *      and executed directly inside longFormEdit().
  */
+
+const COLOR_WHEELS_TOOL_PROPERTIES = Object.fromEntries(['lift', 'gamma', 'gain', 'offset'].map(name => [name, {
+    type: 'object', properties: {
+        x: { type: 'number', minimum: -46, maximum: 46 },
+        y: { type: 'number', minimum: -46, maximum: 46 },
+        level: { type: 'number', minimum: -100, maximum: 100 },
+    },
+}]));
+const COLOR_CURVES_TOOL_PROPERTIES = Object.fromEntries(['master', 'red', 'green', 'blue'].map(name => [name, {
+    type: 'array', minItems: 2, maxItems: 16,
+    items: { type: 'object', properties: {
+        x: { type: 'number', minimum: 0, maximum: 1 },
+        y: { type: 'number', minimum: 0, maximum: 1 },
+    }, required: ['x', 'y'] },
+}]));
+const COLOR_SELECTIVE_TOOL_PROPERTIES = Object.fromEntries(['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'].map(name => [name, {
+    type: 'object', properties: {
+        hue: { type: 'number', minimum: -360, maximum: 360 },
+        sat: { type: 'number', minimum: -100, maximum: 100 },
+        lum: { type: 'number', minimum: -100, maximum: 100 },
+    },
+}]));
 
 export const TOOL_DEFINITIONS = [
     {
@@ -241,15 +264,33 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: "color_grade_clip",
-        description: "Applies a color preset or filter to a clip.",
+        description: "Build a true, exportable per-clip color grade. Use adjustments for nuanced grading: brightness/contrast/saturation are percentages with neutral 100; hueRotate is degrees; temperature, tint, exposure, highlights, shadows, vibrance are -100 to 100. wheels has lift/gamma/gain/offset each with x/y (-46..46) and level (-100..100). curves accepts master/red/green/blue arrays of normalized x/y points (0..1). selective accepts reds/yellows/greens/cyans/blues/magentas with hue, sat, lum offsets. For a polished grade, balance exposure and white balance first, preserve highlight detail and natural skin, then shape contrast and add restrained saturation; use wheels/curves/HSL only when they serve the requested look. Send only requested changes; unmentioned adjustments are preserved. Use preset for a simple named look. Omit clipId to grade the selected video clip; target=all only when the user explicitly asks for all clips.",
         parameters: {
             type: "object",
             properties: {
-                clipId: { type: "string", description: "ID of the clip" },
-                trackId: { type: "string", description: "ID of the track" },
-                preset: { type: "string", enum: ["cinematic", "vibrant", "bw", "warm", "cool"], description: "Color preset name" }
+                clipId: { type: "string", description: "Target video clip ID; defaults to the selected clip." },
+                trackId: { type: "string", description: "Track containing clipId, if supplied." },
+                target: { type: "string", enum: ["selected", "all"], description: "Apply to the selected clip by default. Use all only when explicitly requested." },
+                preset: { type: "string", enum: ["cinematic", "vibrant", "bw", "warm", "cool"], description: "Optional starting look. Prefer adjustments for a custom grade." },
+                adjustments: {
+                    type: "object",
+                    properties: {
+                        brightness: { type: "number", minimum: 0, maximum: 200 },
+                        contrast: { type: "number", minimum: 0, maximum: 200 },
+                        saturation: { type: "number", minimum: 0, maximum: 200 },
+                        hueRotate: { type: "number", minimum: -180, maximum: 180 },
+                        temperature: { type: "number", minimum: -100, maximum: 100 },
+                        tint: { type: "number", minimum: -100, maximum: 100 },
+                        exposure: { type: "number", minimum: -100, maximum: 100 },
+                        highlights: { type: "number", minimum: -100, maximum: 100 },
+                        shadows: { type: "number", minimum: -100, maximum: 100 },
+                        vibrance: { type: "number", minimum: -100, maximum: 100 },
+                        wheels: { type: "object", properties: COLOR_WHEELS_TOOL_PROPERTIES },
+                        curves: { type: "object", properties: COLOR_CURVES_TOOL_PROPERTIES },
+                        selective: { type: "object", properties: COLOR_SELECTIVE_TOOL_PROPERTIES },
+                    },
+                },
             },
-            required: ["clipId", "trackId", "preset"]
         }
     },
     {
@@ -2004,20 +2045,82 @@ export class VideoEditorTools {
         return { success: true, message: `Set aspect ratio to ${ratio}` };
     }
 
-    colorGradeClip({ clipId, trackId, preset }) {
-        const { track, clip } = this.resolveTrackAndClip(trackId, clipId);
+    colorGradeClip({ clipId = null, trackId = null, preset = null, adjustments = null, target = 'selected' } = {}) {
+        try {
+            const state = this.store;
+            const presetGrades = {
+                cinematic: { contrast: 112, saturation: 94, temperature: 4, highlights: -12, shadows: 8, vibrance: 6 },
+                vibrant: { contrast: 108, saturation: 118, vibrance: 18 },
+                bw: { saturation: 0 },
+                warm: { temperature: 18, tint: 2 },
+                cool: { temperature: -16, tint: -2 },
+            };
+            const requested = {
+                ...(preset ? (presetGrades[preset] || {}) : {}),
+                ...(adjustments || {}),
+            };
+            const normalized = normalizeColorGradeAdjustments(requested);
+            const tracks = Array.isArray(state.tracks) ? state.tracks : [];
+            let targets = [];
 
-        const presetMap = {
-            'cinematic': { filter: 'contrast(1.2) saturate(1.1) brightness(0.9)' },
-            'vibrant': { filter: 'saturate(1.5) contrast(1.1)' },
-            'bw': { filter: 'grayscale(1)' },
-            'warm': { filter: 'sepia(0.3)' },
-            'cool': { filter: 'hue-rotate(180deg) opacity(0.9)' }
-        };
-        const updates = { filter: presetMap[preset]?.filter || '' };
+            if (target === 'all') {
+                targets = tracks.flatMap(track => track.type === 'video'
+                    ? (track.clips || []).filter(clip => clip.type === 'video').map(clip => ({ track, clip }))
+                    : []);
+            } else {
+                let selected = null;
+                if (clipId) {
+                    for (const track of tracks) {
+                        if (trackId && track.id !== trackId) continue;
+                        const clip = (track.clips || []).find(item => item.id === clipId);
+                        if (clip) { selected = { track, clip }; break; }
+                    }
+                } else if (state.activeClipId) {
+                    for (const track of tracks) {
+                        const clip = (track.clips || []).find(item => item.id === state.activeClipId);
+                        if (clip) { selected = { track, clip }; break; }
+                    }
+                }
+                if (!selected) {
+                    const time = Number(state.currentTime) || 0;
+                    for (const track of tracks) {
+                        if (track.type !== 'video') continue;
+                        const clip = (track.clips || []).find(item => time >= Number(item.start || 0)
+                            && time < Number(item.start || 0) + Number(item.duration || 0));
+                        if (clip) { selected = { track, clip }; break; }
+                    }
+                }
+                if (!selected && !clipId) {
+                    const only = tracks.flatMap(track => track.type === 'video'
+                        ? (track.clips || []).map(clip => ({ track, clip })) : []);
+                    if (only.length === 1) selected = only[0];
+                }
+                if (selected && (selected.track.type === 'video' || selected.clip.type === 'video')) targets = [selected];
+            }
 
-        this.store.updateClip(track.id, clip.id, updates);
-        return { success: true, message: `Applied '${preset}' look to clip.` };
+            if (!targets.length) {
+                return { success: false, message: target === 'all'
+                    ? 'There are no video clips on the timeline to grade.'
+                    : 'Select a video clip or place the playhead over one before asking for a grade.' };
+            }
+
+            state.saveToHistory?.();
+            for (const { track, clip } of targets) {
+                const grading = mergeColorGrade(clip.grading || {}, normalized);
+                grading._manuallyAdjusted = true;
+                state.updateClip(track.id, clip.id, { grading }, { skipHistory: true });
+            }
+            const fields = Object.keys(normalized).filter(key => key !== '_manuallyAdjusted').join(', ');
+            return {
+                success: true,
+                clipIds: targets.map(({ clip }) => clip.id),
+                adjustmentKeys: Object.keys(normalized),
+                message: `Applied ${preset ? `${preset} starting look plus ` : ''}${fields} grade to ${targets.length} video clip${targets.length === 1 ? '' : 's'}. Unspecified grade controls were preserved.`,
+            };
+        } catch (error) {
+            console.error('[VideoEditorTools] colorGradeClip failed:', error);
+            return { success: false, message: `Could not apply the color grade: ${error.message}` };
+        }
     }
 
     addTextOverlay({ text, start, duration }) {

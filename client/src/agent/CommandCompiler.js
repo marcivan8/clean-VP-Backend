@@ -552,9 +552,13 @@ function compileAddCaption(step, ctx) {
 }
 
 function compileColorGrade(step, ctx) {
+    if (!step.adjustments || typeof step.adjustments !== 'object' || Array.isArray(step.adjustments)) {
+        return validationError(step.step_id, 'Color grade adjustments must be an object', VALIDATION_ERRORS.MISSING_FIELD);
+    }
+    const clipId = step.clip_id || step.clipId || '$first_clip';
     return ok(step.step_id, [
-        cmd(ENGINE.STORE, 'applyColorGrade', { clipId: step.clip_id || '$first_clip', adjustments: step.adjustments || {} },
-            { source_step_id: step.step_id, description: 'Apply color grade' }),
+        cmd(ENGINE.STORE, 'applyColorGrade', { clipId, adjustments: step.adjustments },
+            { source_step_id: step.step_id, description: `Apply color grade${clipId === '$ALL_CLIPS' ? ' to all clips' : ''}` }),
     ]);
 }
 

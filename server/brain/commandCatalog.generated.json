@@ -1519,7 +1519,7 @@
       "category": "transform",
       "registryDeclared": true,
       "label": "Colour grade",
-      "summary": "Applies a colour look across clips.",
+      "summary": "Builds a detailed grade with exposure, tonal range, white balance, color wheels, RGB curves and selective HSL; use a LUT only when the user asks for a named look.",
       "requires": [
         "clips"
       ],

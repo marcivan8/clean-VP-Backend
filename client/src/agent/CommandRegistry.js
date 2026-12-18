@@ -834,13 +834,20 @@ export const COMMANDS = [
         id: 'color_grade',
         category: 'transform',
         label: 'Colour grade',
-        summary: 'Applies a colour look across clips.',
+        summary: 'Builds a detailed grade with exposure, tonal range, white balance, color wheels, RGB curves and selective HSL; use a LUT only when the user asks for a named look.',
         // FIX (R75): 'apply a lut' used to live here, so typing it ran the
         // generic brightness/contrast/saturation adjuster instead of the real
         // LUT library — a vocabulary collision of exactly the kind this
         // registry exists to catch. Moved to the new apply_lut command below.
-        phrases: ['color grade', 'colour grade', 'apply a look', 'make it cinematic',
-                  'warm it up', 'cool it down'],
+        phrases: ['color grade', 'colour grade', 'color correct', 'colour correct', 'apply a look', 'make it cinematic',
+                  'warm it up', 'cool it down', 'adjust exposure', 'fix white balance', 'set white balance',
+                  'pull back the highlights', 'recover the highlights', 'lift the shadows', 'crush the blacks',
+                  'increase vibrance', 'adjust the color wheels', 'adjust the colour wheels', 'tweak the curves',
+                  'adjust the rgb curves', 'selective color', 'selective colour', 'change skin tone', 'reduce color cast',
+                  'grade the shadows', 'grade the highlights', 'corrige la couleur', 'étalonne', 'etalonne',
+                  'règle la balance des blancs', 'regle la balance des blancs', 'récupère les hautes lumières',
+                  'récupere les hautes lumieres', 'relève les ombres', 'releve les ombres', 'ajuste les courbes',
+                  'ajuste les roues chromatiques', 'corrige la dominante'],
         params: [{ name: 'style', type: 'text', optional: true }],
         destructive: false,
     },

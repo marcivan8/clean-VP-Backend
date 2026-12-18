@@ -42,6 +42,7 @@ import { groupWordsIntoSegments, stylePackToClipFields, CAPTION_STYLE_PACKS } fr
 import { getEditingStyle } from './EditingStyles.js';
 import { STYLE_RECIPES } from '../motion/StyleRecipes.js';
 import { autoEmphasizeCaptions } from '../utils/captionEmphasis.js';
+import { mergeColorGrade, normalizeColorGradeAdjustments } from './colorGradeUtils.js';
 import { mapTranscriptToTimeline, listMainTrackSources, resolveClipSourcePath } from '../timeline/transcriptMap.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { transcriptForAssetRange } from '../timeline/assetTranscript.js';
@@ -1173,11 +1174,17 @@ export class MediaExecutionEngine {
             if (!candidates.length) { missing.add(cue.kind); continue; }
 
             let asset = null;
-            if (candidates.length > 1 && lastPlacedAssetId) {
+            if (cue.assetName) {
+                const selectedName = String(cue.assetName).trim().toLowerCase();
+                asset = candidates.find(candidate => [candidate.name, candidate.display_name, candidate.displayName]
+                    .some(name => String(name || '').trim().toLowerCase() === selectedName)) || null;
+                if (!asset) { missing.add(cue.assetName); continue; }
+            }
+            if (!asset && candidates.length > 1 && lastPlacedAssetId) {
                 const fresh = candidates.filter(a => (a.id || a._id) !== lastPlacedAssetId);
                 const occ = kindOccurrence[cue.kind] || 0;
                 asset = fresh.length ? fresh[occ % fresh.length] : candidates[occ % candidates.length];
-            } else {
+            } else if (!asset) {
                 const occ = kindOccurrence[cue.kind] || 0;
                 asset = candidates[occ % candidates.length];
             }
@@ -1196,6 +1203,7 @@ export class MediaExecutionEngine {
                 volume: sfxVolume(asset.recommended_volume, level),
                 isSFX: true,
                 sfxCue: cue.kind,
+                ...(cue.purpose ? { sfxPurpose: String(cue.purpose).slice(0, 140) } : {}),
             }, { skipHistory: true });
             placed += 1;
         }
@@ -1708,7 +1716,7 @@ export class MediaExecutionEngine {
                     })).filter(word => word.word && Number.isFinite(word.start) && Number.isFinite(word.end) && word.end >= word.start);
                     if (timelineWords.length >= 12 && timelineEnd > 0) {
                         try {
-                            const transcript = timelineWords.map(word => word.word).join(' ').slice(0, 3000);
+                            const transcript = timelineWords.map(word => word.word).join(' ').slice(0, 12_000);
                             const generationBrief = `ROKA Auto creative direction for ${autoStyle}: inspect the transcript and scenes, then build original motion visuals that clarify the story. Let the story determine which moments need visuals and how they look; do not repeat a fixed template or style recipe.`;
                             const response = await authFetch('/api/motion/scene-plan', {
                                 method: 'POST',
@@ -1943,7 +1951,7 @@ export class MediaExecutionEngine {
                         .filter(w => w.word)
                     : [];
                 const transcriptWords = timelineWords.length ? timelineWords : words;
-                const transcript = transcriptWords.slice(0, 600).map(w => String(w.word ?? w.text ?? '')).join(' ').slice(0, 3000);
+                const transcript = transcriptWords.slice(0, 800).map(w => String(w.word ?? w.text ?? '')).join(' ').slice(0, 12_000);
                 const timelineEnd = Math.max(
                     Number(st.duration) || 0,
                     ...((st.tracks || []).filter(t => t.type === 'video').flatMap(t => t.clips || [])
@@ -2031,14 +2039,27 @@ export class MediaExecutionEngine {
                 // a completed edit. Explicit caller choice still wins.
                 const historyLengthBeforePlacement = Array.isArray(store.past) ? store.past.length : 0;
                 const asCompound = args.asCompound ?? args.as_compound ?? true;
-                const result = this._callStore(store, 'designScene', brief, {
-                    plan,
-                    ...(wholeVideo ? { start: 0, duration: timelineEnd, wholeVideo: true, timelineAnchored: timelineWords.length > 0 } : {}),
-                    palette: footagePalette,
-                    subject: footageSubject,
-                    referenceStyle,
-                    asCompound,
-                });
+                let result = null;
+                let designedSfxPlaced = 0;
+                useTimelineStore.getState().beginHistoryGroup?.();
+                try {
+                    result = this._callStore(store, 'designScene', brief, {
+                        plan,
+                        ...(wholeVideo ? { start: 0, duration: timelineEnd, wholeVideo: true, timelineAnchored: timelineWords.length > 0 } : {}),
+                        palette: footagePalette,
+                        subject: footageSubject,
+                        referenceStyle,
+                        asCompound,
+                    });
+                    if (result?.success && Array.isArray(plan?.sfxCues) && plan.sfxCues.length) {
+                        const plannedLevel = sfxLevel(st.editingStyle);
+                        const level = plannedLevel === 'none' ? 'subtle' : plannedLevel;
+                        const placed = await this._placeSfxCues(plan.sfxCues, level);
+                        designedSfxPlaced = placed.placed || 0;
+                    }
+                } finally {
+                    useTimelineStore.getState().endHistoryGroup?.();
+                }
                 if (!result?.success) return { action, success: false, error: result?.error, message: result?.error };
 
                 // A successful store response is not enough: ROKA promises a
@@ -2082,6 +2103,7 @@ export class MediaExecutionEngine {
                 }
                 if (result.fixes?.length) message += ` Adjusted to fit the frame: ${result.fixes[0].message}`;
                 if (left.length) message += ` Worth a look: ${left[0].message}`;
+                if (designedSfxPlaced) message += ` Added ${designedSfxPlaced} sound effect${designedSfxPlaced === 1 ? '' : 's'} matched to the timed visual beats.`;
                 const fresh = useTimelineStore.getState();
                 const clipIds = (fresh.tracks || []).flatMap(track => (track.clips || []).map(clip => clip.id)).filter(id => !clipsBefore.has(id));
                 // Critique the rendered composition at representative beat
@@ -2122,7 +2144,7 @@ export class MediaExecutionEngine {
                 message += ' One undo reverts the whole sequence.';
                 return {
                     action, success: true, message,
-                    details: { sceneId: result.sceneId, groupId: result.groupId || null, compoundClipId: result.compoundClipId || null, clipCount: result.clipCount, clipIds, beats, tone: result.plan?.tone, placeholders: result.placeholders?.length || 0, usedAiWords: usedAiPlan, usedTranscriptTiming: timelineWords.length > 0, wholeVideo, usedReferenceStyle: !!referenceStyle, visualReview: review },
+                    details: { sceneId: result.sceneId, groupId: result.groupId || null, compoundClipId: result.compoundClipId || null, clipCount: result.clipCount, clipIds, beats, tone: result.plan?.tone, placeholders: result.placeholders?.length || 0, usedAiWords: usedAiPlan, usedTranscriptTiming: timelineWords.length > 0, wholeVideo, usedReferenceStyle: !!referenceStyle, soundEffectsPlaced: designedSfxPlaced, visualReview: review },
                 };
             }
 
@@ -3189,7 +3211,10 @@ export class MediaExecutionEngine {
                 if (lvl !== 'none') {
                     const liveForSfx = useTimelineStore.getState();
                     const cues = args.autoCreative === true
-                        ? await this._fetchSemanticSfxCues(liveForSfx, job?.signal, String(args.skillGuidance || ''))
+                        ? mergeSfxCues(
+                            await this._fetchSemanticSfxCues(liveForSfx, job?.signal, String(args.skillGuidance || '')),
+                            scenePlan?.sfxCues,
+                        )
                         : mergeSfxCues(
                             collectSfxCues(liveForSfx.tracks, { level: lvl }),
                             scenePlan?.sfxCues,
@@ -3774,18 +3799,49 @@ export class MediaExecutionEngine {
                 }
             }
             case 'applyColorGrade': {
-                if (args.clipId === '$ALL_CLIPS') {
-                    store._saveHistory?.();
-                    const videoTracks = (store.tracks || []).filter(t => t.type === 'video');
-                    for (const track of videoTracks) {
-                        for (const clip of (track.clips || [])) {
-                            this._callStore(store, 'applyColorGrade', clip.id, args.adjustments);
+                try {
+                    const adjustments = normalizeColorGradeAdjustments(args.adjustments);
+                    const tracks = Array.isArray(store.tracks) ? store.tracks : [];
+                    let targets = [];
+                    if (args.clipId === '$ALL_CLIPS') {
+                        targets = tracks.flatMap(track => track.type === 'video'
+                            ? (track.clips || []).map(clip => ({ track, clip })) : []);
+                    } else {
+                        let requestedId = args.clipId;
+                        if (!requestedId || requestedId === '$first_clip') requestedId = store.activeClipId || null;
+                        let selected = null;
+                        if (requestedId) {
+                            for (const track of tracks) {
+                                const clip = (track.clips || []).find(item => item.id === requestedId);
+                                if (clip) { selected = { track, clip }; break; }
+                            }
                         }
+                        if (!selected) {
+                            const playhead = Number(store.currentTime) || 0;
+                            for (const track of tracks) {
+                                if (track.type !== 'video') continue;
+                                const clip = (track.clips || []).find(item => playhead >= Number(item.start || 0)
+                                    && playhead < Number(item.start || 0) + Number(item.duration || 0));
+                                if (clip) { selected = { track, clip }; break; }
+                            }
+                        }
+                        if (!selected && (!requestedId || requestedId === '$first_clip')) {
+                            const firstTrack = tracks.find(track => track.type === 'video' && (track.clips || []).length);
+                            if (firstTrack) selected = { track: firstTrack, clip: firstTrack.clips[0] };
+                        }
+                        if (selected && (selected.track.type === 'video' || selected.clip.type === 'video')) targets = [selected];
                     }
-                } else {
-                    this._callStore(store, 'applyColorGrade', args.clipId, args.adjustments);
+                    if (!targets.length) return { action, success: false, error: 'No target video clips were found for the color grade.' };
+                    this._callStore(store, 'saveToHistory');
+                    for (const { track, clip } of targets) {
+                        const grading = mergeColorGrade(clip.grading || {}, adjustments);
+                        grading._manuallyAdjusted = true;
+                        this._callStore(store, 'updateClip', track.id, clip.id, { grading }, { skipHistory: true });
+                    }
+                    return { action, success: true, clipIds: targets.map(({ clip }) => clip.id), adjustmentKeys: Object.keys(adjustments) };
+                } catch (error) {
+                    return { action, success: false, error: error.message };
                 }
-                return { action, success: true };
             }
             case 'undo':           this._callStore(store, 'undo'); return { action, success: true };
             case 'redo':           this._callStore(store, 'redo'); return { action, success: true };

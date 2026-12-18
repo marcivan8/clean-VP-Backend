@@ -131,9 +131,13 @@ export function describeToolCapabilities(definitions = []) {
             effects = ['Places an acoustic effect (whoosh, impact, riser, pop) on the audio track synchronized with visual event.'];
             verification = 'Verify an SFX audio clip is placed at the specified timestamp at balanced mix volume.';
             preconditions.push('Audio track is available.');
-        } else if (name === 'apply_lut' || name === 'color_grade_clip') {
-            effects = ['Applies 3D LUT or primary color grading matrix to video clips for unified cinematic look.'];
-            verification = 'Verify target clips have lutId or color grade parameters registered in timeline state.';
+        } else if (name === 'color_grade_clip') {
+            effects = ['Applies validated, exportable per-clip tone, white balance, color wheels, RGB curves and selective HSL adjustments; partial edits preserve unmentioned grade controls.'];
+            verification = 'Verify every requested adjustment is persisted on the target video clip(s).';
+            preconditions.push('A video clip is selected or the request names an explicit timeline target.');
+        } else if (name === 'apply_lut') {
+            effects = ['Finds and applies a curated 3D LUT look to video clips.'];
+            verification = 'Verify the LUT and derived grade are registered in timeline state.';
             preconditions.push('Video clips exist on the timeline.');
         } else if (name === 'auto_captions') {
             effects = ['Generates synchronized per-word subtitles on the text/caption track.'];
