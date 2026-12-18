@@ -11,7 +11,7 @@ import TransitionBox from './TransitionBox.jsx';
 import { Scissors, ZoomIn, ZoomOut, Copy, Type, Palette, Undo2, Redo2, ChevronsRight, Magnet, ChevronLeft, ChevronRight, Wind } from 'lucide-react';
 
 const RULER_H    = 24;   // h-6 = 24px (ruler height)
-const CHAPTER_BAND_H = 24;
+const CHAPTER_BAND_H = 16;
 const LABEL_W         = 128; // w-32 = 128px (track label column) — desktop
 // On a 375-430px phone, a 128px label column eats ~30-34% of the width before
 // any clip is even visible. Narrower on mobile gives the actual clips (the
@@ -789,7 +789,7 @@ const Timeline = () => {
                 {hasChapterBand && (
                     <div className="flex shrink-0 sticky top-0 z-20 border-b border-white/10" style={{ height: `${CHAPTER_BAND_H}px`, background: 'var(--bg-2)' }}>
                         <div
-                            className="shrink-0 flex items-center px-2 border-r text-[9px] uppercase tracking-[0.12em] font-semibold"
+                            className="shrink-0 flex items-center px-2 border-r text-[8px] uppercase tracking-[0.12em] font-semibold"
                             style={{ width: `${labelW}px`, color: 'var(--fg-3)', borderColor: 'var(--line-soft)', background: 'var(--bg-2)' }}
                         >
                             Chapters
@@ -811,7 +811,7 @@ const Timeline = () => {
                                     >
                                         <button
                                             type="button"
-                                            className="flex h-full w-full items-center px-2 text-[9px] font-semibold uppercase tracking-wide text-white/95 hover:brightness-110 focus-visible:outline focus-visible:outline-1 focus-visible:outline-white"
+                                            className="flex h-full w-full items-center px-1 text-[8px] font-semibold uppercase tracking-wide text-white/95 hover:brightness-110 focus-visible:outline focus-visible:outline-1 focus-visible:outline-white"
                                             title={`${label} · ${formatTime(start)}–${formatTime(end)} · Click to jump to chapter`}
                                             aria-label={`Chapter ${label}, ${formatTime(start)} to ${formatTime(end)}. Click to jump to chapter.`}
                                             onClick={() => seek(start)}

@@ -123,10 +123,12 @@ const VISUAL_TYPE_PRIORITY = { video: 0, image: 0, overlay: 1 };
 function sortedVisualTracks(tracks) {
     return (Array.isArray(tracks) ? tracks : [])
         .filter(t => t && VISUAL_TRACK_TYPES.has(t.type) && Array.isArray(t.clips))
-        // Chapter markers are navigation only: never a layer to draw.
-        .map(t => (t.clips.some(c => c?.isChapter || c?.type === 'marker')
-            ? { ...t, clips: t.clips.filter(c => !c?.isChapter && c?.type !== 'marker') }
-            : t))
+        // Chapter markers are navigation only: never a layer to draw or
+        // include in base/overlay role selection. Keeping a chapter-only track
+        // here makes the real video track look like a second visual layer,
+        // which duplicates the footage as a picture-in-picture in preview.
+        .map(t => ({ ...t, clips: t.clips.filter(c => !c?.isChapter && c?.type !== 'marker') }))
+        .filter(t => t.clips.length > 0)
         .map((t, idx) => ({
             track: t,
             priority: VISUAL_TYPE_PRIORITY[t.type] ?? 0,
