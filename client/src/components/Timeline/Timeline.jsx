@@ -11,6 +11,7 @@ import TransitionBox from './TransitionBox.jsx';
 import { Scissors, ZoomIn, ZoomOut, Copy, Type, Palette, Undo2, Redo2, ChevronsRight, Magnet, ChevronLeft, ChevronRight, Wind } from 'lucide-react';
 
 const RULER_H    = 24;   // h-6 = 24px (ruler height)
+const CHAPTER_BAND_H = 24;
 const LABEL_W         = 128; // w-32 = 128px (track label column) — desktop
 // On a 375-430px phone, a 128px label column eats ~30-34% of the width before
 // any clip is even visible. Narrower on mobile gives the actual clips (the
@@ -26,13 +27,14 @@ const Timeline = () => {
     const { t } = useTranslation('editor');
     const { isMobile } = useDeviceType();
     const labelW = isMobile ? LABEL_W_MOBILE : LABEL_W;
-    const { tracks, duration, zoomLevel, seek, setZoomLevel, undo, redo, past, future, mainTrackMagnet, setMainTrackMagnet, selectedTimelineRange, targetFindings } = useTimelineStore(useShallow(state => ({
+    const { tracks, duration, zoomLevel, seek, setZoomLevel, undo, redo, past, future, removeClip, mainTrackMagnet, setMainTrackMagnet, selectedTimelineRange, targetFindings } = useTimelineStore(useShallow(state => ({
         mainTrackMagnet:    state.mainTrackMagnet,
         setMainTrackMagnet: state.setMainTrackMagnet,
         tracks:      state.tracks,
         duration:    state.duration,
         zoomLevel:   state.zoomLevel,
         seek:        state.seek,
+        removeClip:  state.removeClip,
         setZoomLevel: state.setZoomLevel,
         undo:        state.undo,
         redo:        state.redo,
@@ -41,6 +43,19 @@ const Timeline = () => {
         selectedTimelineRange: state.selectedTimelineRange,
         targetFindings: state.targetFindings,
     })));
+    const chapterMarkers = React.useMemo(() => (tracks || []).flatMap(track =>
+        (track.clips || [])
+            .filter(clip => clip?.isChapter === true || clip?.type === 'marker')
+            .map(clip => ({ ...clip, trackId: track.id, trackName: track.name }))
+    ).sort((a, b) => a.start - b.start), [tracks]);
+    const visibleTracks = React.useMemo(() => (tracks || []).flatMap(track => {
+        const clips = (track.clips || []).filter(clip => !(clip?.isChapter === true || clip?.type === 'marker'));
+        return clips.length || !(track.clips || []).some(clip => clip?.isChapter === true || clip?.type === 'marker')
+            ? [{ ...track, clips }]
+            : [];
+    }), [tracks]);
+    const hasChapterBand = chapterMarkers.length > 0;
+    const timelineHeaderHeight = RULER_H + (hasChapterBand ? CHAPTER_BAND_H : 0);
 
     // Hoisted out of the toolbar JSX: that row is not rendered on mobile, and a
     // hook inside conditionally-rendered JSX would change the hook order.
@@ -83,9 +98,9 @@ const Timeline = () => {
         const rect = area.getBoundingClientRect();
         return {
             x: clientX - rect.left + area.scrollLeft,
-            y: clientY - rect.top + area.scrollTop - RULER_H,
+            y: clientY - rect.top + area.scrollTop - timelineHeaderHeight,
         };
-    }, []);
+    }, [timelineHeaderHeight]);
 
     const getAssetDropPreview = (event) => {
         const area = tracksAreaRef.current;
@@ -233,6 +248,7 @@ const Timeline = () => {
                 const ids = [];
                 for (const track of useTimelineStore.getState().tracks) {
                     for (const clip of track.clips || []) {
+                        if (clip?.isChapter === true || clip?.type === 'marker') continue;
                         if ((clip.start + clip.duration) > tStart && clip.start < tEnd) {
                             ids.push(clip.id);
                         }
@@ -760,7 +776,7 @@ const Timeline = () => {
                 {showScrollHint && (
                     <div
                         className="pointer-events-none absolute right-0 top-6 bottom-0 z-30 flex items-center pr-2"
-                        style={{ width: 64, background: 'linear-gradient(to right, transparent, rgba(0,0,0,0.55))' }}
+                        style={{ top: `${timelineHeaderHeight}px`, width: 64, background: 'linear-gradient(to right, transparent, rgba(0,0,0,0.55))' }}
                     >
                         <ChevronsRight
                             className="w-4 h-4 ml-auto animate-pulse"
@@ -768,8 +784,63 @@ const Timeline = () => {
                         />
                     </div>
                 )}
+                {/* Chapter structure lives above the ruler as timeline metadata,
+                    never as a media track or exportable clip. */}
+                {hasChapterBand && (
+                    <div className="flex shrink-0 sticky top-0 z-20 border-b border-white/10" style={{ height: `${CHAPTER_BAND_H}px`, background: 'var(--bg-2)' }}>
+                        <div
+                            className="shrink-0 flex items-center px-2 border-r text-[9px] uppercase tracking-[0.12em] font-semibold"
+                            style={{ width: `${labelW}px`, color: 'var(--fg-3)', borderColor: 'var(--line-soft)', background: 'var(--bg-2)' }}
+                        >
+                            Chapters
+                        </div>
+                        <div className="relative shrink-0 overflow-hidden" style={{ width: `${duration * zoomLevel}px`, minWidth: '100%', height: `${CHAPTER_BAND_H}px` }}>
+                            {chapterMarkers.map((marker, index) => {
+                                const color = marker.markerColor || '#3B82F6';
+                                const start = Math.max(0, Number(marker.start) || 0);
+                                const end = Math.min(duration, start + Math.max(0, Number(marker.duration) || 0));
+                                const width = Math.max(0, (end - start) * zoomLevel);
+                                if (width <= 0) return null;
+                                const label = marker.label || marker.name || `Chapter ${index + 1}`;
+                                return (
+                                    <div
+                                        key={marker.id || `chapter-${index}`}
+                                        className="group absolute inset-y-0 overflow-hidden border-r border-black/25"
+                                        style={{ left: `${start * zoomLevel}px`, width: `${width}px`, backgroundColor: color }}
+                                        onMouseDown={event => event.stopPropagation()}
+                                    >
+                                        <button
+                                            type="button"
+                                            className="flex h-full w-full items-center px-2 text-[9px] font-semibold uppercase tracking-wide text-white/95 hover:brightness-110 focus-visible:outline focus-visible:outline-1 focus-visible:outline-white"
+                                            title={`${label} · ${formatTime(start)}–${formatTime(end)} · Click to jump to chapter`}
+                                            aria-label={`Chapter ${label}, ${formatTime(start)} to ${formatTime(end)}. Click to jump to chapter.`}
+                                            onClick={() => seek(start)}
+                                        >
+                                            <span className="truncate">{label}</span>
+                                        </button>
+                                        {width >= 32 && (
+                                            <button
+                                                type="button"
+                                                className={`absolute right-0.5 top-1/2 -translate-y-1/2 flex h-4 w-4 items-center justify-center rounded-full bg-black/40 text-[11px] leading-none text-white hover:bg-black/70 focus:opacity-100 ${isMobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+                                                title={`Delete chapter ${label}`}
+                                                aria-label={`Delete chapter ${label}`}
+                                                onClick={() => removeClip(marker.trackId, marker.id, { only: true })}
+                                            >
+                                                ×
+                                            </button>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+
                 {/* Ruler */}
-                <div className="flex h-6 border-b border-white/5 bg-black/20 sticky top-0 z-10 shrink-0">
+                <div
+                    className="flex h-6 border-b border-white/5 bg-black/20 sticky z-10 shrink-0"
+                    style={{ top: hasChapterBand ? `${CHAPTER_BAND_H}px` : '0px' }}
+                >
                     <div className="border-r shrink-0" style={{ width: `${labelW}px`, borderColor: "var(--line-soft)", background: "var(--bg-2)" }}></div>
                     <div
                         className="flex-1 relative cursor-pointer"
@@ -802,7 +873,8 @@ const Timeline = () => {
                 {/* Vertical Playhead Line — full height, offset by the (responsive) label column width */}
                 <div
                     ref={playheadLineRef}
-                    className="absolute top-6 bottom-0 w-px bg-red-500 z-50 pointer-events-none"
+                    className="absolute bottom-0 w-px bg-red-500 z-50 pointer-events-none"
+                    style={{ top: `${timelineHeaderHeight}px` }}
                     // No `left` here -- the useLayoutEffect above is the only
                     // writer of this element's position (see its comment).
                 />
@@ -855,9 +927,7 @@ const Timeline = () => {
                         <div className="absolute -top-1 -left-1.5 w-3 h-3 bg-red-500 rotate-45 transform shadow-sm"></div>
                     </div>
 
-                    {tracks.map(track => (
-                        <Track key={track.id} track={track} labelWidth={labelW} compact={isMobile} />
-                    ))}
+                    {visibleTracks.map(track => <Track key={track.id} track={track} labelWidth={labelW} compact={isMobile} />)}
 
                     {/* Rubber-band selection box */}
                     {selBox && (
@@ -873,7 +943,7 @@ const Timeline = () => {
                     )}
                 </div>
                 {tracks.length === 0 && (
-                    <div className="pointer-events-none absolute left-0 right-0 top-12 flex justify-center">
+                    <div className="pointer-events-none absolute left-0 right-0 flex justify-center" style={{ top: `${timelineHeaderHeight + 24}px` }}>
                         <span className="rounded-full border border-white/10 bg-black/30 px-3 py-1.5 text-xs text-white/45">
                             Drop media here to create a timeline track
                         </span>
@@ -882,8 +952,8 @@ const Timeline = () => {
                 {assetDropPreview !== null && (
                     <div
                         data-testid="asset-drop-indicator"
-                        className="pointer-events-none absolute top-6 bottom-0 z-[60] w-0.5 bg-cyan-300 shadow-[0_0_8px_rgba(103,232,249,0.9)]"
-                        style={{ left: `${labelW + assetDropPreview.time * zoomLevel}px` }}
+                        className="pointer-events-none absolute bottom-0 z-[60] w-0.5 bg-cyan-300 shadow-[0_0_8px_rgba(103,232,249,0.9)]"
+                        style={{ top: `${timelineHeaderHeight}px`, left: `${labelW + assetDropPreview.time * zoomLevel}px` }}
                     >
                         <span className="absolute -top-1 -left-[3px] h-2 w-2 rounded-full bg-cyan-200 shadow-[0_0_8px_rgba(103,232,249,0.9)]" />
                     </div>
