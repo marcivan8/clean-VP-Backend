@@ -12,7 +12,7 @@
 import useTimelineStore from '../store/useTimelineStore.js';
 import useAIStore from '../store/useAIStore.js';
 import { editJobManager } from './EditJobManager.js';
-import { buildAutopilotSteps, getEditingStyle, inferEditingStyle } from './EditingStyles.js';
+import { buildAutopilotSteps, getEditingStyle, hasSingleAngleInterviewSource, inferEditingStyle } from './EditingStyles.js';
 import { beginAutoRun, endAutoRun } from './autoRunContext.js';
 import { decide } from './EditPolicy.js';
 import { selectPrimaryNarrationAsset } from './PrimarySourceSelector.js';
@@ -79,7 +79,10 @@ export async function runAutopilot(request, opts = {}) {
     // pick its moment. Caption clips are always (re)placed after the cuts.
     let visualClips = (store.tracks || []).filter(track => track.type === 'video').flatMap(track => track.clips || [])
         .filter(clip => ['video', 'image'].includes(clip.type));
-    const visualAssets = (store.assets || []).filter(asset => ['video', 'image'].includes(String(asset.type || '').toLowerCase()) && !asset.provider && !isReferenceAsset(asset));
+    const visualAssets = (store.assets || []).filter(asset => {
+        const type = String(asset.type || '').toLowerCase();
+        return (type.startsWith('video') || type === 'image') && !asset.provider && !isReferenceAsset(asset);
+    });
 
     // Mobile creation is narration-led when the user uploads video footage.
     // Do not turn every rush into a sequential base montage: establish one
@@ -135,33 +138,17 @@ export async function runAutopilot(request, opts = {}) {
     const imageOnlyProject = [...visualClips.map(clip => clip.type), ...visualAssets.map(asset => asset.type)].length > 0
         && [...visualClips.map(clip => clip.type), ...visualAssets.map(asset => asset.type)].every(type => type === 'image');
     const visualOnly = !hasTranscript && (explicitSilent || imageOnlyProject);
-    const hasVideoSource = visualClips.some(clip => clip.type === 'video') || visualAssets.some(asset => asset.type === 'video');
-    // Virtual multicam synthesizes camera crops from one source angle. Scope
-    // the automatic pass to a single original video source on the timeline (or
-    // a project containing one video before its initial montage). Multiple
-    // source videos may already be separate camera angles, so leave those to
-    // an explicit user request. Existing virtualCam tags make the pass
-    // ineligible too, preventing repeated Auto runs from stacking/re-splitting.
-    const assetById = new Map((store.assets || []).map(asset => [asset.id, asset]));
-    const isOriginalVideoAsset = asset =>
-        String(asset?.type || '').toLowerCase().startsWith('video')
-        && !asset?.provider
-        && !asset?.isStock
-        && !isReferenceAsset(asset);
+    const hasVideoSource = visualClips.some(clip => clip.type === 'video') || visualAssets.some(asset => String(asset.type || '').toLowerCase().startsWith('video'));
+    // Virtual multicam is useful on a one-camera interview even when the asset
+    // metadata was only partially hydrated. Resolve source identity from the
+    // timeline clip IDs first, accepting an unknown asset record as a source;
+    // the execution engine will report a real missing-media failure if it
+    // cannot resolve it. Existing angle tags still prevent repeat splitting.
     const timelineVideoClips = visualClips.filter(clip => clip.type === 'video');
-    const hasVirtualAngles = timelineVideoClips.some(clip => !!clip.virtualCam);
-    const videoSourceIds = timelineVideoClips.length
-        ? [...new Set(timelineVideoClips
-            .filter(clip => clip.assetId && isOriginalVideoAsset(assetById.get(clip.assetId)))
-            .map(clip => clip.assetId))]
-        : visualClips.length === 0
-            ? [...new Set(visualAssets.filter(isOriginalVideoAsset).map(asset => asset.id))]
-            : [];
-    const singleAngleInterview = videoSourceIds.length === 1
-        && !hasVirtualAngles
-        && (!timelineVideoClips.length || timelineVideoClips.every(clip =>
-            clip.assetId && isOriginalVideoAsset(assetById.get(clip.assetId))
-        ));
+    const singleAngleInterview = hasSingleAngleInterviewSource(
+        timelineVideoClips,
+        (store.assets || []).filter(asset => !isReferenceAsset(asset)),
+    );
     const hasBrandReference = /\b(brand|logo|reference|mood ?board|inspiration|style guide)\b/i.test(request)
         || visualAssets.some(asset => asset.type === 'image' && /\b(brand|logo|kit|reference|mood.?board|inspiration|style.?guide)\b/i.test(asset.name || ''));
     const videoOnly = /\b(video(?:s| clips?)? only|use only the video)\b/i.test(request)

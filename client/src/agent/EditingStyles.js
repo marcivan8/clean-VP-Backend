@@ -120,6 +120,31 @@ export function normalizeEditingMode(mode) {
     return mode === 'auto' ? 'auto' : 'normal';
 }
 
+/**
+ * Whether Interview Auto should attempt synthetic camera angles. A timeline
+ * clip's linked asset can be temporarily absent during hydration, so source
+ * IDs are authoritative when present; known references, stock, and non-video
+ * assets remain excluded.
+ */
+export function hasSingleAngleInterviewSource(videoClips = [], assets = []) {
+    const clips = (Array.isArray(videoClips) ? videoClips : []).filter(clip => clip?.type === 'video');
+    if (clips.some(clip => !!clip.virtualCam)) return false;
+    const assetById = new Map((Array.isArray(assets) ? assets : []).map(asset => [asset.id, asset]));
+    const isEligibleAsset = asset => !asset || (
+        String(asset.type || '').toLowerCase().startsWith('video')
+        && !asset.provider && !asset.isStock && !asset.assistantReference && !asset.is_reference
+    );
+    const timelineIds = [...new Set(clips.map(clip => clip.assetId).filter(Boolean))];
+    if (clips.length) {
+        return timelineIds.length === 1
+            && clips.every(clip => clip.assetId === timelineIds[0] && isEligibleAsset(assetById.get(clip.assetId)))
+            && isEligibleAsset(assetById.get(timelineIds[0]));
+    }
+    const binSources = (Array.isArray(assets) ? assets : []).filter(asset => isEligibleAsset(asset)
+        && String(asset?.type || '').toLowerCase().startsWith('video'));
+    return binSources.length === 1;
+}
+
 // A request that only says "go": the playbook alone is the edit.
 const GENERIC_REQUEST = /^(please\s+)?(edit|edit it|edit this|edit this video|edit this clip|edit the video|edit my video|edit my clip|go|start|do it|run|auto edit|make it|make the edit|fais le montage|monte la vid[eé]o|monte|vas[- ]y|lance|lance le montage|[eé]dite|[eé]dite la vid[eé]o|[eé]dite ma vid[eé]o)[\s.!]*$/i;
 // Naming the selected format/style is still a generic request to run its Auto
@@ -280,4 +305,4 @@ export function styleContext(styleId, mode) {
     return { id: style.id, mode: normalizeEditingMode(mode), guidance: style.guidance, recipe: style.recipeId, targetDurationSec: style.targetDuration, maxDurationSec: style.maxDuration };
 }
 
-export default { EDITING_STYLES, EDITING_STYLE_IDS, EDITING_MODES, getEditingStyle, stylePacing, zoomStyleFromText, normalizeEditingMode, isGenericEditRequest, isReferenceGuidedEditRequest, isQuestion, buildAutopilotSteps, styleContext };
+export default { EDITING_STYLES, EDITING_STYLE_IDS, EDITING_MODES, getEditingStyle, stylePacing, zoomStyleFromText, normalizeEditingMode, hasSingleAngleInterviewSource, isGenericEditRequest, isReferenceGuidedEditRequest, isQuestion, buildAutopilotSteps, styleContext };

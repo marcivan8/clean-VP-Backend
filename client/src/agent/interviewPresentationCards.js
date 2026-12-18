@@ -6,20 +6,6 @@
 
 const finite = value => Number.isFinite(Number(value)) ? Number(value) : null;
 
-function timelineTimeForSourceTime(sourceTime, clips) {
-    const matches = (clips || []).filter(clip => {
-        const offset = finite(clip.offset) ?? 0;
-        const speed = finite(clip.speed) > 0 ? finite(clip.speed) : 1;
-        const sourceEnd = offset + (finite(clip.duration) || 0) * speed;
-        return sourceTime >= offset - 0.02 && sourceTime <= sourceEnd + 0.02;
-    }).map(clip => {
-        const offset = finite(clip.offset) ?? 0;
-        const speed = finite(clip.speed) > 0 ? finite(clip.speed) : 1;
-        return (finite(clip.start) || 0) + Math.max(0, (sourceTime - offset) / speed);
-    });
-    return matches.length ? Math.min(...matches) : null;
-}
-
 function roleTitle(info) {
     const explicit = String(info?.jobTitle || info?.occupation || info?.title || '').trim();
     if (explicit) return explicit;
@@ -44,10 +30,9 @@ export function planInterviewPresentationCards({ speakerMap = {}, captions = [],
         ? entries.map(([id, info]) => ({
             id, info: info || {},
             words: (info?.words || []).length ? info.words : (captionWords.get(id) || []),
-            sourceTimed: (info?.words || []).length > 0,
         }))
         : (() => {
-            return [...captionWords].map(([id, words]) => ({ id, info: {}, words, sourceTimed: false }));
+            return [...captionWords].map(([id, words]) => ({ id, info: {}, words }));
         })();
 
     const planned = [];
@@ -55,9 +40,17 @@ export function planInterviewPresentationCards({ speakerMap = {}, captions = [],
         const times = speaker.words.map(word => finite(word?.start)).filter(time => time !== null);
         if (!times.length) continue;
         const firstWord = Math.min(...times);
-        const start = speaker.sourceTimed
-            ? timelineTimeForSourceTime(firstWord, videoClips)
-            : firstWord;
+        // Auto's cards introduce a person while their close-up is on screen.
+        // Use the camera tag emitted by virtual_multicam, not the first word
+        // in the source timeline (which is often still a two-person wide shot).
+        const closeUp = (videoClips || [])
+            .filter(clip => clip?.virtualCam
+                && clip.virtualCam.speaker === speaker.id
+                && !['wide', 'reactionA', 'reactionB'].includes(clip.virtualCam.angle)
+                && (finite(clip.duration) || 0) >= 1.25)
+            .sort((a, b) => (finite(a.start) || 0) - (finite(b.start) || 0))[0];
+        if (!closeUp) continue;
+        const start = Math.max(0, finite(closeUp.start) || 0);
         if (start === null || start < 0 || (duration > 0 && start >= duration)) continue;
 
         const title = roleTitle(speaker.info);
@@ -72,7 +65,7 @@ export function planInterviewPresentationCards({ speakerMap = {}, captions = [],
         const name = metadataName || (label && !/^speaker[_ -]?\d+$/i.test(label) && !/^(interviewer|host|presenter|guest|interviewee)$/i.test(label)
             ? label
             : fallbackName);
-        planned.push({ speakerId: speaker.id, name, role: title, start: Math.max(0, start), duration: Math.min(4.5, Math.max(0.5, duration > start ? duration - start : 4.5)) });
+        planned.push({ speakerId: speaker.id, name, role: title, start, duration: Math.min(4.5, finite(closeUp.duration) || 0) });
     }
     return planned.sort((a, b) => a.start - b.start);
 }
@@ -102,7 +95,7 @@ export function placeInterviewPresentationCards(store) {
             role: card.role,
             color: '#FFFFFF',
             autoInterviewSpeakerId: card.speakerId,
-        }, { start: card.start, duration: card.duration, x: 27, y: 82, select: false, skipHistory: true });
+        }, { start: card.start, duration: card.duration, x: 40, y: 82, select: false, skipHistory: true });
         if (result?.success) placed++;
     }
     return { placed, skipped: placed ? null : 'speaker cards already exist' };

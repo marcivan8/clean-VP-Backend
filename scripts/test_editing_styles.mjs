@@ -107,6 +107,7 @@ await check('playbooks: cuts first, captions after them, levelling after cuts', 
     assert.deepEqual(keys('vlog'), ['silences', 'enhance', 'captions', 'creative', 'motion']);
     assert.deepEqual(keys('podcast'), ['cleanup', 'captions', 'motion']);
     assert.deepEqual(keys('interview'), ['cleanup', 'captions', 'speaker_cards', 'motion']);
+    assert.deepEqual(keys('interview', 'edit it', { hasTranscript: true, singleAngleInterview: true }), ['cleanup', 'multicam', 'captions', 'speaker_cards', 'motion']);
     assert.deepEqual(keys('reel'), ['short', 'vertical', 'cleanup', 'finish']);
     assert.deepEqual(keys('reel', 'go', {}), ['transcript', 'short', 'vertical', 'cleanup', 'finish']);
     const referenceSteps = ES.buildAutopilotSteps('reel', 'I want to edit my video just like this reference video', { hasTranscript: true, hasStyleReference: true });
@@ -128,35 +129,61 @@ await check('playbooks: cuts first, captions after them, levelling after cuts', 
     assert.deepEqual(keys('talking_head', 'edit it', { hasTranscript: false, visualOnly: true }), ['montage']);
     assert.deepEqual(keys('reel', 'edit it', { hasTranscript: false, visualOnly: true }), ['montage', 'vertical']);
 });
-await check('speaker cards use diarized labels/roles and map source times through timeline cuts', () => {
+await check('interview Auto detects one source despite late asset hydration and keeps existing angles untouched', () => {
+    assert.equal(ES.hasSingleAngleInterviewSource(
+        [{ type: 'video', assetId: 'asset-1' }, { type: 'video', assetId: 'asset-1' }],
+        [],
+    ), true, 'unknown asset metadata must not suppress the multicam step');
+    assert.equal(ES.hasSingleAngleInterviewSource(
+        [{ type: 'video', assetId: 'asset-1' }],
+        [{ id: 'asset-1', type: 'video/mp4' }],
+    ), true, 'MIME-style video asset types are eligible');
+    assert.equal(ES.hasSingleAngleInterviewSource(
+        [{ type: 'video', assetId: 'asset-1', virtualCam: { angle: 'wide' } }],
+        [{ id: 'asset-1', type: 'video' }],
+    ), false, 'already processed footage must not be split again');
+});
+
+await check('speaker cards are centered and only placed on the matching speaker close-up', () => {
     const planned = planInterviewPresentationCards({
         speakerMap: {
             SPEAKER_00: { role: 'interviewer', label: 'Interviewer', words: [{ word: 'hello', start: 5, end: 5.3 }] },
             SPEAKER_01: { role: 'guest', label: 'Guest', words: [{ word: 'thanks', start: 12, end: 12.3 }] },
         },
         videoClips: [
-            { start: 0, duration: 7, offset: 0, speed: 1 },
-            { start: 7, duration: 10, offset: 10, speed: 1 },
+            { start: 0, duration: 7, offset: 0, speed: 1, virtualCam: { angle: 'wide', speaker: null } },
+            { start: 2.9, duration: 2.7, offset: 2.9, speed: 1, virtualCam: { angle: 'speakerA', speaker: 'SPEAKER_00' } },
+            { start: 7, duration: 10, offset: 10, speed: 1, virtualCam: { angle: 'wide', speaker: null } },
+            { start: 9.4, duration: 3.2, offset: 12.4, speed: 1, virtualCam: { angle: 'speakerB', speaker: 'SPEAKER_01' } },
         ],
         duration: 17,
     });
     assert.deepEqual(planned.map(card => [card.name, card.role, card.start]), [
-        ['Interviewer', 'Host', 5], ['Guest', 'Interview guest', 9],
+        ['Interviewer', 'Host', 2.9], ['Guest', 'Interview guest', 9.4],
     ]);
     const named = planInterviewPresentationCards({
         speakerMap: { spk: { name: 'Amina', jobTitle: 'Founder', words: [{ word: 'welcome', start: 0 }] } },
-        videoClips: [{ start: 0, duration: 10, offset: 0, speed: 1 }], duration: 10,
+        videoClips: [{ start: 0, duration: 10, offset: 0, speed: 1, virtualCam: { angle: 'close', speaker: 'spk' } }], duration: 10,
     });
     assert.deepEqual([named[0].name, named[0].role], ['Amina', 'Founder']);
     setTimeline(17, { editingStyle: 'interview', speakerMap: {
         SPEAKER_00: { role: 'interviewer', label: 'Interviewer', words: [{ word: 'hello', start: 5, end: 5.3 }] },
         SPEAKER_01: { role: 'guest', label: 'Guest', words: [{ word: 'thanks', start: 12, end: 12.3 }] },
     } });
+    const liveTracks = S.getState().tracks.map(track => track.type === 'video' ? {
+        ...track,
+        clips: [
+            { ...track.clips[0], id: 'v1a', start: 0, duration: 7, offset: 0, virtualCam: { angle: 'speakerA', speaker: 'SPEAKER_00' } },
+            { ...track.clips[0], id: 'v1b', start: 7, duration: 10, offset: 7, virtualCam: { angle: 'speakerB', speaker: 'SPEAKER_01' } },
+        ],
+    } : track);
+    S.setState({ tracks: liveTracks });
     const placed = placeInterviewPresentationCards(S);
     assert.equal(placed.placed, 2);
     const cards = S.getState().tracks.flatMap(track => track.clips || []).filter(clip => clip.template?.kind === 'lower-third-minimal');
     assert.equal(cards.length, 2);
     assert.ok(cards.every(clip => clip.template.params.autoInterviewSpeakerId && clip.template.params.name && clip.template.params.role));
+    assert.ok(cards.every(clip => clip.x === 40 && clip.duration <= 4.5));
     assert.equal(placeInterviewPresentationCards(S).placed, 0, 'rerunning the recipe must not duplicate auto speaker cards');
 });
 await check('pacing per style', () => {
