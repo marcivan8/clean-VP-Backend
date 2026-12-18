@@ -532,7 +532,8 @@ const IDELayout = ({ mode = 'editor' }) => {
                     id: t.id,
                     type: t.type,
                     order: t.order ?? idx,
-                    clips: (t.clips || []).map(c => {
+                    // Chapter markers carry no media for the player.
+                    clips: (t.clips || []).filter(c => !c.isChapter && c.type !== 'marker').map(c => {
                         const sourceAsset = assets.find(a => a.id === c.assetId);
                         const assetRes = sourceAsset?.resolution || (sourceAsset?.width && sourceAsset?.height ? { w: sourceAsset.width, h: sourceAsset.height } : null);
                         const srcW = c.metadata?.resolution?.w || c.sourceWidth || assetRes?.w || null;

@@ -1,3 +1,4 @@
+import { chapterAnchorAt } from './chapterAnchors.js';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { performSilenceRemoval, performFillerRemoval, performAudioDenoise, performAudioNormalization } from '../services/autoEditService.js';
 import { ContentAnalyzer } from './ContentAnalyzer.js';
@@ -354,7 +355,7 @@ export const TOOL_DEFINITIONS = [
     // --- Long-Form Intelligence Engine Tools ---
     {
         name: "analyze_structure",
-        description: "Analyzes video content semantically — detects content type, segments the video by topic, finds the best hook, and identifies key narrative sections (Intro, Body, Outro). Does NOT execute any edits. Returns a full content analysis for user approval.",
+        description: "Shows the edited video's narrative structure in chat: analyzes its transcript, lists chapter names/topics with timeline time ranges, and identifies intro, body, conclusion and outro. Also refreshes transcript-grounded chapter markers on the timeline when story intelligence is sufficient. Use when the user asks for the video's outline, chapters, sections or structure.",
         parameters: {
             type: "object",
             properties: {
@@ -785,22 +786,61 @@ export function buildHighlightClipPayload(baseClip, segStart, segEnd, name) {
  */
 export function buildChapterMarkerPayloads(sections) {
     if (!Array.isArray(sections)) return [];
+    let chapterNumber = 0;
     return sections.map((section, i) => {
         const start = section?.start ?? 0;
         const end = section?.end ?? start;
         const duration = Math.max(0.1, end - start);
-        const label = section?.topic || section?.type || `Chapter ${i + 1}`;
+        const sectionType = String(section?.type || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        const topic = String(section?.topic || '').trim().slice(0, 100);
+        const topicType = topic.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        const roleType = !sectionType || /^(section|main|body|value|chapter)$/.test(sectionType) ? topicType : sectionType;
+        const role = /^(hook|intro|introduction)$/.test(roleType) ? 'intro'
+            : /^(outro|closing|ending)$/.test(roleType) ? 'outro'
+                : /^(conclusion|summary|takeaway)$/.test(roleType) ? 'conclusion'
+                    : 'chapter';
+        if (role === 'chapter') chapterNumber += 1;
+        const label = role === 'intro' ? (topic && !/^intro(?:duction)?$/i.test(topic) ? `Intro — ${topic}` : 'Intro')
+            : role === 'outro' ? (topic && !/^(outro|closing|ending)$/i.test(topic) ? `Outro — ${topic}` : 'Outro')
+                : role === 'conclusion' ? (topic && !/^(conclusion|summary|takeaway)$/i.test(topic) ? `Conclusion — ${topic}` : 'Conclusion')
+                    : `Chapter ${chapterNumber}${topic ? ` — ${topic}` : ''}`;
+        const markerColor = ({ intro: '#A855F7', chapter: '#3B82F6', outro: '#F59E0B', conclusion: '#10B981' })[role];
         return {
             id: `clip_chapter_${Date.now()}_${i}`,
             type: 'marker',
             isChapter: true,
+            chapterRole: role,
+            sectionType: sectionType || role,
+            markerColor,
+            chapterSource: 'story-intelligence',
             start,
             duration,
             offset: 0,
             label,
-            name: `Chapter ${i + 1} — ${label}`,
+            name: label,
         };
     });
+}
+
+/**
+ * Require a real, timestamped transcript and a minimally useful semantic
+ * outline before putting chapter markers on the timeline. Local fallback
+ * sections are deliberately excluded: they are clip boundaries, not story
+ * intelligence.
+ */
+function hasSufficientChapterEvidence(transcript, sections, duration, timestampedWordCount) {
+    const text = String(transcript?.text || '').trim();
+    const words = text.split(/\s+/).filter(Boolean);
+    if (words.length < 20 || text.length < 100 || timestampedWordCount < 20 || !Array.isArray(sections)) return false;
+    const maxDuration = Number(duration) || Infinity;
+    const valid = sections.filter(section => {
+        const start = Number(section?.start);
+        const end = Number(section?.end);
+        return Number.isFinite(start) && Number.isFinite(end) && start >= 0
+            && end - start >= 3 && start < maxDuration && end <= maxDuration + 1
+            && Boolean(String(section?.topic || section?.type || '').trim());
+    });
+    return valid.length >= 2;
 }
 
 // ── place_contextual_broll — matching helpers ───────────────────────────────
@@ -2355,6 +2395,7 @@ export class VideoEditorTools {
     async analyzeStructure({ platform = null, targetDuration = null } = {}, signal = null) {
         console.log('[VideoEditorTools] Running ContentAnalyzer...');
         const result = await ContentAnalyzer.analyze({ platform, targetDuration, signal });
+        const transcript = ContentAnalyzer._buildTranscriptPayload(this.store);
 
         // ContentAnalyzer silently degrades to _localAnalysis() whenever the
         // backend call fails (401, timeout, no transcript). That fallback does
@@ -2394,24 +2435,25 @@ export class VideoEditorTools {
         // viralEngine/structure.js's heuristic detectedSections into (both
         // share the {start,end,topic,type} shape) — see
         // buildChapterMarkerPayloads' doc comment for the full trace.
+        const chapters = await this.refreshChapterMarkersFromStory({
+            analysis: result,
+            transcript,
+            historyAlreadyGrouped: false,
+        });
+        const chaptersCreated = chapters.chaptersCreated || 0;
         const sections = result.structure?.sections || [];
-        let chaptersCreated = 0;
-
-        if (sections.length > 0) {
-            const state = this.store;
-            const chaptersTrackId = state.addTrack('video');
-            state.renameTrack(chaptersTrackId, 'Chapters');
-
-            for (const payload of buildChapterMarkerPayloads(sections)) {
-                state.addClip(chaptersTrackId, payload);
-                chaptersCreated++;
-            }
-        }
 
         const segmentCount = result.segments?.length || 0;
+        const formatTime = seconds => {
+            const value = Math.max(0, Math.floor(Number(seconds) || 0));
+            return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
+        };
+        const outline = (chaptersCreated > 0 ? buildChapterMarkerPayloads(sections) : [])
+            .filter(section => Number.isFinite(Number(section.start)) && Number(section.duration) > 0)
+            .map(section => `• ${section.label} (${formatTime(section.start)}–${formatTime(section.start + section.duration)})`);
         const message = chaptersCreated > 0
-            ? `Content analysis complete: ${segmentCount} segment(s) detected, ${chaptersCreated} chapter marker(s) placed on a new Chapters track.`
-            : `Content analysis complete: ${segmentCount} segment(s) detected. No distinct chapter sections found — nothing placed on the timeline.`;
+            ? `Edited video structure (${chaptersCreated} chapter markers placed):\n${outline.join('\n')}`
+            : `Content analysis complete: ${segmentCount} segment(s) detected. There was not enough transcript-backed story structure to outline the edit reliably.`;
 
         return {
             success: true,
@@ -2420,6 +2462,78 @@ export class VideoEditorTools {
             requiresApproval: false,
             chaptersCreated,
         };
+    }
+
+    /**
+     * Refresh the generated Chapters track from current transcript/story
+     * intelligence. Only clips tagged as generated chapter markers are
+     * replaced; user-authored markers and all other timeline content remain.
+     */
+    async refreshChapterMarkersFromStory({ analysis = null, transcript = null, signal = null, historyAlreadyGrouped = false } = {}) {
+        const state = this.store;
+        const transcriptPayload = transcript || ContentAnalyzer._buildTranscriptPayload(state);
+        if (!String(transcriptPayload?.text || '').trim()) {
+            return { success: true, skipped: true, chaptersCreated: 0, message: 'No transcript is available for chapter markers.' };
+        }
+        const timestampedWordCount = (state.captions || []).filter(word =>
+            Number.isFinite(Number(word?.start)) && Number.isFinite(Number(word?.end)) && Number(word.end) > Number(word.start)
+        ).length;
+
+        const result = analysis || await ContentAnalyzer.analyze({ signal });
+        if (!result?.success || result.localFallback) {
+            return { success: true, skipped: true, chaptersCreated: 0, message: 'Story intelligence did not return a grounded chapter outline.' };
+        }
+        const sections = Array.isArray(result.structure?.sections) ? result.structure.sections : [];
+        const duration = Number(state.duration) || (state.tracks || []).reduce((max, track) =>
+            Math.max(max, ...(track.clips || []).map(clip => (Number(clip.start) || 0) + (Number(clip.duration) || 0))), 0);
+        if (!hasSufficientChapterEvidence(transcriptPayload, sections, duration, timestampedWordCount)) {
+            return { success: true, skipped: true, chaptersCreated: 0, message: 'Transcript/story intelligence is not detailed enough to create reliable chapter markers.' };
+        }
+        if (signal?.aborted) return { success: false, skipped: true, chaptersCreated: 0, message: 'Chapter marker refresh was cancelled.' };
+
+        const existingGenerated = (state.tracks || []).flatMap(track =>
+            (track.clips || [])
+                .filter(clip => clip.isChapter && (
+                    clip.chapterSource === 'story-intelligence'
+                    || (track.name === 'Chapters' && !clip.chapterSource)
+                ))
+                .map(clip => ({ trackId: track.id, clipId: clip.id }))
+        );
+        let track = (state.tracks || []).find(candidate =>
+            (candidate.clips || []).some(clip => clip.isChapter && clip.chapterSource === 'story-intelligence')
+        ) || (state.tracks || []).find(candidate => candidate.name === 'Chapters' && candidate.type === 'video');
+        let openedGroup = false;
+        if (!historyAlreadyGrouped && typeof state.beginHistoryGroup === 'function') {
+            state.beginHistoryGroup();
+            openedGroup = true;
+        }
+        try {
+            for (const marker of existingGenerated) state.removeClip(marker.trackId, marker.clipId, { skipHistory: true, only: true });
+            if (!track) {
+                const trackId = state.addTrack('video', { skipHistory: true });
+                state.renameTrack(trackId, 'Chapters');
+                track = (this.store.tracks || []).find(candidate => candidate.id === trackId);
+            }
+            const trackId = track?.id;
+            if (!trackId) return { success: false, skipped: true, chaptersCreated: 0, message: 'Could not create a Chapters track.' };
+            const payloads = buildChapterMarkerPayloads(sections);
+            // Remember which source moment each marker points at, so later
+            // edits reposition it without asking the model again.
+            const tracksNow = this.store.tracks;
+            for (const payload of payloads) {
+                const anchor = chapterAnchorAt(tracksNow, payload.start);
+                if (anchor) payload.metadata = { chapterAnchor: anchor };
+            }
+            for (const payload of payloads) state.addClip(trackId, payload, { skipHistory: true });
+            return {
+                success: true,
+                skipped: false,
+                chaptersCreated: payloads.length,
+                message: `${payloads.length} chapter marker(s) refreshed from transcript story intelligence.`,
+            };
+        } finally {
+            if (openedGroup) state.endHistoryGroup?.();
+        }
     }
 
     /**

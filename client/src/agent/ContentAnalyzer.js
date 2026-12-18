@@ -114,6 +114,10 @@ export class ContentAnalyzer {
 
         (state.tracks || []).forEach(track => {
             (track.clips || []).forEach(clip => {
+                // Chapter markers are timeline annotations, not source footage.
+                // Feeding them back into story analysis skews clip counts and
+                // can make refreshed chapter outlines depend on old markers.
+                if (clip?.isChapter || clip?.type === 'marker') return;
                 clips.push({
                     id: clip.id,
                     name: clip.name || 'Untitled',

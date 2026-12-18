@@ -62,6 +62,7 @@ const Clip = ({ clip, trackId }) => {
     })));
     const isActive = activeClipId === clip.id;
     const isSelected = selectedClipIds && selectedClipIds.includes(clip.id);
+    const isChapterMarker = clip.isChapter === true || clip.type === 'marker';
     const [ctxMenu, setCtxMenu] = React.useState(null); // null | { x, y }
     // Mobile trim: live "old → new length" bubble while a handle is dragged.
     const [trimLabel, setTrimLabel] = React.useState(null); // null | { from, to }
@@ -339,7 +340,13 @@ const Clip = ({ clip, trackId }) => {
                 ...style,
                 // Separate the clip label from the lower waveform band like a
                 // conventional NLE clip, while retaining the clip's base color.
-                backgroundImage: 'linear-gradient(to bottom, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.06) 34%, rgba(0,0,0,0.18) 34%, rgba(0,0,0,0.34) 100%)',
+                ...(isChapterMarker ? {
+                    backgroundColor: clip.markerColor || '#3B82F6',
+                    backgroundImage: 'linear-gradient(to bottom, rgba(255,255,255,0.18), rgba(255,255,255,0.05))',
+                    borderColor: `${clip.markerColor || '#3B82F6'}CC`,
+                } : {
+                    backgroundImage: 'linear-gradient(to bottom, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.06) 34%, rgba(0,0,0,0.18) 34%, rgba(0,0,0,0.34) 100%)',
+                }),
             }}
             {...listeners}
             {...attributes}
@@ -347,7 +354,9 @@ const Clip = ({ clip, trackId }) => {
                 "absolute top-0 bottom-0 rounded-sm border border-white/15 overflow-hidden group flex flex-col select-none",
                 // Text clips use a CSS color (e.g. '#fff') for their content — use
                 // type-based Tailwind class for the timeline bar instead.
-                clip.type === 'text'
+                isChapterMarker
+                    ? 'bg-blue-500/80'
+                    : clip.type === 'text'
                     ? (clip.bgColor || 'bg-green-600/80')
                     : isAudioClip
                         ? 'bg-orange-500'
@@ -358,7 +367,7 @@ const Clip = ({ clip, trackId }) => {
                     ? "z-30 ring-2 ring-primary shadow-2xl"
                     : "opacity-50 z-30 ring-2 ring-primary")
             )}
-            title={`${clip.name} (${clip.duration.toFixed(2)}s)${clip.effects?.length ? ` · ${clip.effects.map(effect => effect.name).join(', ')}` : ''}`}
+            title={`${isChapterMarker ? `${clip.label || clip.name} · ` : ''}${clip.name} (${clip.duration.toFixed(2)}s)${clip.effects?.length ? ` · ${clip.effects.map(effect => effect.name).join(', ')}` : ''}`}
             onClick={(e) => {
                 e.stopPropagation();
                 if (e.metaKey || e.ctrlKey) {
@@ -377,12 +386,17 @@ const Clip = ({ clip, trackId }) => {
                 setCtxMenu({ x: e.clientX, y: e.clientY });
             }}
         >
-            <div className="px-2 py-0.5 text-[10px] font-medium text-white truncate drop-shadow-md flex justify-between items-center bg-black/10 pointer-events-none sticky top-0 z-10">
-                <span className="pointer-events-auto">{clip.name}</span>
+            <div
+                className={classNames(
+                    'px-2 py-0.5 text-[10px] font-medium text-white truncate drop-shadow-md flex items-center bg-black/10 pointer-events-none sticky top-0 z-10',
+                    isChapterMarker ? 'justify-center h-full text-center tracking-wide uppercase' : 'justify-between',
+                )}
+            >
+                <span className={classNames('pointer-events-auto truncate', isChapterMarker && 'px-2')}>{isChapterMarker ? (clip.label || clip.name) : clip.name}</span>
                 <button
                     type="button"
                     aria-label={`Delete ${clip.name || 'clip'}`}
-                    className={`p-0.5 hover:bg-white/20 rounded-full transition-opacity pointer-events-auto ${isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+                    className={`p-0.5 hover:bg-white/20 rounded-full transition-opacity pointer-events-auto ${isChapterMarker ? 'absolute right-1 top-1' : ''} ${isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
                     onPointerDown={(e) => {
                         e.stopPropagation(); // Prevent drag start
                     }}

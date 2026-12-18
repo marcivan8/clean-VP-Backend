@@ -26,6 +26,7 @@
  * layout.
  */
 
+import { planChapterRemap } from './chapterAnchors.js';
 import { authFetch }  from '../utils/authFetch.js';
 import { pollJobResult } from '../utils/jobPoller.js';
 import { stepLabel } from './stepLabels.js';
@@ -79,6 +80,28 @@ import { quotaReason } from '../lib/quotaReason.js';
 
 // See _deriveAudioPeaksForClip below.
 const DERIVED_PEAK_DB_FLOOR = -8;
+
+// Chapter markers only need repositioning when the main edit changes. Keep
+// this signature limited to editorial video state and exclude markers so a
+// marker refresh can never trigger itself on the next job.
+function chapterTimelineSignature(state) {
+    const tracks = (state?.tracks || []).filter(track => track.type === 'video').map(track => ({
+        id: track.id,
+        clips: (track.clips || []).filter(clip => !clip.isChapter && clip.type !== 'marker').map(clip => ({
+            id: clip.id,
+            start: clip.start,
+            duration: clip.duration,
+            offset: clip.offset,
+            assetId: clip.assetId,
+            sourceUrl: clip.sourceUrl || clip.url,
+            virtualCam: clip.virtualCam,
+            frame: clip.frame,
+            transform: clip.transform,
+            effects: clip.effects,
+        })),
+    }));
+    return JSON.stringify(tracks);
+}
 
 /** Resolve only explicitly attached reference assets, with a cached profile
  * preferred and a fail-open one-time analysis for older video references. */
@@ -509,6 +532,8 @@ export class MediaExecutionEngine {
         job.startTime = Date.now();
         job.setState(EXECUTION_STATES.RUNNING);
 
+        const timelineSignatureBefore = chapterTimelineSignature(useTimelineStore.getState());
+
         const isMultiStep = Array.isArray(job.commands) && job.commands.length > 1;
         if (isMultiStep) {
             try { useTimelineStore.getState().beginHistoryGroup?.(); } catch (_) {}
@@ -540,6 +565,26 @@ export class MediaExecutionEngine {
             const verified = await this.verifyExecution(job);
 
             if (verified) {
+                const currentState = useTimelineStore.getState();
+                const timelineChanged = timelineSignatureBefore !== chapterTimelineSignature(currentState);
+                if (timelineChanged) {
+                    // Arithmetic only, never a model call: the outline is written
+                    // when the user asks for it, and afterwards each marker just
+                    // follows its source moment. skipHistory folds the move into
+                    // the edit's own undo step.
+                    try {
+                        const { moves, drops } = planChapterRemap(currentState.tracks);
+                        for (const m of moves) {
+                            useTimelineStore.getState().updateClip(m.trackId, m.clipId,
+                                { start: m.start, duration: m.duration }, { skipHistory: true });
+                        }
+                        for (const d of drops) {
+                            useTimelineStore.getState().removeClip(d.trackId, d.clipId, { skipHistory: true, only: true });
+                        }
+                    } catch (error) {
+                        console.warn('[MediaExecutionEngine] Chapter marker reposition failed:', error.message);
+                    }
+                }
                 if (isMultiStep) {
                     try { useTimelineStore.getState().endHistoryGroup?.(); } catch (_) {}
                 }

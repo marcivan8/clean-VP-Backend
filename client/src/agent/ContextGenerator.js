@@ -399,6 +399,19 @@ export class ContextGenerator {
                 requiresApproval: state.contentAnalysis.requiresApproval,
             } : null,
 
+            // The chat model can answer structure/outline questions directly
+            // from the latest generated markers, without guessing or needing
+            // to rediscover sections from stale source-time analysis.
+            EditedVideoStructure: (state.tracks || []).flatMap(track => (track.clips || [])
+                .filter(clip => clip?.isChapter && clip.chapterSource === 'story-intelligence')
+                .map(clip => ({
+                    title: clip.label || clip.name || 'Chapter',
+                    role: clip.chapterRole || clip.sectionType || 'chapter',
+                    start: Number(clip.start) || 0,
+                    end: (Number(clip.start) || 0) + (Number(clip.duration) || 0),
+                })))
+                .sort((a, b) => a.start - b.start),
+
             // Keep display string for backward compat
             display: this.getTimelineContext().display
         };

@@ -123,6 +123,10 @@ const VISUAL_TYPE_PRIORITY = { video: 0, image: 0, overlay: 1 };
 function sortedVisualTracks(tracks) {
     return (Array.isArray(tracks) ? tracks : [])
         .filter(t => t && VISUAL_TRACK_TYPES.has(t.type) && Array.isArray(t.clips))
+        // Chapter markers are navigation only: never a layer to draw.
+        .map(t => (t.clips.some(c => c?.isChapter || c?.type === 'marker')
+            ? { ...t, clips: t.clips.filter(c => !c?.isChapter && c?.type !== 'marker') }
+            : t))
         .map((t, idx) => ({
             track: t,
             priority: VISUAL_TYPE_PRIORITY[t.type] ?? 0,

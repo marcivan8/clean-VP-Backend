@@ -205,18 +205,25 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
             const hasTranscript = body.contextSource?.includes('transcript');
             const hasFrames = body.contextSource?.includes('video_frames');
             const hasSavedVisual = body.contextSource?.includes('saved_visual_analysis');
+            const hasChapterStructure = body.contextSource?.includes('chapter_structure');
             const hasVisuals = hasFrames || hasSavedVisual;
             const sourceNotice = body.needsMoreContext
                 ? t('socialPublisher.copyBriefOnly', 'Drafted from your brief only. Add the video topic, key points, or audience for more specific copy.')
                 : hasTranscript && hasVisuals
-                    ? t('socialPublisher.copyGroundedBoth', 'Drafted using the edited video transcript and visual context. Review names and details before scheduling.')
+                    ? hasChapterStructure
+                        ? t('socialPublisher.copyGroundedAll', 'Drafted using the edited video transcript, chapter structure, and visual context. Review names and details before scheduling.')
+                        : t('socialPublisher.copyGroundedBoth', 'Drafted using the edited video transcript and visual context. Review names and details before scheduling.')
                     : hasTranscript
-                        ? t('socialPublisher.copyGroundedTranscript', 'Drafted using the edited video transcript. Review names and details before scheduling.')
+                        ? hasChapterStructure
+                            ? t('socialPublisher.copyGroundedStructure', 'Drafted using the edited video transcript and chapter structure. Review names and details before scheduling.')
+                            : t('socialPublisher.copyGroundedTranscript', 'Drafted using the edited video transcript. Review names and details before scheduling.')
                         : hasFrames
                             ? t('socialPublisher.copyGroundedVisual', 'Drafted using sampled video frames. Add a brief for more specific spoken-message details.')
                             : hasSavedVisual
                                 ? t('socialPublisher.copyGroundedSavedVisual', 'Drafted using saved scene analysis. Add the key spoken points for more specific copy.')
-                            : t('socialPublisher.copyBriefOnly', 'Drafted from your brief only. Add the video topic, key points, or audience for more specific copy.');
+                            : hasChapterStructure
+                                ? t('socialPublisher.copyGroundedStructureOnly', 'Drafted using the edited video chapter structure. Add key spoken points for more specific copy.')
+                                : t('socialPublisher.copyBriefOnly', 'Drafted from your brief only. Add the video topic, key points, or audience for more specific copy.');
             if (goalRequest) {
                 const result = await onRokaPrepared?.({ provider, sourceId: rokaSourceId || sourceKey, title: nextTitle, caption: nextCaption, scheduledAt, request: goalRequest });
                 if (result && !result.ok) throw new Error(result.error || 'The ROKA draft could not be saved for review.');

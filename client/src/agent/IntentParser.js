@@ -171,6 +171,10 @@ const NLP_MAP = {
         'what is in this video', 'understand this content',
         'break down the video', 'scan the video', 'review the content',
         'check the video', 'inspect the video',
+        'show me the video structure', 'show me the structure of this video',
+        'what is the structure of this video', 'what is the structure of the edited video',
+        'give me the video outline', 'show the chapters', 'list the chapters',
+        'summarize the sections of the video', 'what are the sections in this edit',
     ],
     hook: [
         'find the hook', 'find hook', 'best opening', 'strongest moment',

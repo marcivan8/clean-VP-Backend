@@ -149,13 +149,15 @@ section('3 · buildChapterMarkerPayloads — the previously-dead CHAPTER_START p
     check('one payload per section', payloads.length === 3);
     check('every payload is a real marker clip: type "marker" + isChapter true', payloads.every(p => p.type === 'marker' && p.isChapter === true),
         'this is exactly the shape TimelineEventDetector.js checks: clip.isChapter || clip.type === "marker"');
-    check('label prefers topic over type', payloads[0].label === 'Introduction');
-    check('label falls back to type when topic is absent', payloads[1].label === 'main');
-    check('label falls back to "Chapter N" when neither topic nor type is present', payloads[2].label === 'Chapter 3');
+    check('an intro section is labelled by its role', payloads[0].label === 'Intro' && payloads[0].chapterRole === 'intro');
+    check('a body section without a topic is "Chapter N"', payloads[1].label === 'Chapter 1');
+    check('chapter numbers count chapters only, not the intro', payloads[2].label === 'Chapter 2');
     check('offset is always 0 — a marker has no source media to offset into', payloads.every(p => p.offset === 0));
     check('zero-length section duration is floored to 0.1s', payloads[2].duration === 0.1);
     check('ids are unique across the batch', new Set(payloads.map(p => p.id)).size === 3);
-    check('name embeds a 1-indexed chapter number and the label', payloads[0].name === 'Chapter 1 — Introduction');
+    check('name matches the label', payloads.every(p => p.name === p.label));
+    check('a chapter topic is kept in its label',
+        buildChapterMarkerPayloads([{ start: 0, end: 10, topic: 'Pricing', type: 'main' }])[0].label === 'Chapter 1 — Pricing');
 }
 
 section('4 · Static wiring — findHook, identifyQuotableMoments, analyzeStructure actually call the helpers');
@@ -174,12 +176,21 @@ section('4 · Static wiring — findHook, identifyQuotableMoments, analyzeStruct
     check('findHook returns clipId in its result (so callers/tests can see the real edit happened)',
         /clipId:\s*highlightClipId/.test(vetSrcRaw));
 
-    check('analyzeStructure reads result.structure?.sections (the field the server route actually merges into)',
-        /const sections = result\.structure\?\.sections/.test(vetSrcRaw));
-    check('analyzeStructure creates a dedicated video track and renames it "Chapters"',
-        /chaptersTrackId = state\.addTrack\('video'\)[\s\S]{0,120}renameTrack\(chaptersTrackId,\s*'Chapters'\)/.test(vetSrcRaw));
-    check('analyzeStructure calls buildChapterMarkerPayloads(sections) and adds each as a real clip',
-        /for \(const payload of buildChapterMarkerPayloads\(sections\)\) \{\s*state\.addClip\(chaptersTrackId, payload\)/.test(vetSrcRaw));
+    check('analyzeStructure reads result.structure?.sections before building its outline',
+        /const sections = result\.structure\?\.sections \|\| \[\];\s*const segmentCount[\s\S]{0,600}buildChapterMarkerPayloads\(sections\)/.test(vetSrcRaw));
+    check('analyzeStructure places markers through refreshChapterMarkersFromStory',
+        /await this\.refreshChapterMarkersFromStory\(/.test(vetSrcRaw));
+    check('the refresh creates a "Chapters" video track and adds each marker as a clip',
+        /addTrack\('video', \{ skipHistory: true \}\)[\s\S]{0,120}renameTrack\(trackId, 'Chapters'\)/.test(vetSrcRaw)
+        && /for \(const payload of payloads\) state\.addClip\(trackId, payload/.test(vetSrcRaw));
+    {
+        const read = f => require('fs').readFileSync(require('path').join(__dirname, '..', f), 'utf8');
+        check('export never renders a chapter marker as a segment',
+            /const videoTracks = timeline\.tracks[\s\S]{0,250}!c\.isChapter && c\.type !== 'marker'/.test(read('jobs/exportProcessor.js')));
+        check('the compositor and the preview skip chapter markers',
+            /!c\?\.isChapter && c\?\.type !== 'marker'/.test(read('client/src/motion/Compositor.js'))
+            && /!c\.isChapter && c\.type !== 'marker'\)\.map/.test(read('client/src/layouts/IDELayout.jsx')));
+    }
     check('analyzeStructure returns chaptersCreated in its result',
         /chaptersCreated,\s*\n\s*\};\s*\n\s*\}/.test(vetSrcRaw) || /chaptersCreated,/.test(vetSrcRaw));
     check('degraded (offline-fallback) analysis path still skips marker creation — same false-confidence reasoning as before',

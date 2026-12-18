@@ -3326,9 +3326,12 @@ module.exports = async function processExportJob(job) {
     console.log(`🎬 [ExportJob ${job.id}] ${targetWidth}x${targetHeight} @ ${targetFps}fps | ${videoBitrate} | ${platform?.label || settings.resolution || '1080p'}`);
 
     // ── Gather clips ───────────────────────────────────────────────────────
-    const videoTracks = timeline.tracks.filter(t =>
-        (t.type === 'video' || t.type === 'image') && t.clips?.length > 0
-    );
+    // Chapter markers sit on a video track but carry no media: they are never
+    // segments to render (each would be reported as a missing file).
+    const videoTracks = timeline.tracks
+        .filter(t => t.type === 'video' || t.type === 'image')
+        .map(t => ({ ...t, clips: (t.clips || []).filter(c => !c.isChapter && c.type !== 'marker') }))
+        .filter(t => t.clips.length > 0);
     const audioTracks = timeline.tracks.filter(t =>
         t.type === 'audio' && t.clips?.length > 0
     );
