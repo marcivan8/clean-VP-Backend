@@ -64,7 +64,7 @@ let helpers = null;
         // test evaluates only pure timeline helpers, so provide a minimal
         // registry stub rather than importing the browser effect system.
         .replace(/^\s*import\s+\{\s*effectRegistry\s*\}\s+from\s+'\.\.\/effects\/EffectRegistry\.js';\s*$/m, 'const effectRegistry = { get: () => null };')
-        .replace(/^\s*import\s+\{\s*COMPONENT_IDS\s*\}\s+from\s+'\.\.\/motion\/ComponentLibrary\.js';\s*$/m, 'const COMPONENT_IDS = [];')
+        .replace(/^\s*import\s+\{\s*COMPONENT_IDS(?:,\s*COMPONENT_PRESETS)?\s*\}\s+from\s+'\.\.\/motion\/ComponentLibrary\.js';\s*$/m, 'const COMPONENT_IDS = [];')
         // Strip every top-level import line — none of these three pure
         // helpers reference them, so nothing needs stubbing.
         .replace(/^\s*import\s+[^;]+;\s*$/gm, '')

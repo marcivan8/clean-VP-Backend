@@ -673,14 +673,11 @@ section('10 · REACHABILITY — the engine has callers outside the test suite (R
     check('MotionPanel wires the editor callbacks to real store writes',
         /onAddKeyframe=/.test(panel) && /onRemoveKeyframe=/.test(panel) && /updateClip\(trackId, clip\.id, updates\)/.test(panel));
 
-    // Both halves of a tab are required — this file has three render branches
-    // whose buttons were trimmed from the array, so they can never be selected.
-    check('IDELayout imports MotionPanel', /import MotionPanel from/.test(ide));
-    check("'motion' is in the CLICKABLE tab array",
-        /\['media', 'captions', 'transcript', 'color', 'motion'/.test(ide) || /'motion'/.test(ide.slice(ide.indexOf("{['media'"), ide.indexOf("{['media'") + 300)),
-        'a render branch with no tab button is unreachable — see effects/interview/marketplace');
-    check("'motion' has a render branch",
-        /activeTab === 'motion' && <>[\s\S]*?<MotionPanel \/>/.test(ide));
+    // The Motion tab was removed on purpose: ROKA drives motion. Neither half
+    // of a tab may be left behind.
+    check('the removed Motion tab is not half-mounted',
+        !/activeTab === 'motion'/.test(ide) && !/import MotionPanel from/.test(ide)
+        && !/id: 'motion'/.test(read('client/src/components/PanelRail.jsx')));
 
     check('the caption style picker applies the MOTION half of a pack',
         /captionPackUpdates\(style\)/.test(reason) && /captionStyle/.test(captionPacks),

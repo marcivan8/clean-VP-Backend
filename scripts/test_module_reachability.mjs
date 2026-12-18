@@ -168,6 +168,13 @@ for (let changed = true; changed;) {
  * the diff where someone reviews it.
  */
 const EXPECTED_DEAD = [
+    // Unmounted when the Motion tab was removed (ROKA drives motion).
+    'components/BackgroundPanel.jsx',
+    'components/MotionDirectorPanel.jsx',
+    'components/MotionPanel.jsx',
+    'components/ScenePanel.jsx',
+    'components/StyleRecipePanel.jsx',
+    'components/TemplatePanel.jsx',
     'components/ClarificationDialog.jsx',
     'hooks/useClarificationDialog.js',
     'agent/AgentOrchestrator.js',

@@ -19,7 +19,9 @@ import { checkToolApprovalReceipt, describeToolCapabilities, validateToolInvocat
 import { effectRegistry } from '../effects/EffectRegistry.js';
 import { isHandAppliableEffect } from '../effects/handAppliable.js';
 import { PARAM_TYPES } from '../effects/EffectNode.js';
-import { COMPONENT_IDS } from '../motion/ComponentLibrary.js';
+import { COMPONENT_IDS, COMPONENT_PRESETS } from '../motion/ComponentLibrary.js';
+import { MOTION_PRESETS } from '../motion/MotionPresets.js';
+import { VECTOR_ILLUSTRATIONS } from '../motion/VectorIllustrationLibrary.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { buildAssetManifest } from './AssetManifest.js';
 import { planSourceMoments } from './SourceMomentPlanner.js';
@@ -439,6 +441,18 @@ export const TOOL_DEFINITIONS = [
                 limit:      { type: "number", description: "Max results (default 10)" }
             }
         }
+    },
+    {
+        name: 'search_motion_catalog',
+        description: 'Search the editable motion design catalog available to ROKA: vector illustrations and treatments, graphic templates, motion components and animation presets. Use this to choose a fitting authored element before creating or placing it; this is a catalog lookup, not a recipe to apply.',
+        parameters: {
+            type: 'object',
+            properties: {
+                query: { type: 'string', description: 'Concept or visual to find, such as car, growth, quote, lower third, glow, or slide-up.' },
+                category: { type: 'string', enum: ['all', 'illustration', 'template', 'component', 'animation'], description: 'Optional catalog section.' },
+                limit: { type: 'number', description: 'Maximum results, default 12.' },
+            },
+        },
     },
     {
         name: "apply_lut",
@@ -1423,6 +1437,7 @@ export class VideoEditorTools {
             case 'search_sfx':        return await this.searchSFX(action.args);
             case 'search_luts':       return await this.searchLUTs(action.args);
             case 'search_presets':    return await this.searchPresets(action.args);
+            case 'search_motion_catalog': return this.searchMotionCatalog(action.args);
             case 'apply_lut':         return await this.applyLUT(action.args);
             case 'clear_lut':         return this.clearLUT(action.args);
             case 'emphasize_keywords': return await this.emphasizeKeywords(action.args);
@@ -3817,6 +3832,40 @@ export class VideoEditorTools {
         return audioEngineAPI.listPresets(presetType, limit);
     }
 
+    /** Search the authored motion graphics vocabulary without applying a fixed recipe. */
+    searchMotionCatalog({ query = '', category = 'all', limit = 12 } = {}) {
+        const needle = String(query || '').trim().toLowerCase();
+        const take = Math.max(1, Math.min(50, Math.floor(Number(limit) || 12)));
+        const kinds = {
+            illustration: VECTOR_ILLUSTRATIONS.map(item => ({
+                type: 'illustration', id: item.id, name: item.name, category: item.category,
+                icon: item.icon, treatment: item.treatment, background: item.background,
+                description: `Editable ${item.treatment} vector illustration of ${item.name.split(' · ')[0]}.`,
+            })),
+            template: TEMPLATE_KINDS.map(id => ({ type: 'template', id, name: id.replaceAll('-', ' ') })),
+            component: COMPONENT_IDS.map(id => ({
+                type: 'component', id, name: id.replace(/([a-z])([A-Z])/g, '$1 $2'),
+                presets: Object.keys(COMPONENT_PRESETS[id] || {}),
+            })),
+            animation: Object.entries(MOTION_PRESETS).map(([id, preset]) => ({
+                type: 'animation', id, name: preset.label || id.replaceAll('-', ' '),
+            })),
+        };
+        const sections = category === 'all' ? Object.keys(kinds) : [category];
+        const matches = sections.flatMap(section => kinds[section] || [])
+            .filter(item => !needle || [item.id, item.name, item.category, item.description, item.icon, item.treatment, ...(item.presets || [])]
+                .filter(Boolean).join(' ').toLowerCase().includes(needle));
+        const results = matches.slice(0, take);
+        return {
+            success: true,
+            query: needle,
+            category,
+            total: matches.length,
+            results,
+            message: results.length ? `Found ${results.length} motion catalog item(s).` : 'No motion catalog items matched that search.',
+        };
+    }
+
     /**
      * Apply a LUT to the project.
      * Stores lutId in Zustand state (no store action needed — setState is always valid).
@@ -4046,7 +4095,7 @@ export class VideoEditorTools {
                 : '';
             return {
                 success: true,
-                message: `${label} added at the playhead.${styleNote} Edit its text in the Motion panel.`,
+                message: `${label} added at the playhead.${styleNote}`,
                 clipId: r.clipId,
                 compatibility: evalResult,
             };

@@ -183,10 +183,18 @@ const gpuBlurEffects = [
   { kind: 'vignette', params: { intensity: 0.5, color: '#000000' } },
   { kind: 'blur_motion', enabled: false, params: { intensity: 0.3 } },
 ];
-const gpuConfigs = createGpuClipEffectConfigs('clip-main', gpuBlurEffects);
+// keepKeyframed is the graph path; the direct stack leaves keyframed effects
+// to the timeline-clock preview (checked below).
+const gpuConfigs = createGpuClipEffectConfigs('clip-main', gpuBlurEffects, {}, { keepKeyframed: true });
 assert.deepEqual(gpuConfigs.map(({ type }) => type), [
   'invert', 'blur_radial', 'blur_motion', 'glow', 'film_grain', 'glitch', 'rgb_split', 'color_grade', 'blur_gaussian', 'vignette',
 ], 'shader-backed footage effects map to their GPU shaders while disabled effects stay out of the GPU graph');
+// Keyframed effects preview on the timeline clock, so they stay off the GPU
+// stack but must stay on it inside a graph, which has no CSS fallback.
+assert.match(resolveTimelineEffectFilter([gpuBlurEffects[4]], 0, { gpuPreview: true }), /url\(#vibed-film-grain/,
+  'a keyframed effect falls back to the CSS/SVG preview');
+assert.deepEqual(createGpuClipEffectConfigs('clip-main', [gpuBlurEffects[4]]), [],
+  'a keyframed effect stays out of the direct GPU stack');
 assert.equal(resolveTimelineEffectFilter([{ kind: 'invert', params: { amount: 0.65 } }]), 'invert(0.65)',
   'timeline preview applies controllable inversion');
 const invertExport = compileTimelineVisualEffects([{ kind: 'invert', params: { amount: 0.5 } }]).join(',');
@@ -219,7 +227,7 @@ const clipLocalConfig = createGpuClipEffectConfigs('clip-local', [{
     { time: 0, value: 0.4 }, { time: 2, value: 0.8 },
   ] } },
   keyframes: { intensity: [{ time: 0, value: 0.2 }, { time: 2, value: 0.8 }] },
-}], { startTime: 10, duration: 4 })[0];
+}], { startTime: 10, duration: 4 }, { keepKeyframed: true })[0];
 assert.equal(clipLocalConfig.params.intensity, 0.2, 'wrapped GPU footage parameters become shader-ready scalar values');
 assert.deepEqual(clipLocalConfig.keyframes.intensity.map(frame => frame.time), [0, 2],
   'project-time footage keyframes keep their authored timestamps for GPU sampling');
@@ -236,7 +244,7 @@ const legacyMotionConfig = createGpuClipEffectConfigs('clip-main', [{
   id: 'legacy-motion', kind: 'motion-blur', params: { amount: 2, angle: 45 }, keyframes: { amount: [
     { time: 0, value: 1 }, { time: 1, value: 3 },
   ] },
-}])[0];
+}], {}, { keepKeyframed: true })[0];
 assert.ok(Math.abs(legacyMotionConfig.params.intensity - (2 / 31.176914536)) < 1e-12,
   'legacy pixel-radius motion blur is normalized to the GPU shutter-travel control');
 assert.ok(Math.abs(legacyMotionConfig.keyframes.intensity[1].value - (3 / 31.176914536)) < 1e-12,
@@ -257,7 +265,7 @@ assert.equal(directBlurPipeline.getActiveEffects('clip-main', 4, directBlurPlace
   'GPU clip effects use a half-open end time');
 assert.equal(resolveTimelineEffectFilter(gpuBlurEffects.slice(0, 2), 0, { gpuPreview: true }), '', 'GPU canvas omits CSS approximations once the real blur shaders handle the clip effects');
 assert.equal(resolveTimelineEffectFilter([{ kind: 'blur_radial', params: { intensity: 0.6 } }]), '', 'native-video fallback does not misrepresent radial blur as directional Gaussian blur');
-assert.equal(resolveTimelineEffectFilter(gpuBlurEffects, 0, { gpuPreview: true }), '', 'all shader-backed clip effects omit duplicate CSS approximations on the GPU canvas');
+assert.equal(resolveTimelineEffectFilter(gpuBlurEffects.filter((_, index) => index !== 4), 0, { gpuPreview: true }), '', 'all shader-backed clip effects omit duplicate CSS approximations on the GPU canvas');
 assert.equal(resolveTimelineVignetteStyle(gpuBlurEffects, 0, { gpuPreview: true }), null, 'GPU vignette does not receive a second CSS vignette overlay');
 assert.match(resolveTimelineEffectFilter([{ kind: 'glow', params: { intensity: 1 } }]), /vibed-highlight-glow/, 'native-video fallback retains the glow approximation');
 assert.deepEqual(resolveTimelineSvgEffectParams(selected), {

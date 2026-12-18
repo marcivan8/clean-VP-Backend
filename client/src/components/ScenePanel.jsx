@@ -1,3 +1,4 @@
+// NOT MOUNTED TODAY: the Motion tab was removed; ROKA drives motion by chat.
 /**
  * client/src/components/ScenePanel.jsx
  *

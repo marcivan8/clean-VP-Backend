@@ -36,7 +36,7 @@ function rawParam(params, key) {
         : value;
 }
 
-export function createGpuClipEffectConfigs(clipId, effects = [], placement = {}) {
+export function createGpuClipEffectConfigs(clipId, effects = [], placement = {}, { keepKeyframed = false } = {}) {
     if (!clipId || !Array.isArray(effects)) return [];
     // Fade transitions are rendered by VideoPlayer/GraphicOverlay as a color
     // wash (and layer alpha for transparent media). Running their color-mix
@@ -45,6 +45,11 @@ export function createGpuClipEffectConfigs(clipId, effects = [], placement = {})
         if (!effect || effect.enabled === false) return [];
         const kind = effect.kind || effect.type;
         if (kind === 'fade_in' || kind === 'fade_out') return [];
+        // Animated effects are sampled from the project timeline clock in the
+        // editor preview. Sending them only to the decoder's realtime clock
+        // made the authored keyframes appear in the panel without matching
+        // the preview while seeking or retiming.
+        if (!keepKeyframed && hasAuthoredEffectKeyframes(effect) && kind !== 'blur_radial') return [];
         const type = GPU_CLIP_EFFECT_TYPES[kind];
         if (!type) return [];
         // Footage effect keyframes are authored at the project playhead (the
@@ -127,6 +132,11 @@ export function createGpuClipEffectConfigs(clipId, effects = [], placement = {})
     });
 }
 
+export function hasAuthoredEffectKeyframes(effect) {
+    if (Object.values(effect?.keyframes || {}).some(track => Array.isArray(track) && track.length > 0)) return true;
+    return Object.values(effect?.params || {}).some(param => Array.isArray(param?.keyframes) && param.keyframes.length > 0);
+}
+
 /**
  * Adapt an authored effect DAG to the playback GPU graph without flattening
  * its branches. `createGpuClipEffectConfigs` remains the compatibility path
@@ -164,7 +174,8 @@ export function createGpuClipEffectGraph(clipId, effectGraph, directEffects = []
                 metadata,
             };
         }
-        const adapted = createGpuClipEffectConfigs(clipId, [node], placement)[0];
+        // Graph nodes have no CSS fallback, so keyframed ones stay on the GPU.
+        const adapted = createGpuClipEffectConfigs(clipId, [node], placement, { keepKeyframed: true })[0];
         // Keep an unsupported node as an explicit GPU node. The pipeline will
         // skip it with a warning, which is safer than making a DAG look like
         // it was successfully reproduced when one branch was dropped.

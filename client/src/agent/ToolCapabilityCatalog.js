@@ -1,7 +1,7 @@
 const READ_ONLY = new Set([
     'search_uploaded_assets', 'locate_visual_targets', 'identify_quotable_moments',
     'recommend_luts', 'recommend_sfx', 'recommend_presets', 'search_assets',
-    'search_sfx', 'search_luts', 'search_presets', 'analyze_structure', 'find_hook'
+    'search_sfx', 'search_luts', 'search_presets', 'search_motion_catalog', 'analyze_structure', 'find_hook'
 ]);
 
 const ANALYSIS = new Set([

@@ -1,5 +1,5 @@
 import { resolveEffectParameter } from './EffectTiming.js';
-import { isGpuClipEffect, resolveGpuClipEffectType } from '../effects/ClipEffectAdapter.js';
+import { hasAuthoredEffectKeyframes, isGpuClipEffect, resolveGpuClipEffectType } from '../effects/ClipEffectAdapter.js';
 import { cssFilterToColorMatrix } from '../effects/lutPreview.js';
 
 /** Small CSS effects that work on both the editor preview and the web export. */
@@ -191,6 +191,9 @@ function isEffectHandledByGpuPreview(effect, context = {}) {
     if (!context.gpuPreview) return false;
     const kind = effect?.kind || effect?.type;
     if (!isGpuClipEffect(kind)) return false;
+    // Keep keyed values on the timeline-clock preview. Radial blur has no
+    // faithful CSS/SVG approximation, so it remains on the GPU path.
+    if (hasAuthoredEffectKeyframes(effect) && kind !== 'blur_radial') return false;
     // Older callers may indicate that all mapped effects are handled. The
     // editor supplies the compiled shader list so missing shaders retain
     // their SVG/CSS fallback instead of disappearing from preview.
@@ -315,6 +318,8 @@ export function resolveTimelineEffectFilter(effects = [], time = 0, context = {}
                 case 'brightness': return `brightness(${Number.isFinite(amount) ? Math.max(0, Math.min(2, amount)) : 1})`;
                 case 'contrast': return `contrast(${Number.isFinite(amount) ? Math.max(0, Math.min(4, amount)) : 1})`;
                 case 'saturation': case 'saturate': return `saturate(${Number.isFinite(amount) ? Math.max(0, Math.min(5, amount)) : 1})`;
+                case 'grayscale': return `grayscale(${Math.max(0, Math.min(1, read('amount', read('value', 1))))})`;
+                case 'sepia': return `sepia(${Math.max(0, Math.min(1, read('amount', read('value', 1))))})`;
                 case 'hue': case 'hue-rotate': return `hue-rotate(${Math.max(-360, Math.min(360, read('degrees', amount) || 0))}deg)`;
                 case 'invert': return `invert(${Math.max(0, Math.min(1, amount))})`;
                 case 'color_grade': {
@@ -355,7 +360,8 @@ export function resolveTimelineLutPreviewFilter(effects = [], lutFilters = {}, t
         // WebGL renders supported LUT color filters in the authored effect
         // chain. Keep the CSS approximation for fallback renderers and LUT
         // filters outside the shader's deliberately supported subset.
-        if (context.gpuPreview && gpuSupported.has('lut_apply') && cssFilterToColorMatrix(cssFilter)) continue;
+        if (context.gpuPreview && gpuSupported.has('lut_apply') && !hasAuthoredEffectKeyframes(effect)
+            && cssFilterToColorMatrix(cssFilter)) continue;
         const intensity = Math.max(0, Math.min(1, Number(readEffectParam(effect, 'intensity', 1, time, context))));
         if (!intensity) continue;
         // Interpolate CSS filter functions that have a neutral identity at

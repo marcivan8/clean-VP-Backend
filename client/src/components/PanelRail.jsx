@@ -5,15 +5,12 @@
  *
  * WHAT THIS REPLACES
  * ------------------
- * Eleven panels used to share one horizontally-scrolling strip of 10px icons
+ * The panels used to share one horizontally-scrolling strip of 10px icons
  * and 10px uppercase labels at the top of the left sidebar. Five of them were
  * past the fold at the default window width, reachable only by noticing a 3px
- * chevron and scrolling a tab bar — which is not a place anyone looks. Whole
- * features (Motion, Shorts, A/B iterations) were effectively invisible, and
- * this codebase has catalogued nine of those already: see ADR-001 on things
- * that are built and never reached.
+ * chevron and scrolling a tab bar — which is not a place anyone looks.
  *
- * A vertical rail fixes the specific thing that was wrong. Eleven items read
+ * A vertical rail fixes the specific thing that was wrong. The items read
  * down a column with no scrolling, at a size the eye lands on, and the icon
  * is the same shape in the same place every time, so it becomes muscle memory
  * rather than something to read.
@@ -30,7 +27,7 @@
 
 import React from 'react';
 import {
-    Layers, Type, FileText, Palette, Zap, Smartphone,
+    Layers, Type, FileText, Palette, Smartphone,
     Repeat, Sparkles, Mic, Move, Settings, Lock, Wand2,
 } from 'lucide-react';
 import classNames from 'classnames';
@@ -45,7 +42,6 @@ export const RAIL_TABS = [
     { id: 'captions',   Icon: Type },
     { id: 'transcript', Icon: FileText },
     { id: 'color',      Icon: Palette },
-    { id: 'motion',     Icon: Zap },
     // R166 — the effects panel. EffectsPanel, EffectControls and PresetBrowser
     // were written against live infrastructure (useEffects -> timelineManager
     // + effectRegistry) and reachable from nothing: their only importer was a

@@ -1,3 +1,4 @@
+// NOT MOUNTED TODAY: the Motion tab was removed; ROKA drives motion by chat.
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { STYLE_RECIPE_IDS } from '../motion/StyleRecipes.js';

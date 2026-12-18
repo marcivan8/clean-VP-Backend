@@ -1,3 +1,4 @@
+// NOT MOUNTED TODAY: the Motion tab was removed; ROKA drives motion by chat.
 /**
  * client/src/components/MotionPanel.jsx
  *
@@ -38,7 +39,6 @@ import {
 import KeyframeEditor from './Effects/KeyframeEditor.jsx';
 import { PanelSection } from './ui/PanelControls.jsx';
 import TemplatePanel from './TemplatePanel.jsx';
-import StyleRecipePanel from './StyleRecipePanel.jsx';
 import MotionDirectorPanel from './MotionDirectorPanel.jsx';
 import BackgroundPanel from './BackgroundPanel.jsx';
 
@@ -237,7 +237,6 @@ export default function MotionPanel() {
                     </div>
                     <span />
                 </div>
-                <StyleRecipePanel />
                 <TemplatePanel selectedClip={null} selectedTrackId={null} />
                 <div className="p-4 rounded-md border border-dashed border-border text-center">
                     <p className="text-xs text-muted-foreground">{t('motionPanel.selectClip')}</p>
@@ -255,7 +254,6 @@ export default function MotionPanel() {
                 <div className="text-[10px] text-green-400 font-mono">{t('ideLayout.active')}</div>
             </div>
 
-            <StyleRecipePanel />
             <TemplatePanel selectedClip={clip} selectedTrackId={trackId} />
             {/* R92: write the motion (AI or verb by verb) */}
             <MotionDirectorPanel clip={clip} trackId={trackId} trackType={trackType} />

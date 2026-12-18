@@ -237,7 +237,7 @@ await check('the panels that mount others are wired to the real components', () 
     // MotionPanel is the host for four sub-panels. A conversion that quietly
     // dropped one would look fine in a screenshot of the parent.
     const motion = read('../client/src/components/MotionPanel.jsx');
-    for (const child of ['StyleRecipePanel', 'TemplatePanel', 'MotionDirectorPanel', 'BackgroundPanel']) {
+    for (const child of ['TemplatePanel', 'MotionDirectorPanel', 'BackgroundPanel']) {
         assert.ok(new RegExp(`<${child}\\b`).test(motion), `MotionPanel no longer renders ${child}`);
     }
     // And the transform panel still mounts the keyframe editor it owns.

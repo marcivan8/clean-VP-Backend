@@ -2,7 +2,7 @@ import { useShallow } from 'zustand/react/shallow';
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { Sparkles, Video, Play, Pause, Layers, Settings, Share, Upload, Palette, Move, X, ChevronLeft, ChevronRight, Zap, Smartphone, Lock, Wand2, FileText, GitCompareArrows, Mic2, LayoutDashboard } from 'lucide-react';
+import { Sparkles, Video, Play, Pause, Layers, Settings, Share, Upload, Palette, Move, X, ChevronLeft, ChevronRight, Smartphone, Lock, Wand2, FileText, GitCompareArrows, Mic2, LayoutDashboard } from 'lucide-react';
 import classNames from 'classnames';
 import { Player } from '@revideo/player-react';
 import { Video as RevideoVideo, Audio as RevideoAudio, Media as RevideoMedia } from '@revideo/2d';
@@ -34,22 +34,13 @@ import MobileAIBar from '../components/MobileAIBar';
 import useDeviceType from '../hooks/useDeviceType';
 import MixerPanel from '../components/Sidebar/MixerPanel';
 
-// R61 — the Motion tab. NOTE: adding a panel here requires BOTH this import
-// AND an entry in PanelRail's RAIL_TABS. A tab button is not the only way in:
-// setActiveTab() is also called by assistant suggestions (SuggestionEngine
-// `tab`) and clip clicks, so a branch that renders an unimported component
-// crashes the whole editor (the old 'effects' branch did exactly that). Add
-// both halves or the panel is dead on arrival.
-//
 // R163 — the reverse also happened and went unnoticed for longer: 'interview'
 // and 'marketplace' had render branches and NO way in. 'interview' was a real
 // 394-line panel against a live route, so it got a rail button. 'marketplace'
 // was four hardcoded fake extensions ("Motion Graphics - installed: false")
 // and was deleted; the booking/UGC marketplaces designed in R162 are a
 // different thing entirely and must not inherit this branch's name.
-import MotionPanel from '../components/MotionPanel';
 import EffectsPanelHost from '../components/Effects/EffectsPanelHost.jsx'; // R166
-import ScenePanel from '../components/ScenePanel.jsx';
 import ABTestPanel from '../components/ABTestPanel.jsx';
 import TransformPanel from '../components/TransformPanel';
 import ColorGradePanel from '../components/Color/ColorGradePanel.jsx';
@@ -61,9 +52,8 @@ import ShortPreviewBar from '../components/Player/ShortPreviewBar.jsx'; // R93
 import PreviewReloadIndicator from '../components/Player/PreviewReloadIndicator.jsx';
 import LayoutPresetPicker from '../components/LayoutPresetPicker.jsx';
 import AssetPanel from '../components/AssetPanel';
-// R108 — the desktop panel switcher. Adding a panel still means BOTH an entry
-// in RAIL_TABS there AND a render branch below, exactly as the R61 note above
-// warns: half of the pair is a dead panel.
+// R108 — the desktop panel switcher. Adding a panel means both a rail entry
+// and a render branch below.
 import PanelRail from '../components/PanelRail';
 import ExportModal from '../components/ExportModal';
 import { Type } from 'lucide-react';
@@ -2940,7 +2930,7 @@ const IDELayout = ({ mode = 'editor' }) => {
                         {isMobile && (
                             <div className="relative border-b" style={{ borderColor: "var(--line-soft)" }}>
                                 <div ref={tabBarRef} className="p-2 flex gap-1 overflow-x-auto no-scrollbar">
-                                    {['media', 'captions', 'transcript', 'color', 'motion', 'effects', 'shorts', 'iterations', 'assets', 'audio', 'transform', 'settings'].map(tab => (
+                                    {['media', 'captions', 'transcript', 'color', 'effects', 'shorts', 'iterations', 'assets', 'audio', 'transform', 'settings'].map(tab => (
                                         <button
                                             key={tab}
                                             // R105 anchors: the tour points at `tab-shorts`, hints at
@@ -2968,7 +2958,6 @@ const IDELayout = ({ mode = 'editor' }) => {
                                             {tab === 'captions'   && <Type     className="w-4 h-4" />}
                                             {tab === 'transcript' && <FileText className="w-4 h-4" />}
                                             {tab === 'color'      && <Palette  className="w-4 h-4" />}
-                                            {tab === 'motion'     && <Zap      className="w-4 h-4" />}
                                             {tab === 'shorts'     && (
                                                 <>
                                                     <Smartphone className="w-4 h-4" />
@@ -3099,13 +3088,6 @@ const IDELayout = ({ mode = 'editor' }) => {
                                 </>
                             )}
 
-                            {/* Motion (R61) — presets + hand-authored keyframes.
-                                The tab button for this lives in the array above;
-                                both halves are required. */}
-                            {activeTab === 'motion' && <>
-                                <ScenePanel />
-                                <MotionPanel />
-                            </>}
                             {/* Roadmap item 3 — the A/B panel had no entry point at all, so
                                 item 1's engine fix would have stayed invisible. Mounted as a
                                 tab here; the roadmap's "in the chat flow, with per-variation

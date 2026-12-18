@@ -238,16 +238,6 @@ await check('the A/B panel has an entry point in the app', () => {
     assert.match(layout, /'iterations'[,\]]/, "'iterations' is not in the tab list, so the button never appears");
 });
 
-await check('ScenePanel is mounted alongside MotionPanel', () => {
-    // Scene editing is part of the Motion panel, not a separate tab. Keep
-    // this reachability check aligned with test_scene_editor.mjs so the
-    // scene review and edit controls cannot silently become unreachable.
-    const layout = readCode('client/src/layouts/IDELayout.jsx');
-    assert.match(layout, /import ScenePanel from '\.\.\/components\/ScenePanel\.jsx'/, 'ScenePanel is not imported');
-    assert.match(layout, /activeTab === 'motion'[\s\S]*?<ScenePanel \/>[\s\S]*?<MotionPanel \/>/, 'ScenePanel is not mounted in Motion');
-    assert.ok(!/activeTab === 'scene'/.test(layout), 'ScenePanel should remain part of Motion rather than a separate tab');
-});
-
 await check('the new tab has a label in every locale', () => {
     for (const locale of ['en', 'fr']) {
         const tabs = JSON.parse(read(`client/src/locales/${locale}/editor.json`)).ideLayout.tabs;

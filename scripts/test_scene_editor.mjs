@@ -923,14 +923,14 @@ await check('an emptied box in the editor leaves the value alone instead of comm
     assert.doesNotMatch(panel, /onBlur=\{e => commit\(\{ style: \{ fontSize/, 'no raw numeric commit is left');
 });
 
-await check('the scene editor is mounted in the Motion panel and wired to the store', () => {
+await check('the scene editor stays wired to the store while unmounted', () => {
     const panel = read('client/src/components/ScenePanel.jsx');
     assert.match(panel, /editSceneNode\(sceneId, node\.id, patch\)/);
     assert.match(panel, /setSceneNodeHidden\(sceneId, node\.id/);
     assert.match(panel, /deleteSceneNode\(sceneId, node\.id\)/);
     const ide = read('client/src/layouts/IDELayout.jsx');
-    assert.match(ide, /import ScenePanel from '\.\.\/components\/ScenePanel\.jsx'/);
-    assert.match(ide, /activeTab === 'motion'[\s\S]*?<ScenePanel \/>[\s\S]*?<MotionPanel \/>/, 'scene editing and motion controls share the Motion panel');
+    // The Motion tab was removed: scenes are designed through ROKA.
+    assert.doesNotMatch(ide, /activeTab === 'motion'|<ScenePanel \/>/, 'the removed tab must not be half-mounted');
     assert.doesNotMatch(ide, /'motion', 'scene', 'shorts'/, 'the scene tab should no longer be in the tab bar');
     for (const lang of ['en', 'fr']) {
         const words = JSON.parse(read(`client/src/locales/${lang}/editor.json`)).scenePanel;
