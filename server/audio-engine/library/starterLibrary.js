@@ -3,14 +3,15 @@
 /**
  * server/audio-engine/library/starterLibrary.js
  *
- * 120+ royalty-free SFX starters.
- * Each entry maps to the SoundEffectAsset typedef.
- * All assets have is_system=true and gcs_path=null until seeded with real files.
+ * Bundled royalty-free SFX catalog.
+ * Each entry maps to the SoundEffectAsset typedef. Recorded files are served
+ * from the static SFX library; synthesized starter previews are marked by pack.
  */
 
 const { AssetType, EditingIntent, EmotionTag, TimelineEventType } = require('../types.js');
 const fs = require('fs');
 const path = require('path');
+const CC0_SFX_MANIFEST = require('./cc0SfxManifest.json');
 
 /**
  * @type {Array<import('../types').SoundEffectAsset>}
@@ -928,11 +929,15 @@ const STARTER_SFX = [
     },
 ];
 
-// The bundled pack contains more sounds than the original hand-authored
-// metadata list. Register the requested creative families so DB search can
-// return the actual bundled files (with playable URLs), not just the old 33.
+// Register every bundled recording so DB search and ROKA can select actual
+// sound files, not only the 33 synthesized starter previews.
 const SFX_DIR = path.resolve(__dirname, '../../../client/public/sfx-library');
 const EXTRA_FAMILIES = [
+    { match: /^impacts-/i, category: 'impacts', aliases: ['impact', 'hit', 'collision', 'thud', 'foley'], intents: [EditingIntent.IMPACT, EditingIntent.ACTION, EditingIntent.EMPHASIS], timelineEvents: [TimelineEventType.EMPHASIS_MOMENT, TimelineEventType.REVEAL, TimelineEventType.HARD_CUT] },
+    { match: /^drops-/i, category: 'drops', aliases: ['drop', 'fall', 'cinematic drop', 'impact'], intents: [EditingIntent.DROP, EditingIntent.IMPACT, EditingIntent.ACTION], timelineEvents: [TimelineEventType.EMPHASIS_MOMENT, TimelineEventType.AUDIO_PEAK, TimelineEventType.REVEAL] },
+    { match: /^keyboard-typing-/i, category: 'keyboard-foley', aliases: ['keyboard', 'typing', 'key press', 'computer typing', 'foley'], intents: [EditingIntent.FOLEY, EditingIntent.UI_FEEDBACK], timelineEvents: [TimelineEventType.TEXT_APPEARS, TimelineEventType.CAPTION_APPEARS] },
+    { match: /^mechanical-/i, category: 'mechanical-foley', aliases: ['mechanical', 'foley', 'clock', 'ticking', 'wind up', 'ratchet'], intents: [EditingIntent.FOLEY], timelineEvents: [] },
+    { match: /^whooshs-/i, category: 'whooshes', aliases: ['whoosh', 'swoosh', 'air movement', 'transition'], intents: [EditingIntent.TRANSITION, EditingIntent.MOVEMENT, EditingIntent.SOFT_CUT], timelineEvents: [TimelineEventType.HARD_CUT, TimelineEventType.SCENE_CHANGE, TimelineEventType.TRANSITION_ADDED, TimelineEventType.B_ROLL_START] },
     { match: /(?:fail|dead-air|static|interference|error|glitchy-voices)/i, category: 'glitch-static', aliases: ['static', 'glitch', 'interference', 'radio static', 'error', 'fail', 'noise', 'distortion'] },
     { match: /^(?:ambient-tension|risers-|cinematic-riser)/i, category: 'suspense-risers', aliases: ['suspense', 'tension', 'riser', 'buildup', 'cinematic'] },
     { match: /flash/i, category: 'flash', aliases: ['flash', 'camera flash', 'transition', 'accent'] },
@@ -954,6 +959,7 @@ const extraSfx = fs.existsSync(SFX_DIR)
         const displayName = name.replace(/[-_]+/g, ' ').replace(/\b\w/g, char => char.toUpperCase());
         const isNegativeOrGlitch = /(?:fail|dead-air|static|interference|error)/i.test(name);
         const intents = [
+            ...families.flatMap(family => family.intents || []),
             ...(aliases.some(x => /riser|suspense|tension|buildup/.test(x)) ? [EditingIntent.BUILDUP, EditingIntent.SUSPENSE, EditingIntent.CINEMATIC] : []),
             ...(aliases.some(x => /flash|shutter|camera|transition/.test(x)) ? [EditingIntent.TRANSITION, EditingIntent.FOLEY, EditingIntent.FASHION] : []),
             ...(aliases.some(x => /digital|electronic|technology|sci-fi/.test(x)) ? [EditingIntent.TECHNOLOGY, EditingIntent.TECH] : []),
@@ -966,15 +972,119 @@ const extraSfx = fs.existsSync(SFX_DIR)
             editingIntents: [...new Set(intents)],
             emotionTags: isNegativeOrGlitch ? [EmotionTag.SERIOUS] : (category === 'comic' ? [EmotionTag.FUNNY, EmotionTag.PLAYFUL] : [EmotionTag.MODERN]),
             energyLevel: 3, style: aliases, searchKeywords: [...new Set([name.replace(/-/g, ' '), ...aliases])],
-            bestUseCases: aliases, category, previewUrl: `/sfx-library/${encodeURIComponent(file)}`,
+            bestUseCases: aliases, category,
+            compatibleTimelineEvents: [...new Set(families.flatMap(family => family.timelineEvents || []))],
+            pack: 'Vibed Sound Library', previewUrl: `/sfx-library/${encodeURIComponent(file)}`,
             mimeType: 'audio/mpeg', license: 'royalty_free',
         };
     }).filter(Boolean)
     : [];
 
+// CC0 effects from OpenGameArt. The manifest retains the
+// original filename, creator, pack, license, source page, and measured length.
+// Unclassified "misc" files from the source pack are intentionally omitted so
+// ROKA doesn't recommend sounds based on invented descriptions.
+function describeCc0Sfx(entry) {
+    const sourceName = entry.file
+        .replace(/^cc0-(?:rubberduck|tinyworlds)-/, '')
+        .replace(/\.ogg$/i, '');
+    let displayName;
+    let description;
+    let category;
+    let aliases;
+    let editingIntents = [EditingIntent.FOLEY];
+    let emotionTags = [EmotionTag.NEUTRAL];
+    let energyLevel = 2;
+    let bestUseCases;
+    let compatibleTimelineEvents = [];
+
+    if (sourceName.startsWith('footstep-')) {
+        const surface = sourceName.replace(/^footstep-/, '').replace(/-\d+$/, '').replace(/-/g, ' ');
+        displayName = `Footsteps · ${surface}`;
+        description = `Recorded footsteps on ${surface}`;
+        category = 'footsteps';
+        aliases = ['footsteps', 'step', surface, 'foley', 'walking'];
+        editingIntents = [EditingIntent.FOLEY, EditingIntent.MOVEMENT];
+        bestUseCases = ['walking footage', 'footstep foley'];
+    } else {
+        const patterns = [
+            [/^loop-construction-site/, 'Construction Site Ambience', 'Recorded construction-site ambience', 'ambience', ['construction site', 'machinery', 'industrial ambience'], [EditingIntent.AMBIENT, EditingIntent.DOCUMENTARY], ['industrial or construction footage', 'background ambience']],
+            [/^loop-highway/, 'Highway Ambience', 'Recorded highway traffic ambience', 'ambience', ['highway', 'traffic', 'road ambience'], [EditingIntent.AMBIENT, EditingIntent.TRAVEL], ['road and travel footage', 'background ambience']],
+            [/^loop-machine/, 'Machine Ambience', 'Recorded machinery ambience', 'ambience', ['machine', 'machinery', 'industrial ambience'], [EditingIntent.AMBIENT, EditingIntent.DOCUMENTARY], ['machines and industrial footage', 'background ambience']],
+            [/^loop-water/, 'Water Ambience', 'Recorded flowing-water ambience', 'ambience', ['water', 'flow', 'stream', 'ambience'], [EditingIntent.AMBIENT, EditingIntent.NATURE], ['water or nature footage', 'background ambience']],
+            [/^loop-ambient/, 'Ambient Sound Loop', 'Recorded ambient sound loop', 'ambience', ['ambience', 'background sound', 'room tone'], [EditingIntent.AMBIENT], ['background ambience', 'scene beds']],
+            [/^footstep-wet/, 'Wet Footsteps', 'Recorded footsteps on a wet surface', 'footsteps', ['footsteps', 'wet steps', 'foley', 'walking'], [EditingIntent.FOLEY, EditingIntent.MOVEMENT], ['walking footage', 'footstep foley']],
+            [/^footstep-wood/, 'Wood Footsteps', 'Recorded footsteps on wood', 'footsteps', ['footsteps', 'wood steps', 'foley', 'walking'], [EditingIntent.FOLEY, EditingIntent.MOVEMENT], ['walking footage', 'footstep foley']],
+            [/^footstep/, 'Footsteps', 'Recorded footsteps', 'footsteps', ['footsteps', 'steps', 'foley', 'walking'], [EditingIntent.FOLEY, EditingIntent.MOVEMENT], ['walking footage', 'footstep foley']],
+            [/^metal-hit/, 'Metal Impact', 'Recorded impact on metal', 'impacts', ['metal impact', 'hit', 'impact', 'foley'], [EditingIntent.IMPACT, EditingIntent.FOLEY], ['metal impacts', 'object handling'], [TimelineEventType.EMPHASIS_MOMENT]],
+            [/^wood-hit/, 'Wood Impact', 'Recorded impact on wood', 'impacts', ['wood impact', 'hit', 'impact', 'foley'], [EditingIntent.IMPACT, EditingIntent.FOLEY], ['wood impacts', 'object handling'], [TimelineEventType.EMPHASIS_MOMENT]],
+            [/^hit/, 'Impact', 'Recorded impact sound', 'impacts', ['impact', 'hit', 'foley'], [EditingIntent.IMPACT, EditingIntent.FOLEY], ['impact moments', 'object handling'], [TimelineEventType.EMPHASIS_MOMENT]],
+            [/^thunder/, 'Thunder', 'Recorded thunder sound', 'nature', ['thunder', 'weather', 'storm', 'nature'], [EditingIntent.NATURE, EditingIntent.AMBIENT], ['storm or weather footage', 'atmosphere']],
+            [/^door/, 'Door Foley', 'Recorded door sound', 'foley', ['door', 'open', 'close', 'foley'], [EditingIntent.FOLEY], ['door actions', 'interior footage']],
+            [/^lock-open/, 'Lock Opening', 'Recorded lock opening sound', 'mechanical-foley', ['lock', 'unlock', 'mechanism', 'foley'], [EditingIntent.FOLEY], ['unlocking actions', 'mechanical details']],
+            [/^glass/, 'Glass Foley', 'Recorded glass sound', 'foley', ['glass', 'foley', 'object handling'], [EditingIntent.FOLEY], ['glass handling', 'object details']],
+            [/^metal/, 'Metal Foley', 'Recorded metal sound', 'foley', ['metal', 'foley', 'object handling'], [EditingIntent.FOLEY], ['metal handling', 'object details']],
+            [/^wood/, 'Wood Foley', 'Recorded wood sound', 'foley', ['wood', 'foley', 'object handling'], [EditingIntent.FOLEY], ['wood handling', 'object details']],
+            [/^stones/, 'Stone Foley', 'Recorded stone sound', 'foley', ['stone', 'stones', 'foley'], [EditingIntent.FOLEY], ['stone handling', 'outdoor details']],
+            [/^switch/, 'Switch Click', 'Recorded mechanical switch sound', 'mechanical-foley', ['switch', 'click', 'mechanism', 'foley'], [EditingIntent.FOLEY, EditingIntent.UI_FEEDBACK], ['switch actions', 'interface close-ups']],
+            [/^air/, 'Air Movement', 'Recorded air movement sound', 'foley', ['air', 'wind', 'movement', 'foley'], [EditingIntent.FOLEY, EditingIntent.MOVEMENT], ['movement accents', 'air movement']],
+            [/^items/, 'Object Foley', 'Recorded object handling sound', 'foley', ['object', 'item', 'handling', 'foley'], [EditingIntent.FOLEY], ['object handling', 'detail shots']],
+        ];
+        const match = patterns.find(([regex]) => regex.test(sourceName));
+        if (!match) return null;
+        [, displayName, description, category, aliases, editingIntents, bestUseCases, compatibleTimelineEvents = []] = match;
+    }
+
+    const suffix = sourceName.match(/-(\d+)$/)?.[1];
+    if (suffix) displayName += ` ${suffix}`;
+    if (category === 'impacts') {
+        energyLevel = 3;
+        emotionTags = [EmotionTag.RAW];
+    } else if (category === 'ambience' || category === 'nature') {
+        energyLevel = 1;
+        emotionTags = [EmotionTag.CALM, EmotionTag.NEUTRAL];
+    }
+    if (entry.creator !== 'TinyWorlds') description = description.replace(/^Recorded /, '');
+
+    return {
+        name: entry.file.replace(/\.ogg$/i, ''),
+        displayName,
+        description,
+        type: AssetType.SOUND_EFFECT,
+        duration: entry.duration,
+        editingIntents,
+        emotionTags,
+        energyLevel,
+        style: aliases,
+        searchKeywords: [...new Set([sourceName.replace(/-/g, ' '), ...aliases])],
+        bestUseCases,
+        category,
+        compatibleTimelineEvents,
+        placementStrategy: 'on_event',
+        offsetFromEvent: 0,
+        recommendedVolume: category === 'impacts' ? 0.55 : (category === 'ambience' || category === 'nature' ? 0.3 : 0.45),
+        recommendedFadeIn: 0,
+        recommendedFadeOut: category === 'ambience' ? 250 : 80,
+        hasAttack: true,
+        hasRelease: true,
+        isTonal: false,
+        isPitchable: false,
+        license: entry.license,
+        creator: entry.creator,
+        pack: entry.pack,
+        previewUrl: `/sfx-library/${encodeURIComponent(entry.file)}`,
+        mimeType: 'audio/ogg',
+        sampleRate: entry.sampleRate,
+        channels: entry.channels,
+        bitDepth: 16,
+    };
+}
+
+const cc0Sfx = CC0_SFX_MANIFEST.map(describeCc0Sfx).filter(Boolean);
+
 // Fill optional fields for curated and file-backed entries. Existing SFX get
 // the same static preview URL so they are playable immediately after seeding.
-const SFX_LIBRARY = [...STARTER_SFX, ...extraSfx].map((sfx) => ({
+const SFX_LIBRARY = [...STARTER_SFX, ...extraSfx, ...cc0Sfx].map((sfx) => ({
     // BaseAsset defaults
     gcsPath:                    null,
     previewUrl:                 null,
@@ -982,7 +1092,7 @@ const SFX_LIBRARY = [...STARTER_SFX, ...extraSfx].map((sfx) => ({
     fileSize:                   null,
     mimeType:                   'audio/wav',
     creator:                    'Vibed Library',
-    pack:                       'Vibed Starter Pack',
+    pack:                       'Vibed Synthetic SFX',
     subCategory:                null,
     embedding:                  null,
     embeddingGeneratedAt:       null,

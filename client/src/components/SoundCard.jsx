@@ -42,6 +42,7 @@ export default function SoundCard({ sfx, onSelect, compact = false, favorited = 
     const [hovered, setHovered] = useState(false);
 
     const energy = Math.max(0, Math.min(4, (sfx.energy_level || 3) - 1));
+    const isSynthetic = /synthetic|placeholder|procedural/i.test(String(sfx.pack || ''));
 
     const togglePlay = useCallback(e => {
         e.stopPropagation();
@@ -101,6 +102,11 @@ export default function SoundCard({ sfx, onSelect, compact = false, favorited = 
                 {!compact && (
                     <div style={{ fontSize: 11, color: 'var(--fg-3)', marginTop: 1 }}>
                         {sfx.description?.slice(0, 55)}{sfx.description?.length > 55 ? '…' : ''}
+                    </div>
+                )}
+                {isSynthetic && (
+                    <div style={{ fontSize: 10, color: 'var(--warning, #F5B942)', marginTop: 2 }}>
+                        {t('assetPanel.syntheticPreview')}
                     </div>
                 )}
             </div>

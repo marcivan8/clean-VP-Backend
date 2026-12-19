@@ -57,7 +57,11 @@ class RankingEngine {
             // Bonus for appearing in multiple passes
             const passBonus = (entry.sources?.size || 1) > 1 ? 0.05 : 0;
 
-            const finalScore = Math.min(1.0, total + passBonus);
+            // Prefer a real recording when the catalog has one. Synthetic
+            // starter tones/noise remain available as a fallback, but must not
+            // outrank a matching field recording solely due to seeded popularity.
+            const syntheticPenalty = /synthetic|placeholder|procedural/i.test(String(entry.asset?.pack || '')) ? 0.2 : 0;
+            const finalScore = Math.max(0, Math.min(1.0, total + passBonus - syntheticPenalty));
 
             return this._buildSearchResult(entry.asset, finalScore, scores, query);
         });

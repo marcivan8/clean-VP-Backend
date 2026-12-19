@@ -269,6 +269,7 @@ function rankSFXCandidates(eventType, candidates, { soft = false, tone = null } 
     return (Array.isArray(candidates) ? candidates : [])
         .map((asset, index) => {
             const compatible = (asset?.compatible_timeline_events || asset?.compatibleTimelineEvents || []).includes(eventType);
+            const synthetic = /synthetic|placeholder|procedural/i.test(String(asset?.pack || ''));
             const intents = asset?.editing_intents || asset?.editingIntents || [];
             const energy = Number(asset?.energy_level ?? asset?.energyLevel);
             const isHard = intents.some(intent => hardIntents.has(intent));
@@ -280,7 +281,7 @@ function rankSFXCandidates(eventType, candidates, { soft = false, tone = null } 
             ].flat().filter(Boolean).join(' ').toLowerCase();
             const termScore = terms.reduce((sum, term) => sum + (text.includes(term) ? 1 : 0), 0);
             const toneScore = toneText && text.includes(toneText) ? 15 : 0;
-            const score = (compatible ? 100 : 0) + termScore * 10 + toneScore
+            const score = (compatible ? 100 : 0) + termScore * 10 + toneScore - (synthetic ? 80 : 0)
                 - (soft && (isHard || (Number.isFinite(energy) && energy >= 4)) ? 80 : 0);
             return { asset, index, score, useCount: Number(asset?.use_count ?? asset?.useCount) || 0 };
         })

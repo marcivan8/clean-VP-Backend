@@ -16,6 +16,8 @@ ML_Dataset/
 # *.json rule above was quietly keeping it out of the repo. Kept in sync by
 # `node scripts/generate_capability_catalog.mjs --check`.
 !server/brain/commandCatalog.generated.json
+# Required at load time by the SFX starter library (server and seeder).
+!server/audio-engine/library/cc0SfxManifest.json
 !scripts/fixtures/**/*.json
 !scripts/**/*.json
 ML_Models/
