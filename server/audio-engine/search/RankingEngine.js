@@ -61,7 +61,10 @@ class RankingEngine {
             // starter tones/noise remain available as a fallback, but must not
             // outrank a matching field recording solely due to seeded popularity.
             const syntheticPenalty = /synthetic|placeholder|procedural/i.test(String(entry.asset?.pack || '')) ? 0.2 : 0;
-            const finalScore = Math.max(0, Math.min(1.0, total + passBonus - syntheticPenalty));
+            // Direct catalog text matches should beat broad intent/popularity
+            // recommendations while keeping the existing relevance score.
+            const textMatchBonus = Math.max(0, scores.textMatch || 0) * 0.6;
+            const finalScore = Math.max(0, Math.min(1.0, total + passBonus + textMatchBonus - syntheticPenalty));
 
             return this._buildSearchResult(entry.asset, finalScore, scores, query);
         });
@@ -149,6 +152,10 @@ class RankingEngine {
      */
     _buildReasoning(asset, scores, query) {
         const parts = [];
+
+        if (scores.textMatch > 0) {
+            parts.push(`Matches the SFX name or keywords for "${query.naturalLanguage?.slice(0, 40)}"`);
+        }
 
         if (scores.semanticSimilarity > 0.65) {
             parts.push(`Semantically similar to "${query.naturalLanguage?.slice(0, 40)}"`);

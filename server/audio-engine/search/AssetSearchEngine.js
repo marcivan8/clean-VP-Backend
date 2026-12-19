@@ -43,11 +43,23 @@ class AssetSearchEngine {
         const types = query.assetTypes || [AssetType.SOUND_EFFECT];
 
         // Run all three passes concurrently
-        const [metaResults, embeddingResults, contextResults] = await Promise.all([
+        let [metaResults, embeddingResults, contextResults] = await Promise.all([
             this._passMetadata(query, types),
             this._passEmbedding(query, types),
             this._passContext(query),
         ]);
+
+        // A direct SFX text hit is authoritative for a library search. Broad
+        // semantic or event recommendations must not dilute exact requests
+        // (for example, "shutter" returning generic footsteps).
+        const hasDirectSFXMatch = types.length === 1
+            && types[0] === AssetType.SOUND_EFFECT
+            && metaResults.some(item => item.source === 'keyword');
+        if (hasDirectSFXMatch) {
+            metaResults = metaResults.filter(item => item.source === 'keyword');
+            embeddingResults = [];
+            contextResults = [];
+        }
 
         // Merge — deduplicate by asset id, accumulate scores
         const merged = this._merge(metaResults, embeddingResults, contextResults, query);
@@ -69,6 +81,23 @@ class AssetSearchEngine {
         for (const type of types) {
             try {
                 if (type === AssetType.SOUND_EFFECT) {
+                    const naturalLanguage = query.naturalLanguage?.trim() || '';
+                    if (!naturalLanguage) {
+                        const assets = await this.taxonomy.getPopularSFX(30);
+                        assets.forEach(a => results.push({ asset: a, source: 'browse' }));
+                        continue;
+                    }
+
+                    const textMatches = await this.taxonomy.getSFXByKeywords(naturalLanguage, 30);
+                    if (textMatches.length) {
+                        textMatches.forEach(a => results.push({
+                            asset: a,
+                            source: 'keyword',
+                            textMatch: Math.min(1, (a._textMatchScore || 0) / 100),
+                        }));
+                        continue;
+                    }
+
                     const intents = query._allIntents?.length
                         ? query._allIntents
                         : (query.extractedIntent ? [query.extractedIntent] : []);
@@ -183,6 +212,7 @@ class AssetSearchEngine {
                         semanticSimilarity: 0,
                         intentMatch:        0,
                         emotionMatch:       0,
+                        textMatch:          0,
                         energyMatch:        0,
                         popularityScore:    0,
                         userPreferenceScore: 0,
@@ -201,6 +231,9 @@ class AssetSearchEngine {
             }
             if (item.intentMatch !== undefined) {
                 entry.scores.intentMatch = Math.max(entry.scores.intentMatch, item.intentMatch);
+            }
+            if (item.textMatch !== undefined) {
+                entry.scores.textMatch = Math.max(entry.scores.textMatch, item.textMatch);
             }
             if (item.contextScore !== undefined) {
                 entry.scores.contextScore = Math.max(entry.scores.contextScore, item.contextScore);

@@ -17,12 +17,96 @@
 const { supabaseAdmin } = require('../../../config/database.js');
 const { AssetType, PresetType } = require('../types.js');
 
+// Words that say nothing about a sound. Text matching is by substring, so
+// "for" or "sound" would match most of the catalog and hide intent results.
+const SEARCH_FILLER_WORDS = new Set((
+    'a an the and or of for to in on at with some my me this that when add find give need want '
+    + 'sound sounds effect effects sfx audio noise '
+    + 'un une le la les de du des pour avec et ou sur dans mon ma ajoute son bruit effet'
+).split(' '));
+
 class TaxonomyService {
     constructor() {
         this.db = supabaseAdmin;
     }
 
     // ── SFX ───────────────────────────────────────────────────────────────────
+
+    /** Browse the active sound library when the SFX tab opens without a query. */
+    async getPopularSFX(limit = 20) {
+        try {
+            const { data, error } = await this.db
+                .from('assets')
+                .select('*, sound_effects (*)')
+                .eq('type', AssetType.SOUND_EFFECT)
+                .eq('is_active', true)
+                .order('use_count', { ascending: false })
+                .order('display_name', { ascending: true })
+                .limit(limit);
+
+            if (error) throw error;
+            return this._mergeSFX(data || []);
+        } catch (err) {
+            console.error('[TaxonomyService.getPopularSFX]', err.message);
+            return [];
+        }
+    }
+
+    /**
+     * Find sound effects by their actual title, description, category, or
+     * indexed search keywords. Intent matches are handled separately and are
+     * only used when this direct lookup has no hits.
+     */
+    async getSFXByKeywords(query, limit = 30) {
+        const normalized = String(query || '').toLowerCase().trim();
+        const tokens = [...new Set(normalized.match(/[\p{L}\p{N}]+/gu) || [])]
+            .filter(token => token.length > 1 && !SEARCH_FILLER_WORDS.has(token))
+            .slice(0, 8);
+        if (!tokens.length) return [];
+
+        // Keep PostgREST's OR expression safe and narrow. Indexed keywords
+        // handle concepts; text fields cover catalog names and descriptions.
+        const textTerms = tokens.map(token =>
+            `display_name.ilike.%${token}%,name.ilike.%${token}%,description.ilike.%${token}%,category.ilike.%${token}%,sub_category.ilike.%${token}%`
+        ).join(',');
+
+        try {
+            const base = () => this.db
+                .from('assets')
+                .select('*, sound_effects (*)')
+                .eq('type', AssetType.SOUND_EFFECT)
+                .eq('is_active', true);
+
+            const [keywordResult, textResult] = await Promise.all([
+                base().overlaps('search_keywords', tokens).limit(limit),
+                base().or(textTerms).limit(limit),
+            ]);
+            if (keywordResult.error) throw keywordResult.error;
+            if (textResult.error) throw textResult.error;
+
+            const unique = new Map();
+            for (const row of [...(keywordResult.data || []), ...(textResult.data || [])]) {
+                if (!row?.id) continue;
+                const name = `${row.display_name || ''} ${row.name || ''}`.toLowerCase();
+                const description = `${row.description || ''} ${row.category || ''} ${row.sub_category || ''}`.toLowerCase();
+                const keywords = (row.search_keywords || []).map(value => String(value).toLowerCase());
+                const phraseHit = normalized.length > 2 && (name.includes(normalized) || keywords.includes(normalized));
+                const nameHits = tokens.filter(token => name.includes(token)).length;
+                const keywordHits = tokens.filter(token => keywords.some(keyword => keyword.includes(token))).length;
+                const descriptionHits = tokens.filter(token => description.includes(token)).length;
+                const score = (phraseHit ? 100 : 0) + nameHits * 12 + keywordHits * 8 + descriptionHits * 3;
+                const merged = this._mergeSFX([row])[0];
+                unique.set(row.id, { ...merged, _textMatchScore: score });
+            }
+
+            return [...unique.values()]
+                .sort((a, b) => b._textMatchScore - a._textMatchScore || (b.use_count || 0) - (a.use_count || 0))
+                .slice(0, limit);
+        } catch (err) {
+            console.error('[TaxonomyService.getSFXByKeywords]', err.message);
+            return [];
+        }
+    }
 
     /**
      * Fetch SFX assets that match one or more EditingIntent values.
