@@ -41,6 +41,9 @@ const port = process.env.PORT || 3000;
 // '1' means trust the first proxy hop (the Railway load-balancer).
 app.set('trust proxy', 1);
 
+const { canonicalHost } = require('./middleware/canonicalHost');
+app.use(canonicalHost); // vibedstudio.com forwards to www.vibedstudio.com
+
 // ── ffmpeg-static startup verification ────────────────────────────────────────
 // Catch broken binaries early so the issue shows in Railway build/deploy logs
 let ffmpegVersion = null;
