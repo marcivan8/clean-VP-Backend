@@ -44,6 +44,19 @@ function requestText(value) {
     return '';
 }
 
+function detectedSpeakerCount(state) {
+    const speakers = new Set();
+    const addSpeaker = value => {
+        if (typeof value === 'string' && value.trim()) speakers.add(value.trim());
+    };
+    Object.keys(state?.speakerMap || {}).forEach(addSpeaker);
+    for (const word of state?.captions || []) addSpeaker(word?.speaker);
+    for (const words of Object.values(state?.transcripts || {})) {
+        for (const word of Array.isArray(words) ? words : []) addSpeaker(word?.speaker);
+    }
+    return speakers.size;
+}
+
 function progress(message) {
     try {
         useAIStore.getState().addLog({ id: 'auto-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), type: 'info', message, timestamp: new Date().toLocaleTimeString() });
@@ -73,7 +86,7 @@ export async function runAutopilot(request, opts = {}) {
         // for this project instead of only decorating the prompt text.
         store.setEditingStyle?.(chosen);
     }
-    const run = opts.run || ((p) => editJobManager.processEditRequest(p, { autoApprove: true }));
+    const run = opts.run || ((p, runOptions = {}) => editJobManager.processEditRequest(p, { autoApprove: true, ...runOptions }));
     // store.captions holds the transcript words (filled by the background
     // transcription on upload), not caption clips: it is what Reel needs to
     // pick its moment. Caption clips are always (re)placed after the cuts.
@@ -159,6 +172,7 @@ export async function runAutopilot(request, opts = {}) {
         videoOnly,
         hasStyleReference,
         singleAngleInterview,
+        speakerCount: detectedSpeakerCount(useTimelineStore.getState()),
         // Set by the mobile flow from the outcome the user picked; desktop
         // Auto leaves it undefined and keeps its existing playbooks.
         shortTargetSeconds: opts.shortTargetSeconds,
@@ -279,7 +293,9 @@ export async function runAutopilot(request, opts = {}) {
             try { opts.onStep?.({ index: i, state: 'running', label: STEP_LABEL[step.key] || step.key }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
             let res = null;
             try {
-                res = await run(step.prompt);
+                res = await run(step.prompt, step.key === 'multicam'
+                    ? { commandParameters: { requireMultipleSpeakers: true } }
+                    : undefined);
             } catch (err) {
                 console.error('[StyleAutopilot] step failed:', step.key, err);
                 res = { success: false, message: err.message };

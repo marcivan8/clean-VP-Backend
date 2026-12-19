@@ -81,6 +81,13 @@ export class EditJobManager {
             console.log('[EditJobManager] Parsing intent...');
             const intentResult = await IntentParser.parse(userPrompt, abortController.signal);
 
+            if (options.commandParameters && typeof options.commandParameters === 'object') {
+                intentResult.parameters = {
+                    ...(intentResult.parameters || {}),
+                    ...options.commandParameters,
+                };
+            }
+
             if (abortController.signal.aborted) throw new Error('Cancelled by user');
 
             // ── Session summary query — no pipeline needed ─────────────────────
@@ -165,7 +172,7 @@ export class EditJobManager {
                         action:     'virtual_multicam',
                         reason:     'Create virtual multicam angles from diarized interview footage.',
                         targets:    [],
-                        parameters: {},
+                        parameters: intentResult.parameters || {},
                     }],
                 };
                 actor.send({ type: 'PLAN_GENERATED', plan: syntheticPlan });

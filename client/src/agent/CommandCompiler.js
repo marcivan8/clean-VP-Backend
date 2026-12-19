@@ -969,7 +969,7 @@ function compileResetCrop(step, ctx) {
 // timeline clip. PlaybackEngine applies the crop region at render time.
 function compileVirtualMulticam(step, ctx) {
     return ok(step.step_id, [
-        cmd(ENGINE.STORE, 'virtual_multicam', {},
+        cmd(ENGINE.STORE, 'virtual_multicam', step.parameters || step.args || {},
             { source_step_id: step.step_id, description: 'Create virtual multicam angles from diarized interview footage' }),
     ]);
 }

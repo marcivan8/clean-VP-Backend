@@ -255,12 +255,13 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
     } else {
         steps.push({ key: 'cleanup', prompt: 'Clean up the video' });
     }
-    // Virtual multicam is a synthetic reframing pass for a single camera
-    // interview. It creates close/mid crops from speaker turns, so only offer
-    // it when Auto has confirmed that this project is built from one source
-    // video and has not already applied virtual angles.
-    if (style.id === 'interview' && facts.singleAngleInterview) {
-        steps.push({ key: 'multicam', prompt: 'Apply virtual multicam to this interview' });
+    // Virtual multicam is useful for single-camera interviews and podcasts
+    // when at least two speakers are present. If diarization has not run yet,
+    // let the operation determine that and safely no-op for a solo recording.
+    if (['interview', 'podcast'].includes(style.id)
+        && facts.singleAngleInterview
+        && facts.speakerCount !== 1) {
+        steps.push({ key: 'multicam', prompt: `Apply virtual multicam to this ${style.id}` });
     }
     // Auto keeps the editing stages explicit, then gives the creative pass to
     // ROKA. It no longer applies a fixed style recipe after captions.

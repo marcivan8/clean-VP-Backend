@@ -4829,6 +4829,7 @@ export class MediaExecutionEngine {
             //   • store.captions must contain words with .speaker fields (from diarize)
             case 'virtual_multicam': {
                 const vmStore = useTimelineStore.getState();
+                const requireMultipleSpeakers = args.requireMultipleSpeakers === true;
 
                 // ── Collect clips from ALL video tracks ───────────────────────
                 // After split-speakers there are 2 video tracks (one per speaker).
@@ -4907,6 +4908,7 @@ export class MediaExecutionEngine {
                 // assetId → { segments, mode, hostSide, host, guest }
                 const vmAnalysisByAsset = {};
                 const vmFailedAssets    = [];
+                const vmSingleSpeakerAssets = [];
 
                 for (const assetId of vmAssetIds) {
                     const assetObj  = (vmStore.assets || []).find(a => a.id === assetId);
@@ -4935,6 +4937,13 @@ export class MediaExecutionEngine {
                         && cachedHasVisualAnchor
                         && cachedHasCloseUps
                         && !args.forceReanalyze) {
+                        // Count voices, not the layout: 'solo' also means one
+                        // person on camera with an off-camera second speaker.
+                        const voices = vmStore.diarizationByAsset?.[assetId]?.speakers;
+                        if (requireMultipleSpeakers && voices && new Set(voices).size < 2) {
+                            vmSingleSpeakerAssets.push(assetName);
+                            continue;
+                        }
                         vmAnalysisByAsset[assetId] = cachedScene;
                         console.log(`[virtual_multicam] "${assetName}": reusing cached scene analysis (${cachedScene.segments.length} segments)`);
                         continue;
@@ -4954,6 +4963,10 @@ export class MediaExecutionEngine {
                     }
                     if (!diar?.words?.length) {
                         vmFailedAssets.push({ name: assetName, reason: 'no speaker data' });
+                        continue;
+                    }
+                    if (requireMultipleSpeakers && new Set(diar.speakers || []).size < 2) {
+                        vmSingleSpeakerAssets.push(assetName);
                         continue;
                     }
 
@@ -5009,6 +5022,13 @@ export class MediaExecutionEngine {
                 }
 
                 if (Object.keys(vmAnalysisByAsset).length === 0) {
+                    if (requireMultipleSpeakers && vmSingleSpeakerAssets.length > 0 && vmFailedAssets.length === 0) {
+                        return {
+                            action,
+                            success: true,
+                            message: `Virtual multicam was skipped because only one speaker was detected in ${vmSingleSpeakerAssets.join(', ')}.`,
+                        };
+                    }
                     return {
                         action,
                         success: false,
@@ -5210,9 +5230,12 @@ export class MediaExecutionEngine {
                 const multiAssetNote = vmAssetIds.length > 1
                     ? `\n\nAnalysed ${analysedCount} of ${vmAssetIds.length} videos on the timeline — each got its own speaker detection and camera plan.`
                     : '';
-                const otherAssetNote = vmFailedAssets.length > 0
+                const otherAssetNote = vmFailedAssets.length > 0 || vmSingleSpeakerAssets.length > 0
                     ? `\n\nSkipped (left untouched): ` +
-                      vmFailedAssets.map(f => `${f.name} (${f.reason})`).join(', ') + '.'
+                      [
+                          ...vmFailedAssets.map(f => `${f.name} (${f.reason})`),
+                          ...vmSingleSpeakerAssets.map(name => `${name} (only one speaker detected)`),
+                      ].join(', ') + '.'
                     : '';
 
                 return {
