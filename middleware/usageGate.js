@@ -299,7 +299,7 @@ const stockGate = async (req, res, next) => {
 const PLAN_RANK = { free: 0, creator: 1, pro: 2 };
 const PLAN_NAME = { creator: 'Creator', pro: 'Pro' };
 
-function requirePlan(minPlan, { code = 'PLAN_REQUIRED', feature = 'This feature' } = {}) {
+function requirePlan(minPlan, { code = 'PLAN_REQUIRED', feature = 'This feature', openDuringTrial = false } = {}) {
     if (!(minPlan in PLAN_RANK)) throw new Error(`requirePlan: unknown plan "${minPlan}"`);
     return async (req, res, next) => {
         if (process.env.BYPASS_USAGE_GATE === 'true') return next();
@@ -310,6 +310,15 @@ function requirePlan(minPlan, { code = 'PLAN_REQUIRED', feature = 'This feature'
         if (PLAN_RANK[plan] >= PLAN_RANK[minPlan]) {
             req.userPlan = plan;
             return next();
+        }
+        // A feature can be open to accounts on the running free trial (R188).
+        // An unreadable or missing signup date is not a trial (trialState).
+        if (openDuringTrial && plan === 'free') {
+            const account = await getPlanAndCreatedAt(req.user.id);
+            if (account.plan === 'free' && trialState(account.createdAt).active) {
+                req.userPlan = plan;
+                return next();
+            }
         }
         const only = minPlan === 'pro' ? 'the Pro plan' : 'the Creator plan and above';
         return res.status(402).json({

@@ -5,6 +5,7 @@ process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://mock.supabase.co
 process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'mock-key';
 process.env.SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || 'mock-anon-key';
 delete process.env.BYPASS_USAGE_GATE;
+process.env.TRIAL_CUTOVER_AT = '2020-01-01T00:00:00Z';
 
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -16,12 +17,13 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  ✓', m); } else { fail++; console.log('  ✗', m); } };
 
 // Stub the profiles lookup: the user id IS the plan, '' = no row, 'boom' = error.
-const plans = { u_free: 'free', u_creator: 'creator', u_pro: 'pro', u_weird: 'enterprise' };
+const plans = { u_free: 'free', u_creator: 'creator', u_pro: 'pro', u_weird: 'enterprise', u_trial: 'free', u_expired: 'free' };
+const signedUp = { u_trial: new Date().toISOString(), u_expired: '2021-01-01T00:00:00Z' };
 const dbPath = require.resolve('../config/database.js');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { supabaseAdmin: {
     from: () => ({ select: () => ({ eq: (_c, id) => ({ single: async () => {
         if (id === 'u_boom') throw new Error('db down');
-        return plans[id] ? { data: { plan: plans[id] }, error: null } : { data: null, error: { message: 'no row' } };
+        return plans[id] ? { data: { plan: plans[id], created_at: signedUp[id] || null }, error: null } : { data: null, error: { message: 'no row' } };
     } }) }) }),
 } } };
 const { requirePlan } = require('../middleware/usageGate.js');
@@ -47,10 +49,17 @@ ok(/Pro plan/.test((await run(pro, { id: 'u_free' })).body.message), 'the refusa
 let threw = false; try { requirePlan('gold'); } catch { threw = true; }
 ok(threw, 'an unknown plan name is a programming error, not a silent pass');
 
+const studio = requirePlan('pro', { code: 'DESIGN_STUDIO_PRO', feature: 'Design Studio', openDuringTrial: true });
+for (const [u, want] of [['u_trial', true], ['u_expired', false], ['u_free', false], ['u_creator', false], ['u_pro', true], ['u_boom', false]]) {
+    ok((await run(studio, { id: u })).nexted === want, `trial-open gate: ${u} ${want ? 'passes' : 'is refused'}`);
+}
+ok(!(await run(pro, { id: 'u_trial' })).nexted, 'the trial opens only the features that ask for it');
+
 console.log('\n§2 the routes carry it, before aiGate');
 const ai = code('../routes/aiRoutes.js');
 ok(/router\.post\('\/design-copilot',\s*authenticateUser,\s*designStudioGate,\s*aiGate,/.test(ai), 'design-copilot: auth → Pro gate → aiGate (a refusal uses no AI operation)');
 ok(/designStudioGate = requirePlan\('pro'/.test(ai), 'Design Studio requires Pro');
+ok(/designStudioGate = requirePlan\([^)]*openDuringTrial: true/.test(ai), 'and is open during the free trial');
 const social = code('../routes/socialRoutes.js');
 ok(/socialGate = requirePlan\('pro'/.test(social), 'social publishing requires Pro');
 for (const r of [
@@ -67,7 +76,7 @@ for (const r of ["get('/publications', authenticateUser, async", "delete('/publi
 
 console.log('\n§3 the browser shows the lock');
 const ds = code('../client/src/pages/DesignStudioPage.jsx');
-ok(/if \(plan !== 'pro'\) return surface\(<ProFeatureLock feature="designStudio"/.test(ds) && /return surface\(<DesignProjectGate /.test(ds), 'Design Studio renders the lock for every plan but Pro');
+ok(/if \(plan !== 'pro' && !trialActive\) return surface\(<ProFeatureLock feature="designStudio"/.test(ds) && /return surface\(<DesignProjectGate /.test(ds), 'Design Studio renders the lock for every plan but Pro and the running trial');
 const shorts = code('../client/src/components/ShortsPanel.jsx');
 ok(/canPublish = plan === 'pro'/.test(shorts) && /\{canPublish && <SocialPublisher/.test(shorts) && /canPublish \? \(\s*<button[\s\S]{0,120}?navigate\('\/planner\?view=performance'\)/.test(shorts), 'Shorts panel hides publishing and analytics below Pro');
 const share = code('../client/src/components/ShareDestinations.jsx');

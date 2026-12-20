@@ -19,7 +19,7 @@ const { aiGate, requirePlan } = require('../middleware/usageGate');
 
 // Design Studio is a Pro feature (R104). Checked before aiGate so a refused
 // request does not use up an AI operation.
-const designStudioGate = requirePlan('pro', { code: 'DESIGN_STUDIO_PRO', feature: 'Design Studio' });
+const designStudioGate = requirePlan('pro', { code: 'DESIGN_STUDIO_PRO', feature: 'Design Studio', openDuringTrial: true });
 
 router.post('/chat',               authenticateUser, aiGate, chatAgentHandler);
 router.post('/agent-plan',         authenticateUser, aiGate, agentPlanHandler);

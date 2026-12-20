@@ -79,3 +79,20 @@ export async function getUserPlanDirect() {
     }
 }
 
+/**
+ * Plan and trial for a caller that refuses on them. Null when the account
+ * cannot be read, so a failed lookup never locks a paying user out.
+ * @returns {Promise<{plan: 'free'|'creator'|'pro', trialActive: boolean}|null>}
+ */
+export async function getPlanAccessOrNull() {
+    try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return null;
+        const { data, error } = await supabase.from('profiles').select('plan, created_at').eq('id', user.id).single();
+        if (error) return null;
+        const plan = data?.plan || 'free';
+        return { plan, trialActive: trialInfo(data?.created_at, plan).active };
+    } catch {
+        return null;
+    }
+}

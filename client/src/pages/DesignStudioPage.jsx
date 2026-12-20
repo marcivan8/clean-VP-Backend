@@ -120,16 +120,16 @@ function VariationPreview({ layers, format }) {
     );
 }
 
-// Design Studio is a Pro feature (R104). The server refuses its AI routes for
-// other plans; this only decides what to show. Kept as a wrapper so the editor's
+// Design Studio is a Pro feature (R104), also open during the free trial. The
+// server refuses its AI routes for everyone else; this only decides what to show. Kept as a wrapper so the editor's
 // many hooks never run for a locked account.
 export default function DesignStudioPage({ overlay = false, onClose = null } = {}) {
-    const { plan, loading } = useUserPlan();
+    const { plan, loading, trialActive } = useUserPlan();
     const surface = (content) => overlay
         ? <div data-design-studio-overlay="true" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#F1F5F9' }}>{content}</div>
         : content;
     if (loading) return surface(<div style={{ minHeight: '100vh', background: 'var(--bg)' }} aria-busy="true" />);
-    if (plan !== 'pro') return surface(<ProFeatureLock feature="designStudio" required="pro" />);
+    if (plan !== 'pro' && !trialActive) return surface(<ProFeatureLock feature="designStudio" required="pro" />);
     return surface(<DesignProjectGate overlay={overlay} onClose={onClose} />);
 }
 

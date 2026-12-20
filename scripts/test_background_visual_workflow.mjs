@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { backgroundVisualRequest } from '../client/src/agent/backgroundVisualIntent.js';
-import { inspectBackgroundVisual, renderBackgroundVisualSvg } from '../client/src/agent/backgroundVisualDesign.js';
+import { designPlanBlocked, designUpgradePrompt, inspectBackgroundVisual, renderBackgroundVisualSvg } from '../client/src/agent/backgroundVisualDesign.js';
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -65,5 +65,14 @@ assert.match(prompt, /infographics and diagrams must be easy to scan/);
 const routes = source('../routes/aiRoutes.js');
 assert.match(routes, /router\.post\('\/design-copilot',\s*authenticateUser,\s*designStudioGate,\s*aiGate,/);
 assert.match(routes, /router\.post\('\/design-review',\s*authenticateUser,\s*designStudioGate,\s*aiGate,/);
+
+assert.equal(designPlanBlocked({ plan: 'free', trialActive: false }), true);
+assert.equal(designPlanBlocked({ plan: 'creator', trialActive: false }), true);
+assert.equal(designPlanBlocked({ plan: 'pro', trialActive: false }), false);
+assert.equal(designPlanBlocked({ plan: 'free', trialActive: true }), false, 'the free trial opens Design Studio');
+assert.equal(designPlanBlocked(null), false, 'a failed plan lookup never locks a Pro user out');
+assert.equal(designUpgradePrompt(false).feature, 'designStudio');
+assert.equal(designUpgradePrompt(true).upgradeRequired, 'pro');
+assert.ok(builder.indexOf('designPlanBlocked(await') < builder.indexOf('await captureSourceFrameCandidates('), 'the plan is checked before any capture or upload');
 
 console.log('✓ background visual intent, safety, rendering, QA and chat handoff are wired');

@@ -29,6 +29,20 @@ function svgPaint(value, id, defs) {
     return `url(#${id})`;
 }
 
+/** Design Studio is Pro, or the running free trial. Unknown access is left to the server. */
+export const designPlanBlocked = access => Boolean(access?.plan) && access.plan !== 'pro' && !access.trialActive;
+
+/** The upgrade prompt for that refusal (same shape the server's 402 produces). */
+export const designUpgradePrompt = french => ({
+    reason: 'paid_feature',
+    feature: 'designStudio',
+    code: 'DESIGN_STUDIO_PRO',
+    upgradeRequired: 'pro',
+    message: french
+        ? 'Design Studio est disponible avec l’offre Pro.'
+        : 'Design Studio is available on the Pro plan.',
+});
+
 /** Fail closed when the model returned only a background or unusable geometry. */
 export function inspectBackgroundVisual(layers, format) {
     const issues = [];

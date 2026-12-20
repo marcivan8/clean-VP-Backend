@@ -7,7 +7,10 @@ import { captureSourceFrameCandidates } from '../design-studio/sourceFrameCaptur
 import { buildVideoUrls } from '../utils/captureProjectThumbnail.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { createDesignProject } from '../lib/designProjects.js';
-import { inspectBackgroundVisual, renderBackgroundVisualSvg } from './backgroundVisualDesign.js';
+import { designPlanBlocked, designUpgradePrompt, inspectBackgroundVisual, renderBackgroundVisualSvg } from './backgroundVisualDesign.js';
+import { EventBus, EVENT_TYPES } from './EventBus.js';
+import { getPlanAccessOrNull } from '../hooks/useUserPlan.js';
+import { isFrenchUi } from '../utils/uiLanguage.js';
 
 async function uploadImage(blob, filename) {
     const body = new FormData();
@@ -66,12 +69,23 @@ async function reviewVisual(preview, brief, narrativeContext, format, layers) {
     return { ...data, score: Number(data.score) || 0, findings: Array.isArray(data.findings) ? data.findings : [] };
 }
 
+/** Say why nothing was made, and open the upgrade prompt. */
+function refuseForPlan() {
+    const prompt = designUpgradePrompt(isFrenchUi());
+    useAIStore.getState().addLog({ id: `design-error-${Date.now()}`, type: 'assistant', message: prompt.message, timestamp: new Date().toLocaleTimeString() });
+    EventBus.emit(EVENT_TYPES.QUOTA_EXCEEDED, prompt);
+    return { success: false, upgradeRequired: 'pro' };
+}
+
 export async function createBackgroundVisual(request) {
     const ai = useAIStore.getState();
     ai.setIsAnalyzing(true);
     const timeline = useTimelineStore.getState();
     const { prompt, ...format } = request;
     try {
+        // Before any frame capture, upload or AI call.
+        if (designPlanBlocked(await getPlanAccessOrNull())) return refuseForPlan();
+
         let selected = null;
         let media = [];
         let sourceFrameContext = '';
@@ -105,6 +119,7 @@ export async function createBackgroundVisual(request) {
             sourceNarrativeContext: (timeline.captions || []).map(word => word?.word || word?.text || '').join(' ').slice(0, 1800),
         }) });
         const data = await response.json().catch(() => null);
+        if (response.status === 402 && data?.error === 'DESIGN_STUDIO_PRO') return refuseForPlan();
         if (!response.ok || !data?.success) throw new Error(data?.message || data?.error || `ROKA could not create the ${format.label}. Try again.`);
         let result = applyDesignOperations([], data.operations, { components: STARTER_COMPONENTS, media, format: designFormat, mode: 'build' });
         let check = inspectBackgroundVisual(result.layers, format);
