@@ -1283,10 +1283,10 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
     return (
         <aside className={classNames("relative w-full h-full border-l border-border bg-card flex flex-col shadow-[-4px_0_15px_-3px_rgba(0,0,0,0.1)]", className)}>
             {/* Header */}
-            <div className="p-3 border-b flex items-center justify-between" style={{ borderColor: "var(--line-soft)", background: "var(--glass)" }}>
-                <div className="flex items-center gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: "rgba(255,255,255,0.72)", animation: "pulse-soft 2s infinite" }} />
-                    <span style={{ fontFamily: "var(--f-mono)", fontSize: 11, color: "var(--fg)", letterSpacing: "0.08em", fontWeight: 600 }}>ROKA</span>
+            <div className="roka-chat-header">
+                <div className="roka-chat-header__brand" aria-label="ROKA assistant">
+                    <span className="roka-chat-header__mark"><RokaMark size={25} /></span>
+                    <span className="roka-chat-header__wordmark">ROKA</span>
                 </div>
                 <div className="flex items-center gap-2">
                     {isAnalyzing && <Activity className="w-3 h-3 text-white/70 animate-pulse" />}
