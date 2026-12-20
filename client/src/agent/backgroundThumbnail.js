@@ -1,0 +1,176 @@
+import { authFetch } from '../utils/authFetch.js';
+import useTimelineStore from '../store/useTimelineStore.js';
+import useAIStore from '../store/useAIStore.js';
+import { STARTER_COMPONENTS } from '../design-studio/designSystem.js';
+import { applyDesignOperations, buildComponentCatalog } from '../design-studio/designOperations.js';
+import { captureSourceFrameCandidates } from '../design-studio/sourceFrameCapture.js';
+import { buildVideoUrls } from '../utils/captureProjectThumbnail.js';
+import { isReferenceAsset } from '../utils/assetRoles.js';
+import { createDesignProject } from '../lib/designProjects.js';
+import { inspectBackgroundVisual, renderBackgroundVisualSvg } from './backgroundVisualDesign.js';
+
+async function uploadImage(blob, filename) {
+    const body = new FormData();
+    body.append('image', blob, filename);
+    const response = await authFetch('/api/assets/image', { method: 'POST', body });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.mediaUrl) throw new Error(data?.error || 'The design image could not be saved.');
+    return data.mediaUrl;
+}
+
+function dataUrlToBlob(dataUrl) {
+    const match = String(dataUrl || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) throw new Error('The selected video frame could not be prepared as an image.');
+    const bytes = atob(match[2]);
+    const buffer = new Uint8Array(bytes.length);
+    for (let index = 0; index < bytes.length; index++) buffer[index] = bytes.charCodeAt(index);
+    return new Blob([buffer], { type: match[1] });
+}
+
+async function makePreview(svg, format) {
+    const image = new Image();
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error('Could not render the design preview.')); });
+    const canvas = document.createElement('canvas');
+    canvas.width = format.w; canvas.height = format.h;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Could not render the design preview.');
+    context.drawImage(image, 0, 0, format.w, format.h);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    if (!blob) throw new Error('Could not export the design preview.');
+    return blob;
+}
+
+async function makeReviewImageDataUrl(blob) {
+    const image = new Image();
+    image.src = URL.createObjectURL(blob);
+    try {
+        await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error('Could not prepare the design for visual review.')); });
+        const scale = Math.min(1, 1280 / image.width, 1280 / image.height);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Could not prepare the design for visual review.');
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', 0.78);
+    } finally {
+        URL.revokeObjectURL(image.src);
+    }
+}
+
+async function reviewVisual(preview, brief, narrativeContext, format, layers) {
+    const response = await authFetch('/api/ai/design-review', { method: 'POST', body: JSON.stringify({ preview, brief, narrativeContext, format, layers }) });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.success) throw new Error(data?.error || 'Visual review is unavailable.');
+    return { ...data, score: Number(data.score) || 0, findings: Array.isArray(data.findings) ? data.findings : [] };
+}
+
+export async function createBackgroundVisual(request) {
+    const ai = useAIStore.getState();
+    ai.setIsAnalyzing(true);
+    const timeline = useTimelineStore.getState();
+    const { prompt, ...format } = request;
+    try {
+        let selected = null;
+        let media = [];
+        let sourceFrameContext = '';
+        if (request.useVideo) {
+            const clips = (timeline.tracks || []).filter(track => track?.type === 'video').flatMap(track => track.clips || []).filter(clip => clip?.assetId);
+            const playhead = Number(timeline.currentTime) || 0;
+            const clip = clips.find(item => playhead >= Number(item.start || 0) && playhead < Number(item.start || 0) + Number(item.duration || item.sourceDuration || 0)) || clips[0];
+            const asset = (timeline.assets || []).find(item => item?.id === clip?.assetId && String(item?.type || '').toLowerCase() === 'video' && !isReferenceAsset(item));
+            let candidates = [];
+            for (const url of buildVideoUrls(asset)) {
+                candidates = await captureSourceFrameCandidates(url, { start: Number(clip?.sourceStart ?? clip?.offset ?? clip?.trimStart ?? 0), duration: Number(clip?.sourceDuration ?? clip?.duration ?? 0) });
+                if (candidates.length) break;
+            }
+            if (!candidates.length) throw new Error(`I could not read a frame from the current edit for this ${format.label}. Make sure a video clip is on the timeline and try again.`);
+            selected = [...candidates].sort((a, b) => b.clarity - a.clarity)[0];
+            try {
+                const response = await authFetch('/api/ai/design-source-frame', { method: 'POST', body: JSON.stringify({ prompt, frames: candidates.map(({ time, image, clarity }) => ({ time, image, clarity })) }) });
+                const choice = await response.json().catch(() => null);
+                if (response.ok && choice?.success && candidates[choice.bestIndex]) selected = candidates[choice.bestIndex];
+            } catch { /* Use the clearest sampled frame if visual selection is unavailable. */ }
+            const frameUrl = await uploadImage(dataUrlToBlob(selected.image), `design-source-${Date.now()}.jpg`);
+            const frameAsset = { id: `source-frame-${Date.now()}`, name: 'Selected frame from current video', url: frameUrl, type: 'image', origin: 'design-studio-source-frame' };
+            media = [...media.filter(item => item.id !== frameAsset.id).slice(-19), frameAsset];
+            sourceFrameContext = `Use the image asset ${frameAsset.id} as a relevant focal image in a ${format.w}x${format.h} ${format.label}. Do not add the reference video itself as a timeline clip.`;
+        }
+        const designFormat = { w: format.w, h: format.h, id: format.id, designType: request.visualKind || request.id };
+        const response = await authFetch('/api/ai/design-copilot', { method: 'POST', body: JSON.stringify({
+            prompt, mode: 'build', layers: [], format: designFormat, designType: request.visualKind || request.id,
+            catalog: buildComponentCatalog(STARTER_COMPONENTS), media: media.map(({ id, name }) => ({ id, name })),
+            sourceFrameContext,
+            sourceNarrativeContext: (timeline.captions || []).map(word => word?.word || word?.text || '').join(' ').slice(0, 1800),
+        }) });
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data?.success) throw new Error(data?.message || data?.error || `ROKA could not create the ${format.label}. Try again.`);
+        let result = applyDesignOperations([], data.operations, { components: STARTER_COMPONENTS, media, format: designFormat, mode: 'build' });
+        let check = inspectBackgroundVisual(result.layers, format);
+        if (!result.applied || !check.valid) {
+            const reason = [...check.issues, ...result.skipped].slice(0, 6).join('; ');
+            throw new Error(`ROKA could not build a complete ${format.label}${reason ? `: ${reason}` : ''}. Please add more detail and try again.`);
+        }
+        const selectedFrameAsset = media.find(item => item.origin === 'design-studio-source-frame');
+        const layers = selectedFrameAsset
+            ? result.layers.map(layer => layer.type === 'image' ? { ...layer, src: selectedFrameAsset.url } : layer)
+            : result.layers;
+        if (selectedFrameAsset && !layers.some(layer => layer.type === 'image')) layers.unshift({ id: `source-frame-${Date.now()}`, name: 'Video frame', type: 'image', origin: 'design-studio-source-frame', src: selectedFrameAsset.url, x: 0, y: 0, w: format.w, h: format.h, opacity: 100 });
+        const frameImage = selected?.image || null;
+        const getPreviewBlob = candidateLayers => makePreview(renderBackgroundVisualSvg(candidateLayers, frameImage, format), format);
+        let previewBlob = await getPreviewBlob(layers);
+        let visualReview = null;
+        let reviewFailed = false;
+        try {
+            visualReview = await reviewVisual(await makeReviewImageDataUrl(previewBlob), prompt, (timeline.captions || []).map(word => word?.word || word?.text || '').join(' ').slice(0, 1800), designFormat, layers);
+            if (visualReview.findings.length && (visualReview.score < 82 || visualReview.findings.some(item => item.severity === 'high'))) {
+                try {
+                    const repairPrompt = `Improve this existing ${request.visualKind || request.id} composition using the visual review findings. Preserve the request's content and intent. Fix concrete visible issues only; do not add unsupported facts or change any source image. Findings: ${JSON.stringify(visualReview.findings)}. Summary: ${String(visualReview.summary || '').slice(0, 300)}`;
+                    const repairResponse = await authFetch('/api/ai/design-copilot', { method: 'POST', body: JSON.stringify({
+                        prompt: repairPrompt, mode: 'edit', layers, format: designFormat, designType: request.visualKind || request.id,
+                        catalog: buildComponentCatalog(STARTER_COMPONENTS), media: media.map(({ id, name }) => ({ id, name })),
+                        sourceFrameContext, sourceNarrativeContext: (timeline.captions || []).map(word => word?.word || word?.text || '').join(' ').slice(0, 1800),
+                    }) });
+                    const repairData = await repairResponse.json().catch(() => null);
+                    if (repairResponse.ok && repairData?.success) {
+                        const refined = applyDesignOperations(layers, repairData.operations, { components: STARTER_COMPONENTS, media, format: designFormat, mode: 'edit' });
+                        const refinedCheck = inspectBackgroundVisual(refined.layers, format);
+                        if (refined.applied && refinedCheck.valid) {
+                            const refinedBlob = await getPreviewBlob(refined.layers);
+                            const refinedReview = await reviewVisual(await makeReviewImageDataUrl(refinedBlob), prompt, (timeline.captions || []).map(word => word?.word || word?.text || '').join(' ').slice(0, 1800), designFormat, refined.layers);
+                            // Keep the original unless the critic confirms a measurable improvement.
+                            if (refinedReview.score > visualReview.score) {
+                                result = refined;
+                                layers.splice(0, layers.length, ...refined.layers);
+                                previewBlob = refinedBlob;
+                                visualReview = refinedReview;
+                                check = refinedCheck;
+                            }
+                        }
+                    }
+                } catch (repairError) {
+                    console.warn('[BackgroundVisual] design refinement unavailable:', repairError.message);
+                }
+            }
+        } catch (reviewError) {
+            reviewFailed = true;
+            console.warn('[BackgroundVisual] visual review unavailable:', reviewError.message);
+        }
+        const projectName = `${format.title} · ${prompt.slice(0, 72)}`.slice(0, 120);
+        const previewUrl = await uploadImage(previewBlob, `design-preview-${Date.now()}.jpg`);
+        const project = await createDesignProject(projectName, { selectedFormat: format.id, customFormat: format.customFormat, layers, mediaAssets: media, briefText: prompt });
+        if (!project?.id) throw new Error(project?.error || `The editable ${format.label} could not be saved.`);
+        const qualityNote = reviewFailed ? ' Visual review was unavailable; this is an unchecked draft.'
+            : visualReview?.score < 82 ? ` Visual check: ${visualReview.score}/100. It may need refinement${visualReview.findings[0]?.fix ? `: ${visualReview.findings[0].fix}` : '.'}`
+                : visualReview ? ` Visual check: ${visualReview.score}/100.` : '';
+        const skippedNote = result.skipped.length ? ` Some requested design details could not be applied: ${result.skipped.slice(0, 2).join(', ')}.` : '';
+        ai.addLog({ id: `design-result-${Date.now()}`, type: 'design_result', message: `${data.message || `${format.title} created.`} It is saved as an editable Design Studio project.${qualityNote}${skippedNote}`, timestamp: new Date().toLocaleTimeString(), data: { designPreviewUrl: previewUrl, designProjectId: project.id, backgroundDesign: true, qualityScore: visualReview?.score ?? null, qualityStatus: reviewFailed ? 'unreviewed' : visualReview?.score < 82 ? 'needs-review' : 'reviewed', qualitySummary: visualReview?.summary || '', placementRequested: Boolean(request.placementRequested), placementStartSeconds: request.placementStartSeconds, position: request.position, assetClipKind: request.assetClipKind, assetLabel: format.title } });
+        return { success: true };
+    } catch (error) {
+        ai.addLog({ id: `design-error-${Date.now()}`, type: 'assistant', message: error?.message || 'I could not create that design. Please try again.', timestamp: new Date().toLocaleTimeString() });
+        return { success: false };
+    } finally {
+        useAIStore.getState().setIsAnalyzing(false);
+    }
+}

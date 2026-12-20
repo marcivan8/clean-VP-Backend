@@ -19,8 +19,10 @@ export const DESIGN_KIND = 'design';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isCloudId = (id) => UUID.test(String(id || ''));
 
-const FORMAT_ASPECT = { thumbnail: '16:9', social: '1:1', product: '3:2', packaging: '2:3', ad: '4:5', print: '1:1.41' };
-export const aspectForFormat = (formatId) => FORMAT_ASPECT[formatId] || '16:9';
+const FORMAT_ASPECT = { thumbnail: '16:9', social: '1:1', product: '3:2', packaging: '2:3', ad: '4:5', print: '1:1.41', cover: '2:3', banner: '3:1', logo: '1:1', illustration: '3:2', infographic: '4:5', 'title-card': '16:9' };
+export const aspectForFormat = (formatId, customFormat = null) => formatId === 'custom' && Number(customFormat?.w) > 0 && Number(customFormat?.h) > 0
+    ? `${Math.round(Number(customFormat.w))}:${Math.round(Number(customFormat.h))}`
+    : (FORMAT_ASPECT[formatId] || '16:9');
 
 /** The saved shape. Unknown keys are dropped so a stray field cannot grow the row. */
 export function designState(payload = {}) {
@@ -29,6 +31,9 @@ export function designState(payload = {}) {
         design: {
             layers: Array.isArray(payload.layers) ? payload.layers : [],
             selectedFormat: payload.selectedFormat || 'thumbnail',
+            customFormat: payload.selectedFormat === 'custom' && Number.isFinite(Number(payload.customFormat?.w)) && Number.isFinite(Number(payload.customFormat?.h))
+                ? { id: 'custom', label: String(payload.customFormat.label || 'Custom size').slice(0, 60), res: String(payload.customFormat.res || '').slice(0, 40), w: Math.max(256, Math.min(4096, Math.round(Number(payload.customFormat.w)))), h: Math.max(256, Math.min(4096, Math.round(Number(payload.customFormat.h)))), aspect: `${Math.round(Number(payload.customFormat.w))}/${Math.round(Number(payload.customFormat.h))}` }
+                : null,
             brandKit: payload.brandKit || null,
             briefText: typeof payload.briefText === 'string' ? payload.briefText : '',
             customComponents: Array.isArray(payload.customComponents) ? payload.customComponents : [],
@@ -55,7 +60,7 @@ export async function createDesignProject(name, payload = {}) {
         user_id: userId,
         name: clean,
         timeline_state: state,
-        aspect_ratio: aspectForFormat(state.design.selectedFormat),
+        aspect_ratio: aspectForFormat(state.design.selectedFormat, state.design.customFormat),
         duration: 0,
     }).select('id').single();
     if (error) {
@@ -88,7 +93,7 @@ export async function saveDesign(projectId, payload, name) {
     const state = designState(payload);
     const updates = {
         timeline_state: state,
-        aspect_ratio: aspectForFormat(state.design.selectedFormat),
+        aspect_ratio: aspectForFormat(state.design.selectedFormat, state.design.customFormat),
         updated_at: new Date().toISOString(),
     };
     if (name !== undefined) updates.name = String(name).trim().slice(0, 120) || 'Untitled design';

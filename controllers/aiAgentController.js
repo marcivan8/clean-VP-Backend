@@ -3264,10 +3264,11 @@ const DESIGN_RULES = `Design principles:
 - For a custom illustration (car, animal, product, person, or other requested subject), use one atomic add_illustration operation with 3–12 meaningful parts. Each part is a separate editable vector or simple shape layer; use a coherent silhouette, deliberate layering (back parts first, foreground parts last), and a restrained palette. Coordinates in each part are local to the illustration's w/h bounds. Avoid unrelated decoration; prefer curved paths over piles of generic rectangles and circles.
 - Images: only reuse an image from "Media" by its mediaId; never invent images or urls.`;
 
-function designCopilotPrompt({ format, layers, selectedLayerId, brandKit, catalog, media, mode, sourceFrameContext, sourceNarrativeContext, brief }) {
+function designCopilotPrompt({ format, designType, layers, selectedLayerId, brandKit, catalog, media, mode, sourceFrameContext, sourceNarrativeContext, brief }) {
     const W = Number(format?.w) || 1280, H = Number(format?.h) || 720;
     return `You are VIBED Design Studio's AI art director. You turn a request into canvas operations.
 Canvas: ${W}x${H} px. Coordinates are pixels from the top-left. ${mode === 'build' ? 'The user wants a COMPLETE design: build the whole composition (background, headline, supporting text, accents, components or icons), typically 5 to 20 layers. Replace placeholder layers rather than piling on top of them.' : 'Make the change the user asks for. When a layer is selected and the request is about it, update that layer instead of adding one.'}
+Design category: ${String(designType || format?.id || 'general graphic').slice(0, 60)}. Follow category-specific craft: logos should be distinctive, simple, scalable vector marks with no stock photo; illustrations should have a coherent silhouette and purposeful details; infographics and diagrams must be easy to scan and use only values or claims present in the brief/transcript; thumbnails and social graphics need a legible focal image and concise headline; covers and posters should have deliberate title hierarchy and balanced imagery; banners should prioritize a clear brand/message and wide-format spacing. Do not invent brand names, statistics, credentials, or factual claims.
 Selected layer: ${selectedLayerId ? JSON.stringify(selectedLayerId) : 'none'}
 Brand kit: ${brandKit ? JSON.stringify(brandKit) : 'none'}
 Current layers (back to front):
@@ -3296,10 +3297,11 @@ Reply with JSON only:
 
 const designCopilotHandler = async (req, res) => {
     try {
-        const { prompt, layers = [], selectedLayerId = null, format = { w: 1280, h: 720 }, brandKit = null, catalog = [], media = [], mode = 'edit', sourceFrameContext = '', sourceNarrativeContext = '' } = req.body || {};
+        const { prompt, layers = [], selectedLayerId = null, format = { w: 1280, h: 720 }, designType = '', brandKit = null, catalog = [], media = [], mode = 'edit', sourceFrameContext = '', sourceNarrativeContext = '' } = req.body || {};
         if (!prompt || typeof prompt !== 'string') return res.status(400).json({ error: 'Prompt is required' });
         const system = designCopilotPrompt({
             format,
+            designType,
             layers: summarizeDesignLayers(layers, selectedLayerId),
             selectedLayerId,
             brandKit: summarizeBrandKit(brandKit),

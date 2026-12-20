@@ -57,6 +57,12 @@ const FORMAT_PRESETS = [
     { id: 'packaging', label: 'Packaging', res: '800 × 1200 · Label', w: 800, h: 1200, aspect: '2/3' },
     { id: 'ad', label: 'Paid ad', res: '1080 × 1350 · 4:5 Feed', w: 1080, h: 1350, aspect: '4:5' },
     { id: 'print', label: 'Print', res: '2480 × 3508 · A4 300DPI', w: 2480, h: 3508, aspect: '1:1.41' },
+    { id: 'cover', label: 'Book / album cover', res: '800 × 1200 · 2:3', w: 800, h: 1200, aspect: '2/3' },
+    { id: 'banner', label: 'Channel banner', res: '1500 × 500 · 3:1', w: 1500, h: 500, aspect: '3/1' },
+    { id: 'logo', label: 'Logo / icon', res: '1024 × 1024 · 1:1', w: 1024, h: 1024, aspect: '1/1' },
+    { id: 'illustration', label: 'Vector illustration', res: '1200 × 800 · 3:2', w: 1200, h: 800, aspect: '3/2' },
+    { id: 'infographic', label: 'Infographic', res: '1080 × 1350 · 4:5 Feed', w: 1080, h: 1350, aspect: '4:5' },
+    { id: 'title-card', label: 'Title / intro card', res: '1280 × 720 · 16:9', w: 1280, h: 720, aspect: '16/9' },
 ];
 
 const DIRECTIONS = [
@@ -315,7 +321,17 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         } catch { }
         return 'thumbnail';
     });
-    const currentFormat = FORMAT_PRESETS.find(f => f.id === selectedFormat) || FORMAT_PRESETS[0];
+    const [customFormat] = useState(() => {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null');
+            const format = parsed?.customFormat;
+            if (parsed?.selectedFormat === 'custom' && Number(format?.w) >= 256 && Number(format?.h) >= 256) return format;
+        } catch { /* start with a standard canvas when no custom size is cached */ }
+        return null;
+    });
+    const currentFormat = (selectedFormat === 'custom' && customFormat)
+        || FORMAT_PRESETS.find(f => f.id === selectedFormat)
+        || FORMAT_PRESETS[0];
 
     const [briefText, setBriefText] = useState(() => {
         try {
@@ -420,7 +436,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
     const [saveState, setSaveState] = useState('saved'); // 'saved' | 'saving' | 'error'
     useEffect(() => {
         const timer = setTimeout(async () => {
-            const payload = { layers, selectedFormat, brandKit, briefText, customComponents, mediaAssets: studioMediaAssets };
+            const payload = { layers, selectedFormat, customFormat, brandKit, briefText, customComponents, mediaAssets: studioMediaAssets };
             try { localStorage.setItem(`vp_design_studio_${projectId}`, JSON.stringify({ ...payload, updatedAt: Date.now() })); }
             catch { /* quota: the account copy below is the real save */ }
             setSaveState('saving');
@@ -428,7 +444,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             setSaveState(ok ? 'saved' : 'error');
         }, 1500);
         return () => clearTimeout(timer);
-    }, [layers, selectedFormat, brandKit, briefText, customComponents, studioMediaAssets, projectId]);
+    }, [layers, selectedFormat, customFormat, brandKit, briefText, customComponents, studioMediaAssets, projectId]);
 
     // Back online: push the cached state that may not have reached the account.
     useEffect(() => {

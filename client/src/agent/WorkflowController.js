@@ -22,6 +22,8 @@ import { domainForTool } from './ToolCapabilityCatalog.js';
 import { platformPlanFromEditor, mergePlatformPlanActivity, platformGoalEvidence } from './runs/platformGoalProgress.js';
 import { planPlatformWorkflow } from './runs/platformWorkflowPlan.js';
 import { handoffToNextPlatformStep, blockPlatformWorkflowStep, navigateToPlatformStep } from './runs/platformWorkflowRuntime.js';
+import { backgroundVisualRequest } from './backgroundVisualIntent.js';
+import { createBackgroundVisual } from './backgroundThumbnail.js';
 
 // Per-operation editorial descriptions and next-step suggestions.
 // Keys must match the `operation` field returned by IntentParser / EditJobManager.
@@ -888,6 +890,14 @@ export class WorkflowController {
         const goal = this._shortsGoalFor(request);
         if (goal) {
             this._startShortsRun(goal);
+            return;
+        }
+
+        // Standalone visual assets belong in a background design workflow.
+        // Explicit timeline placement/animation requests keep using the editor.
+        const visualRequest = backgroundVisualRequest(request);
+        if (visualRequest) {
+            void createBackgroundVisual(visualRequest);
             return;
         }
 

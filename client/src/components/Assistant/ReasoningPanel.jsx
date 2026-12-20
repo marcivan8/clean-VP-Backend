@@ -247,6 +247,11 @@ const DesignResultCard = ({ log }) => {
     const [projects, setProjects] = useState([]);
     const [selectedProjectId, setSelectedProjectId] = useState(projectId || '');
     const previewUrl = log.data?.designPreviewUrl;
+    const designProjectId = log.data?.designProjectId;
+    const openInStudio = () => {
+        if (!designProjectId) return;
+        window.dispatchEvent(new CustomEvent('vibed:navigate', { detail: { to: `/design?projectId=${encodeURIComponent(designProjectId)}` } }));
+    };
 
     useEffect(() => {
         let cancelled = false;
@@ -275,7 +280,7 @@ const DesignResultCard = ({ log }) => {
             if (!selectedProject || selectedProject.isDesign) throw new Error('Choose a saved video project.');
             const asset = {
                 id: assetId,
-                name: 'Design Studio graphic',
+                name: log.data?.assetLabel || 'Design Studio graphic',
                 type: 'image',
                 sourceUrl: previewUrl,
                 url: previewUrl,
@@ -286,7 +291,9 @@ const DesignResultCard = ({ log }) => {
                 const timeline = useTimelineStore.getState();
                 const historyLength = timeline.past.length;
                 timeline.addAssets([asset]);
-                timeline.addOverlayClip(asset, { kind: 'sticker', duration: 5 });
+                const position = log.data?.position || {};
+                const start = Number.isFinite(log.data?.placementStartSeconds) ? log.data.placementStartSeconds : undefined;
+                timeline.addOverlayClip(asset, { kind: log.data?.assetClipKind || 'sticker', duration: 5, ...(start === undefined ? {} : { start }), ...(Number.isFinite(position.x) ? { x: position.x } : {}), ...(Number.isFinite(position.y) ? { y: position.y } : {}) });
                 const current = useTimelineStore.getState();
                 const payload = current.saveProject?.();
                 if (!payload || !await updateProject(selectedProjectId, payload)) {
@@ -320,10 +327,11 @@ const DesignResultCard = ({ log }) => {
                     };
                     nextTracks.push(overlayTrack);
                 }
-                const start = 0;
+                const requestedStart = log.data?.placementStartSeconds;
+                const start = Number.isFinite(requestedStart) ? requestedStart : 0;
                 const overlayClip = {
                     id: `clip-${assetId}`,
-                    type: 'sticker',
+                    type: log.data?.assetClipKind || 'sticker',
                     assetId,
                     name: asset.name,
                     url: previewUrl,
@@ -335,8 +343,8 @@ const DesignResultCard = ({ log }) => {
                     offset: 0,
                     speed: 1,
                     volume: 1,
-                    x: 78,
-                    y: 18,
+                    x: Number.isFinite(log.data?.position?.x) ? log.data.position.x : 78,
+                    y: Number.isFinite(log.data?.position?.y) ? log.data.position.y : 18,
                     scale: 1,
                     rotation: 0,
                     opacity: 1,
@@ -366,11 +374,13 @@ const DesignResultCard = ({ log }) => {
             {previewUrl && <img src={previewUrl} alt="Generated design preview" className="block w-full" style={{ maxHeight: 280, objectFit: 'contain', background: 'rgba(0,0,0,0.2)' }} />}
             <div className="p-3">
                 <p className="mb-3 text-xs leading-relaxed" style={{ color: 'var(--fg-2)' }}>{log.message}</p>
+                {log.data?.qualityStatus === 'needs-review' && <p className="mb-3 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-2 text-[11px] text-amber-200" role="status">Visual check {log.data.qualityScore}/100. Review the draft before using it.</p>}
+                {log.data?.qualityStatus === 'unreviewed' && <p className="mb-3 rounded-lg border border-slate-400/20 bg-slate-400/5 px-2.5 py-2 text-[11px]" style={{ color: 'var(--fg-2)' }} role="status">Visual review did not run. This draft has not been quality checked.</p>}
                 {choice ? (
-                    <p className="text-xs" style={{ color: 'var(--accent, #00E5FF)' }}>{choice === 'added' ? `Added to ${projects.find(project => project.id === selectedProjectId)?.name || 'the selected project'}’s timeline.` : 'Kept in Design Studio.'}</p>
+                    <p className="text-xs" style={{ color: 'var(--accent, #00E5FF)' }}>{choice === 'added' ? `Added to ${projects.find(project => project.id === selectedProjectId)?.name || 'the selected project'}’s timeline.` : choice === 'kept' ? `${log.data?.assetLabel || 'Design'} kept. You can reopen it in Design Studio any time.` : `Opening the editable ${String(log.data?.assetLabel || 'design').toLowerCase()} in Design Studio.`}</p>
                 ) : (
                     <div className="flex flex-col items-start gap-2">
-                        <label className="flex w-full flex-col gap-1 text-[11px]" style={{ color: 'var(--fg-2)' }}>
+                        {(!log.data?.backgroundDesign || log.data?.placementRequested) && <label className="flex w-full flex-col gap-1 text-[11px]" style={{ color: 'var(--fg-2)' }}>
                             <span>Save to video project</span>
                             <select
                                 value={selectedProjectId}
@@ -382,14 +392,15 @@ const DesignResultCard = ({ log }) => {
                                 {projects.length === 0 && <option value="">No saved video projects</option>}
                                 {projects.map(project => <option key={project.id} value={project.id}>{project.name}{project.id === projectId ? ' (open)' : ''}</option>)}
                             </select>
-                        </label>
+                        </label>}
                         <div className="flex flex-wrap gap-2">
-                            <button type="button" onClick={addToTimeline} disabled={!selectedProjectId || busy || !previewUrl} className="vl-action-primary rounded-full px-3 py-1.5 text-[11px]" title={!selectedProjectId ? 'Choose a saved video project first' : selectedProjectId === projectId ? 'Add as an overlay at the playhead' : 'Add as an overlay at the start of the selected project'}>
+                            {(!log.data?.backgroundDesign || log.data?.placementRequested) && <button type="button" onClick={addToTimeline} disabled={!selectedProjectId || busy || !previewUrl} className="vl-action-primary rounded-full px-3 py-1.5 text-[11px]" title={!selectedProjectId ? 'Choose a saved video project first' : selectedProjectId === projectId ? 'Add as an overlay at the playhead' : 'Add as an overlay at the start of the selected project'}>
                                 {busy ? 'Adding…' : 'Add to timeline'}
-                            </button>
+                            </button>}
                             <button type="button" onClick={() => setChoice('kept')} className="vl-action-secondary rounded-full px-3 py-1.5 text-[11px]">
-                                Keep in Design Studio
+                                Keep
                             </button>
+                            {designProjectId && <button type="button" onClick={() => { setChoice('editing'); openInStudio(); }} className="vl-action-secondary rounded-full px-3 py-1.5 text-[11px]">Edit</button>}
                         </div>
                     </div>
                 )}
