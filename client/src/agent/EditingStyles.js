@@ -155,16 +155,20 @@ const GENERIC_STYLE_REQUEST = /^(?:please\s+)?edit\s+(?:(?:this|the|my|a)\s+)?(?
 // Auto playbook. Previously this full sentence fell through as a bespoke
 // command, whose planner asked for clarification instead of editing:
 // "I want to edit my video just like this reference video".
-const REFERENCE_GUIDED_EDIT = /^(?:please\s+)?(?:(?:i|we)\s+(?:want|would like|need)\s+to\s+)?edit\s+(?:(?:my|the|this|a)\s+(?:video|clip)|it)\b.*\b(?:like|match|mimic|in the style of|based on|according to|inspired by)\b.*\b(?:reference|example|attached)\b/i;
+const REFERENCE_GUIDED_EDIT = /^(?:please\s+)?(?:(?:i|we)\s+(?:want|would like|need)\s+to\s+)?edit\s+(?:(?:my|the|this|these|a|an|uploaded)\s+)*(?:video|clip|assets?|footage|media|it)\b.*\b(?:like|match|mimic|in the style of|based on|according to|inspired by|similar to|the same as)\b.*\b(?:reference|example|attached)\b/i;
+// Other verbs carry specific requests ("make it shorter, like in the example"),
+// so the comparison has to follow the object directly.
+const REFERENCE_GUIDED_BUILD = /^(?:please\s+)?(?:(?:i|we)\s+(?:want|would like|need)\s+to\s+)?(?:make|apply|build|create)\s+(?:(?:my|the|this|these|a|an|uploaded)\s+)*(?:video|clip|assets?|footage|media|edit|it)\s+(?:(?:look|feel)\s+)?(?:(?:exactly|just)\s+)?(?:like|similar to|the same as|match|mimic|in the style of|based on|according to|inspired by)\b.*\b(?:reference|example|attached)\b/i;
+const REFERENCE_SAME_EDIT = /^(?:please\s+)?(?:(?:i|we)\s+(?:want|would like|need)\s+to\s+)?(?:edit|make|apply|build|create)\s+(?:(?:the|this|an?)\s+)?same\s+(?:edit|look|style|design|treatment)(?:\s+as|\s+like)\s+(?:(?:this|the|attached)\s+)?(?:reference|example|video)\b/i;
 
 export function isGenericEditRequest(text) {
     const s = String(text || '').split(/\n\n(?:Reference documents supplied by the user|Media attached to this request and available in the project Media Bin|Reference media supplied by the user for guidance only \(not source footage\)):/i, 1)[0].trim();
-    return s === '' || GENERIC_REQUEST.test(s) || GENERIC_STYLE_REQUEST.test(s) || REFERENCE_GUIDED_EDIT.test(s);
+    return s === '' || GENERIC_REQUEST.test(s) || GENERIC_STYLE_REQUEST.test(s) || REFERENCE_GUIDED_EDIT.test(s) || REFERENCE_GUIDED_BUILD.test(s) || REFERENCE_SAME_EDIT.test(s);
 }
 
 export function isReferenceGuidedEditRequest(text) {
     const s = String(text || '').split(/\n\n(?:Reference documents supplied by the user|Media attached to this request and available in the project Media Bin|Reference media supplied by the user for guidance only \(not source footage\)):/i, 1)[0].trim();
-    return REFERENCE_GUIDED_EDIT.test(s);
+    return REFERENCE_GUIDED_EDIT.test(s) || REFERENCE_GUIDED_BUILD.test(s) || REFERENCE_SAME_EDIT.test(s);
 }
 
 // Questions stay normal chat even in Auto mode.
@@ -220,6 +224,12 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
             : 'Create a video from the uploaded images and event footage';
         const steps = [{ key: 'montage', prompt: sourcePrompt }];
         if (style.id === 'reel') steps.push({ key: 'vertical', prompt: 'Set the aspect ratio to 9:16' });
+        if (facts.hasStyleReference) {
+            steps.push({
+                key: 'creative',
+                prompt: 'Storyboard the whole video. ROKA Auto creative direction: use the analyzed reference as an edit blueprint. Match its observed main-shot and overlay hierarchy, title and caption treatment, palette, graphic density, motion language, and evidenced transition rhythm while adapting content to the uploaded footage. Create original editable graphics only for roles visible in the reference; do not copy unrelated reference wording or footage. Choose matching sound effects from the project catalog only where the visual/audio beat supports them.',
+            });
+        }
         return steps;
     }
     const steps = [];
@@ -276,16 +286,16 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
         steps.push({
             key: 'finish',
             prompt: facts.hasStyleReference
-                ? 'Pro finish for Instagram Reels. ROKA Auto creative direction: inspect the transcript and actual scenes, then build original motion graphics and animations that clarify the story. Choose the composition, vector or 3D artwork, layer styling, and sound effects for each moment; do not repeat a fixed template or style recipe. Preserve source audio and use the attached reference only as visual guidance. Keep the 9:16 format and readable captions.'
+                ? 'Pro finish for Instagram Reels. ROKA Auto creative direction: use the attached reference only as visual guidance and as an edit blueprint. Match its observed main-shot and overlay hierarchy, title and caption treatment, palette, graphic density, motion language, and evidenced transition rhythm while adapting content to this source transcript and footage. Create original editable graphics only for roles visible in the reference; do not copy unrelated reference wording or footage. Choose matching sound effects from the project catalog only where the visual/audio beat supports them. Do not repeat a fixed template or style recipe. Preserve source audio, keep the 9:16 format and readable captions.'
                 : 'Pro finish for Instagram Reels. ROKA Auto creative direction: inspect the transcript and actual scenes, then build original motion graphics and animations that clarify the story. Choose the composition, vector or 3D artwork, layer styling, and sound effects for each moment; do not repeat a fixed template or style recipe. Preserve source audio, keep the 9:16 format and readable captions.',
         });
     } else {
         steps.push({ key: 'captions', prompt: 'Add captions' });
-        if (!['interview', 'podcast'].includes(style.id)) {
+        if (!['interview', 'podcast'].includes(style.id) || facts.hasStyleReference) {
             steps.push({
                 key: 'creative',
                 prompt: facts.hasStyleReference
-                    ? 'Storyboard the whole video. ROKA Auto creative direction: inspect the transcript and scenes, then build original motion visuals that clarify the story. Choose the composition, vector or 3D artwork, layer styling, animation, and semantic sound effects for each moment; do not repeat a fixed template or style recipe. Preserve source audio and use the attached reference only as visual guidance.'
+                    ? 'Storyboard the whole video. ROKA Auto creative direction: use the attached reference only as visual guidance and as an edit blueprint. Match its observed main-shot and overlay hierarchy, title and caption treatment, palette, graphic density, motion language, and evidenced transition rhythm while adapting content to this source transcript and footage. Create original editable graphics only for roles visible in the reference; do not copy unrelated reference wording or footage. Choose matching sound effects from the project catalog only where the visual/audio beat supports them. Do not repeat a fixed template or style recipe. Preserve source audio.'
                     : 'Storyboard the whole video. ROKA Auto creative direction: inspect the transcript and scenes, then build original motion visuals that clarify the story. Choose the composition, vector or 3D artwork, layer styling, animation, and semantic sound effects for each moment; do not repeat a fixed template or style recipe. Preserve source audio.',
             });
         } else if (style.id === 'interview') {
@@ -294,7 +304,7 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
         // The semantic motion pass plans camera movement and sound from this
         // edit's transcript and scene changes; it is separate from the creative
         // scene planner so style recipes never supply a fixed SFX/motion pack.
-        if (style.id !== 'reel') steps.push({ key: 'motion', prompt: 'Animate automatically' });
+        if (style.id !== 'reel' && !facts.hasStyleReference) steps.push({ key: 'motion', prompt: 'Animate automatically' });
     }
     return steps;
 }

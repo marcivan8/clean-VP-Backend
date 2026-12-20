@@ -27,7 +27,7 @@
 
 import React from 'react';
 import {
-    Layers, Type, FileText, Palette, Smartphone,
+    Layers, Type, FileText, Palette, Smartphone, BadgeCheck,
     Repeat, Sparkles, Mic, Move, Settings, Lock, Wand2,
 } from 'lucide-react';
 import classNames from 'classnames';
@@ -42,6 +42,7 @@ export const RAIL_TABS = [
     { id: 'captions',   Icon: Type },
     { id: 'transcript', Icon: FileText },
     { id: 'color',      Icon: Palette },
+    { id: 'brand',      Icon: BadgeCheck },
     // R166 — the effects panel. EffectsPanel, EffectControls and PresetBrowser
     // were written against live infrastructure (useEffects -> timelineManager
     // + effectRegistry) and reachable from nothing: their only importer was a

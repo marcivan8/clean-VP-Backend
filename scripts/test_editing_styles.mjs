@@ -101,8 +101,8 @@ await check('generic requests and questions', () => {
 await check('playbooks: cuts first, captions after them, levelling after cuts', () => {
     const keys = (id, req = 'edit it', facts = { hasTranscript: true }) => ES.buildAutopilotSteps(id, req, facts).map(s => s.key);
     // ROKA directs the creative pass instead of a fixed recipe. Interview and
-    // podcast skip the creative scene plan and keep the footage clean; only
-    // Interview gets speaker cards. Reel Pro Finish owns its own scene planner.
+    // podcast stay restrained by default; an explicit reference adds the
+    // reference-led creative pass. Reel Pro Finish owns its own scene planner.
     assert.deepEqual(keys('talking_head'), ['cleanup', 'captions', 'creative', 'motion']);
     assert.deepEqual(keys('vlog'), ['silences', 'enhance', 'captions', 'creative', 'motion']);
     assert.deepEqual(keys('podcast'), ['cleanup', 'captions', 'motion']);
@@ -113,7 +113,7 @@ await check('playbooks: cuts first, captions after them, levelling after cuts', 
     const referenceSteps = ES.buildAutopilotSteps('reel', 'I want to edit my video just like this reference video', { hasTranscript: true, hasStyleReference: true });
     assert.equal(referenceSteps[0].key, 'short');
     assert.ok(referenceSteps.at(-1).prompt.includes('attached reference only as visual guidance'));
-    assert.ok(/do not repeat a fixed template or style recipe/.test(referenceSteps.at(-1).prompt));
+    assert.ok(/do not repeat a fixed template or style recipe/i.test(referenceSteps.at(-1).prompt));
     // A specific request runs ALONE ("animate" used to also run the clean up).
     assert.deepEqual(keys('interview', 'cut the intro'), ['request']);
     assert.deepEqual(keys('talking_head', 'animate it'), ['request']);
@@ -121,8 +121,8 @@ await check('playbooks: cuts first, captions after them, levelling after cuts', 
     assert.deepEqual(keys('interview', 'add a logo card at 00:12'), ['request']);
     assert.deepEqual(keys('podcast', 'add a lower third at 00:12'), ['request']);
     const interviewReference = ES.buildAutopilotSteps('interview', 'edit it like this reference', { hasTranscript: true, hasStyleReference: true }).map(step => step.prompt).join('\n');
-    assert.match(interviewReference, /speaker introduction cards/i);
-    assert.match(interviewReference, /Do not invent identity details/i);
+    assert.match(interviewReference, /edit blueprint/i);
+    assert.doesNotMatch(interviewReference, /speaker introduction cards/i);
     const podcastReference = ES.buildAutopilotSteps('podcast', 'edit it like this reference', { hasTranscript: true, hasStyleReference: true }).map(step => step.prompt).join('\n');
     assert.ok(!/speaker introduction cards/i.test(podcastReference));
     assert.deepEqual(keys('nope'), []);

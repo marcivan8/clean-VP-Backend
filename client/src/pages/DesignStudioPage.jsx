@@ -296,7 +296,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         next.delete('rokaProjectId');
         setSearchParams(next, { replace: true });
     };
-    const { addOverlayClip, addAssets } = useTimelineStore();
+    const { addOverlayClip, addAssets, brandKit: editorBrandKit } = useTimelineStore();
 
     useEffect(() => {
         ensureEditorFonts();
@@ -365,6 +365,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                 if (parsed.brandKit) return parsed.brandKit;
             }
         } catch { }
+        if (editorBrandKit) return editorBrandKit;
         return {
             name: 'VIBED Studio Kit',
             accent: '#00E5FF',

@@ -162,6 +162,8 @@ const analyzer = read('server/brain/media/VisualAnalyzer.js');
 const pipeline = read('server/brain/media/MediaIntelligencePipeline.js');
 const routes = read('server/routes/brainRoutes.js');
 const worker = read('worker.js');
+const motionRoutes = read('server/routes/motionRoutes.js');
+const referenceTransitions = read('client/src/motion/ReferenceTransitions.js');
 assert.match(analyzer, /\? Array\.from\(\{ length: 25 \}, \(_, index\) => 0\.02 \+ index \* \(0\.96 \/ 24\)\)/);
 assert.match(pipeline, /visual_style_profile: visualAnalysis\.visualStyleProfile/);
 assert.match(routes, /router\.post\('\/analyze-style-reference'/);
@@ -176,5 +178,17 @@ assert.match(polish, /planStoryboard\(\{[\s\S]{0,260}kindPlan/,
     'Auto Pro Finish uses the reusable semantic storyboard planner');
 assert.match(polish, /repairStoryboard\(qaInput, qaOpts\)/,
     'generated scenes are collision-checked before they become timeline clips');
+assert.match(motionRoutes, /const autoCreative = req\.body\?\.autoCreative === true/,
+    'explicit creative direction remains available for Interview and Podcast reference edits');
+assert.match(motionRoutes, /referenceStyle\s*\?\s*\['Interview and Podcast use reference-guided visuals/,
+    'Interview and Podcast remain restrained without a reference but can reproduce evidenced reference graphics');
+assert.match(motionRoutes, /transitionTypes:\s*\(Array\.isArray\(rawReferenceStyle\.transitionTypes\)/,
+    'validated reference transition evidence reaches timeline transition planning');
+assert.match(motionRoutes, /Match audible sound design only when there is reliable audio evidence/,
+    'reference-driven sound design does not claim SFX from visual-only analysis');
+assert.match(engine, /planReferenceTransitions/);
+assert.match(referenceTransitions, /if \(clip\.transition\) continue/);
+assert.match(referenceTransitions, /const sceneChange =/,
+    'reference transitions are bounded to scene changes and preserve existing transitions');
 
 console.log('Reference style analysis/planning checks passed.');

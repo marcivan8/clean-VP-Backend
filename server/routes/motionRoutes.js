@@ -338,7 +338,7 @@ function sceneSfxCatalogFor(text, level = 'full', limit = 20) {
     }));
 }
 
-function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, referenceStyle = null, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {}, sfxCatalog = [], timelineAnchored = false, autoCreative = false, editingStyle = '' }) {
+function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, referenceStyle = null, brandKit = null, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {}, sfxCatalog = [], timelineAnchored = false, autoCreative = false, editingStyle = '' }) {
     // R103 — the shortlist retrieved from the knowledge base for THIS brief.
     // Absent (an older caller, or nothing scored) means the block is simply
     // not in the prompt and the model free-forms verbs exactly as before.
@@ -368,7 +368,13 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         '',
         'REFERENCE EDIT MAP (guidance only; never use the reference media as timeline footage):',
         JSON.stringify(referenceStyle),
-        'Use each sampled referenceEditMap entry to distinguish the main shot, overlay/cutaway, spoken caption, and separate overlay text. Map each role to the most relevant source footage and its source transcript; keep the main speaker audible/visible under overlays when the reference does. Match the reference composition, layer hierarchy, and sequence rhythm where supported by samples. Captions must reflect source audio, never copied reference dialogue. Match transitions only at sampled boundaries with explicit transition evidence; otherwise leave cuts clean. Keep reference media off the timeline and keep every element frame-safe.',
+            'Use each sampled referenceEditMap entry to distinguish the main shot, overlay/cutaway, spoken caption, and separate overlay text. Map each role to the most relevant source footage and its source transcript; keep the main speaker audible/visible under overlays when the reference does. Match the reference composition, layer hierarchy, and sequence rhythm where supported by samples. Captions must reflect source audio, never copied reference dialogue. Match transitions only at sampled boundaries with explicit transition evidence; otherwise leave cuts clean. Match audible sound design only when there is reliable audio evidence and a suitable project SFX asset; never claim an SFX is present based on silent visual samples. Keep reference media off the timeline and keep every element frame-safe.',
+    ] : [];
+    const brandBlock = brandKit ? [
+        '',
+        'PROJECT BRAND KIT (apply consistently to new graphic design unless the user explicitly requests a different treatment):',
+        JSON.stringify(brandKit),
+        'Use the supplied display/body fonts and brand colors as the design system. Preserve text contrast and legibility. The brand kit logo is available to the editor for logo-capable templates; never redraw or invent a replacement logo.',
     ] : [];
 
     const hasStructure = Array.isArray(beats) && beats.length > 0;
@@ -403,7 +409,9 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         ] : []),
         ...(autoCreative ? [
             `ROKA AUTONOMOUS CREATIVE DIRECTION (style: ${editingStyle || 'talking_head'}): build the visual language from this video's ideas, not from a fixed style recipe or a repeated stock layout. Decide which spoken moments benefit from graphics, how many scenes the story needs, and how each one should look and move. Use original editable generatedArtwork or generated3D when a custom illustration, object, comparison, process, place, or metaphor will clarify the words; use catalog components only when they genuinely fit. Vary composition, palette, typography, per-layer shadow/glow, animation, and camera choreography according to each concept. Do not force a graphic on every line. Ground all factual claims and labels in the transcript or brief, and omit anything speculative.`,
-            'Interview and Podcast automatic visual generation remains disabled. Preserve clean Interview/Podcast footage and their existing speaker-card rules. A direct, explicit user request for a specific graphic is handled separately.',
+            ...(referenceStyle
+                ? ['Interview and Podcast use reference-guided visuals only when a reference is attached: reproduce the evidenced graphic roles and composition from the reference, adapt words and speakers to source footage, and do not invent extra decorative graphics.']
+                : ['Interview and Podcast automatic visual generation remains disabled. Preserve clean Interview/Podcast footage and their existing speaker-card rules. A direct, explicit user request for a specific graphic is handled separately.']),
         ] : [
             'For original artwork, author up to 18 editable vector layers in generatedArtwork. Group parts that move together with a shared groupId and define that assembly once in illustrationGroups with its own motionPath or keyframes. Keep anchors, endpoint labels, and scenery outside the moving assembly. Give layers independent keyframes for details such as wheel rotation, light pulses, or draw-on reveals. For original 3D artwork, author up to 24 editable objects, with object-level transforms/keyframes, useful materials/lights, and camera keyframes where they improve the explanation.',
         ]),
@@ -423,6 +431,7 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
             '',
             `The brief: "${brief}"`,
             ...referenceBlock,
+            ...brandBlock,
             skillGuidance ? `ACTIVE EDITING SKILLS (guidance only; explicit user requests and source evidence take priority):\n${String(skillGuidance).slice(0, 4000)}` : '',
             craftSkill,
             tone ? `The tone: ${tone}.` : '',
@@ -454,6 +463,7 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         '',
         `The brief: "${brief}"`,
         ...referenceBlock,
+        ...brandBlock,
         skillGuidance ? `ACTIVE EDITING SKILLS (guidance only; explicit user requests and source evidence take priority):\n${String(skillGuidance).slice(0, 4000)}` : '',
         craftSkill,
         platform ? `It will be posted on ${platform}.` : '',
@@ -1364,7 +1374,10 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
     // Rate limiter: mounted under aiLimiter in index.js (LLM call).
     const { brief, transcript, beats, tone, platform, timeoutMs: requestedTimeoutMs } = req.body || {};
     const editingStyle = sanitizeEditingStyle(req.body?.editingStyle);
-    const autoCreative = req.body?.autoCreative === true && ['vlog', 'talking_head', 'reel'].includes(editingStyle);
+    // Auto creative direction is opt-in per request. Reference-guided edits
+    // may explicitly ask for full graphics/motion design on Interview and
+    // Podcast footage too; the style no longer silently vetoes that request.
+    const autoCreative = req.body?.autoCreative === true;
     const skillGuidance = String(req.body?.skillGuidance || '').trim().slice(0, 4000);
     const cleanBrief = String(brief || '').trim().slice(0, 600);
     if (!cleanBrief) return res.status(400).json({ error: 'brief is required' });
@@ -1381,6 +1394,20 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
     const timelineAnchored = req.body?.timelineAnchored === true && timelineWords.length > 0;
     const rawReferenceStyle = req.body?.referenceStyle && typeof req.body.referenceStyle === 'object' ? req.body.referenceStyle : null;
     const cleanHex = value => /^#[\da-f]{6}$/i.test(String(value || '')) ? String(value).toUpperCase() : null;
+    const rawBrand = req.body?.brandKit && typeof req.body.brandKit === 'object' ? req.body.brandKit : null;
+    const cleanBrandKit = rawBrand ? {
+        ...(String(rawBrand.name || '').trim() ? { name: String(rawBrand.name).trim().slice(0, 60) } : {}),
+        ...(cleanHex(rawBrand.accent) ? { accent: cleanHex(rawBrand.accent) } : {}),
+        ...(cleanHex(rawBrand.accent2) ? { accent2: cleanHex(rawBrand.accent2) } : {}),
+        ...(cleanHex(rawBrand.text) ? { text: cleanHex(rawBrand.text) } : {}),
+        ...(cleanHex(rawBrand.surface) ? { surface: cleanHex(rawBrand.surface) } : {}),
+        ...(['display', 'label', 'body', 'mono'].reduce((fonts, key) => {
+            const value = String(rawBrand[key] || '').trim().slice(0, 80);
+            if (value && !value.includes(',')) fonts[key] = value;
+            return fonts;
+        }, {})),
+        hasLogo: rawBrand.hasLogo === true || Boolean(String(rawBrand.logoUrl || '').trim()),
+    } : null;
     const cleanTextStyle = raw => {
         if (!raw || typeof raw !== 'object') return null;
         const fonts = new Set(['Inter', 'Anton', 'Montserrat', 'Poppins', 'DM Sans', 'Playfair Display', 'Cormorant Garamond', 'Rajdhani', 'JetBrains Mono', 'Oswald', 'Bebas Neue']);
@@ -1432,6 +1459,9 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
         })[rawReferenceStyle.titleComponent]?.includes(rawReferenceStyle.titlePreset) ? rawReferenceStyle.titlePreset : null,
         graphicsDensity: ['sparse', 'balanced', 'dense'].includes(rawReferenceStyle.graphicsDensity) ? rawReferenceStyle.graphicsDensity : null,
         transitionPacing: ['slow', 'medium', 'fast'].includes(rawReferenceStyle.transitionPacing) ? rawReferenceStyle.transitionPacing : null,
+        transitionTypes: (Array.isArray(rawReferenceStyle.transitionTypes) ? rawReferenceStyle.transitionTypes : [])
+            .map(value => String(value || '').trim().toLowerCase().replace(/[ _]+/g, '-'))
+            .filter(value => allowedReferenceTransitions.has(value)).slice(0, 6),
         titleStyle: cleanTextStyle(rawReferenceStyle.titleStyle),
         captionStyle: cleanTextStyle(rawReferenceStyle.captionStyle),
         motifs: (Array.isArray(rawReferenceStyle.motifs) ? rawReferenceStyle.motifs : []).map(value => String(value || '').trim().slice(0, 60)).filter(Boolean).slice(0, 4),
@@ -1549,7 +1579,7 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
             // Original artwork and 3D meshes are long answers; at the default
             // budget the JSON is cut off and the whole plan is lost.
             maxTokens: autoCreative ? 6000 : 3500,
-            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, referenceStyle: cleanReferenceStyle, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, sfxCatalog, useVibedStandards: true, timelineAnchored, autoCreative, editingStyle }),
+            buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, referenceStyle: cleanReferenceStyle, brandKit: cleanBrandKit, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, sfxCatalog, useVibedStandards: true, timelineAnchored, autoCreative, editingStyle }),
             cleanPlan: (raw) => cleanScenePlan(raw, visualCatalog, cleanTranscript, graphicCatalog, templateDefaults, `${cleanTranscript}\n${cleanBrief}`, timelineWords, sfxCatalog),
         });
         return res.json({

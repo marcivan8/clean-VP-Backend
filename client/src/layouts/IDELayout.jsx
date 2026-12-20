@@ -45,6 +45,7 @@ import EffectsPanelHost from '../components/Effects/EffectsPanelHost.jsx'; // R1
 import ABTestPanel from '../components/ABTestPanel.jsx';
 import TransformPanel from '../components/TransformPanel';
 import ColorGradePanel from '../components/Color/ColorGradePanel.jsx';
+import BrandKitPanel from '../components/BrandKitPanel.jsx';
 import { PanelSection, ControlRow, TrackSlider } from '../components/ui/PanelControls.jsx';
 import ShortsPanel from '../components/ShortsPanel'; // R92 round B: repurposed shorts
 import { setShortExporter } from '../agent/runs/shortExporter.js';
@@ -2935,7 +2936,7 @@ const IDELayout = ({ mode = 'editor' }) => {
                         {isMobile && (
                             <div className="relative border-b" style={{ borderColor: "var(--line-soft)" }}>
                                 <div ref={tabBarRef} className="p-2 flex gap-1 overflow-x-auto no-scrollbar">
-                                    {['media', 'captions', 'transcript', 'color', 'effects', 'shorts', 'iterations', 'assets', 'audio', 'transform', 'settings'].map(tab => (
+                                    {['media', 'captions', 'transcript', 'color', 'brand', 'effects', 'shorts', 'iterations', 'assets', 'audio', 'transform', 'settings'].map(tab => (
                                         <button
                                             key={tab}
                                             // R105 anchors: the tour points at `tab-shorts`, hints at
@@ -3092,6 +3093,8 @@ const IDELayout = ({ mode = 'editor' }) => {
                                     />
                                 </>
                             )}
+
+                            {activeTab === 'brand' && <BrandKitPanel />}
 
                             {/* Roadmap item 3 — the A/B panel had no entry point at all, so
                                 item 1's engine fix would have stayed invisible. Mounted as a

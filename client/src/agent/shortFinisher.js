@@ -22,6 +22,7 @@ import { buildHybridScenePlan, fallbackShortScenePlan, polishShort, shiftToShort
 import { collectSfxCues, mergeSfxCues, sfxVolume, SFX_QUERIES } from './sfxCues.js';
 import { sfxPlayableUrl } from './animateMoments.js';
 import { PLATFORM_PROFILES } from './PlatformProfiles.js';
+import { brandPromptProfile } from '../motion/BrandKit.js';
 
 /** R173: the caption look of every short the Shorts panel builds. */
 export const SHORTS_CAPTION_PACK = 'big-words';
@@ -198,7 +199,7 @@ async function approvedPerformanceGuidance(platform) {
 }
 
 /** Optional AI-directed generative scene plan from /api/motion/scene-plan (desktop After Effects-grade scene plan). */
-export async function fetchGenerativeScenePlan({ brief, transcript, platform, tone, editingStyle, autoCreative = false, signal } = {}) {
+export async function fetchGenerativeScenePlan({ brief, transcript, platform, tone, editingStyle, autoCreative = false, brandKit = null, signal } = {}) {
     try {
         const res = await fetchWithTimeout('/api/motion/scene-plan', {
             method: 'POST',
@@ -209,6 +210,7 @@ export async function fetchGenerativeScenePlan({ brief, transcript, platform, to
                 tone: tone || 'punchy',
                 ...(editingStyle ? { editingStyle } : {}),
                 ...(autoCreative ? { autoCreative: true } : {}),
+                ...(brandKit ? { brandKit: brandPromptProfile(brandKit) } : {}),
                 timeoutMs: PLAN_TIMEOUT_MS,
             }),
             ...(signal ? { signal } : {}),

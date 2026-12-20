@@ -45,10 +45,10 @@ export const designUpgradePrompt = french => ({
 
 /**
  * Quiet heads-up for trial accounts: one design makes several gated AI calls
- * (frame choice when a video is used, design, review, one repair, second review).
+ * (frame choice when a video is used, design, review, and up to two repair/review passes).
  */
 export const designTrialNotice = ({ french, useVideo, limit }) => {
-    const calls = useVideo ? 5 : 4;
+    const calls = useVideo ? 6 : 5;
     return french
         ? `Ce design peut utiliser jusqu’à ${calls} des ${limit} opérations IA de votre essai.`
         : `This design can use up to ${calls} of your trial’s ${limit} AI operations.`;

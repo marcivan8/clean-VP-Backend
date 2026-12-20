@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { backgroundVisualRequest } from '../client/src/agent/backgroundVisualIntent.js';
 import { designPlanBlocked, designTrialNotice, designUpgradePrompt, inspectBackgroundVisual, renderBackgroundVisualSvg } from '../client/src/agent/backgroundVisualDesign.js';
+import { DESIGN_QUALITY_TARGET, DESIGN_REPAIR_PASSES, buildDesignRepairPrompt, getDesignQualityStatus, passesDesignReview, shouldKeepDesignCandidate, shouldRepairDesign } from '../client/src/agent/designQualityPolicy.js';
+
+const require = createRequire(import.meta.url);
+const { buildDesignCraftSkill, buildDesignCriticSkill } = require('../server/knowledge/engineCraftSkills.js');
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -66,6 +71,36 @@ const routes = source('../routes/aiRoutes.js');
 assert.match(routes, /router\.post\('\/design-copilot',\s*authenticateUser,\s*designStudioGate,\s*aiGate,/);
 assert.match(routes, /router\.post\('\/design-review',\s*authenticateUser,\s*designStudioGate,\s*aiGate,/);
 
+const thumbnailCraft = buildDesignCraftSkill({ format: { id: 'thumbnail', w: 1280, h: 720 }, brief: 'Show both speakers and title INTERVIEW', brandKit: { name: 'Test', accent: '#00E5FF' } });
+assert.match(thumbnailCraft, /320x180 browse preview/);
+assert.match(thumbnailCraft, /faces and hands/);
+assert.match(thumbnailCraft, /exact title, subject count, or layout/);
+assert.match(buildDesignCriticSkill({ brief: 'Interview thumbnail', format: { w: 1280, h: 720 }, designType: 'thumbnail' }), /Thumbnail-specific review/);
+
+assert.equal(DESIGN_QUALITY_TARGET, 82);
+assert.equal(DESIGN_REPAIR_PASSES, 2);
+assert.equal(passesDesignReview({ score: 82, findings: [] }), true);
+assert.equal(passesDesignReview({ score: 81, findings: [] }), false);
+assert.equal(passesDesignReview({ score: 94, findings: [{ severity: 'high' }] }), false, 'high-severity defects fail even when the numeric score is high');
+assert.equal(shouldRepairDesign({ score: 42, findings: [{ severity: 'high' }] }), true);
+assert.equal(getDesignQualityStatus({ score: 42, findings: [] }), 'needs-review');
+assert.equal(getDesignQualityStatus({ score: 90, findings: [] }), 'reviewed');
+assert.equal(getDesignQualityStatus(null, true), 'unreviewed');
+assert.equal(shouldKeepDesignCandidate({ score: 42, findings: [{ severity: 'high' }] }, { score: 61, findings: [] }), true);
+assert.equal(shouldKeepDesignCandidate({ score: 82, findings: [] }, { score: 76, findings: [] }), false);
+const repairPrompt = buildDesignRepairPrompt({ visualKind: 'thumbnail', review: { score: 42, summary: 'Title is tiny', findings: [{ severity: 'high', area: 'type', issue: 'Title is unreadable', fix: 'Increase title size' }] }, previousScore: 42, brandKit: { name: 'Test', accent: '#00E5FF' } });
+assert.match(repairPrompt, /320x180/);
+assert.match(repairPrompt, /Increase title size/);
+assert.match(repairPrompt, /#00E5FF/);
+assert.match(builder, /brandKit: timeline\.brandKit \|\| null/);
+assert.match(builder, /for \(let pass = 1; pass <= DESIGN_REPAIR_PASSES/);
+assert.match(builder, /did not pass the quality check/);
+assert.match(builder, /still a draft and needs review/);
+assert.match(builder, /createDesignProject\(projectName, \{[^}]*brandKit: timeline\.brandKit/s);
+assert.match(builder, /designType, layers, brandKit/);
+assert.match(prompt, /brandKit = null/);
+assert.match(prompt, /Do not score 82 or above if a headline is hard to read/);
+
 assert.equal(designPlanBlocked({ plan: 'free', trialActive: false }), true);
 assert.equal(designPlanBlocked({ plan: 'creator', trialActive: false }), true);
 assert.equal(designPlanBlocked({ plan: 'pro', trialActive: false }), false);
@@ -75,8 +110,8 @@ assert.equal(designUpgradePrompt(false).feature, 'designStudio');
 assert.equal(designUpgradePrompt(true).upgradeRequired, 'pro');
 assert.ok(builder.indexOf('designPlanBlocked(access)') < builder.indexOf('await captureSourceFrameCandidates('), 'the plan is checked before any capture or upload');
 
-assert.match(designTrialNotice({ french: false, useVideo: true, limit: 100 }), /up to 5 of your trial’s 100 AI operations/);
-assert.match(designTrialNotice({ french: true, useVideo: false, limit: 100 }), /jusqu’à 4 des 100/);
+assert.match(designTrialNotice({ french: false, useVideo: true, limit: 100 }), /up to 6 of your trial’s 100 AI operations/);
+assert.match(designTrialNotice({ french: true, useVideo: false, limit: 100 }), /jusqu’à 5 des 100/);
 assert.match(builder, /access\?\.plan === 'free' && access\.trialActive[\s\S]*?designTrialNotice/, 'only trial accounts get the usage note');
 for (const lang of ['en', 'fr']) {
     const pricing = JSON.parse(source(`../client/src/locales/${lang}/landing.json`)).pricing;

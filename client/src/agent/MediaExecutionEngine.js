@@ -58,6 +58,7 @@ import { composeMotion, planMotionFromBrief, COMPOSED } from '../motion/MotionCo
 import { normalizeMatte } from '../motion/MatteSettings.js';
 import { sfxLevel, sfxVolume, collectSfxCues, collectSceneSfxCues, mergeSfxCues, isSfxCueTooClose, sfxKindForEvent, SFX_QUERIES } from './sfxCues.js'; // R92 round A
 import { buildStickerPlacement } from '../motion/StickerLibraryAdapter.js'; // R97
+import { brandPromptProfile } from '../motion/BrandKit.js';
 import { pickMotionTargets, layersForPrompt, scriptFor } from './composeMotionTargets.js';
 import { selectAnimateMoments, sfxPlayableUrl, countMoments, CLUSTER_S } from './animateMoments.js';
 import i18next from 'i18next';
@@ -1835,6 +1836,7 @@ export class MediaExecutionEngine {
                                     timelineAnchored: true,
                                     editingStyle: autoStyle,
                                     autoCreative: true,
+                                    brandKit: brandPromptProfile(st.brandKit),
                                     skillGuidance: String(args.skillGuidance || '').slice(0, 4000),
                                 }),
                             });
@@ -2079,6 +2081,7 @@ export class MediaExecutionEngine {
                             editingStyle: st.editingStyle || null,
                             ...(args.autoCreative === true ? { autoCreative: true } : {}),
                             referenceStyle,
+                            brandKit: brandPromptProfile(st.brandKit),
                         }),
                     });
                     const data = await res.json().catch(() => ({}));
@@ -2148,6 +2151,7 @@ export class MediaExecutionEngine {
                 const asCompound = args.asCompound ?? args.as_compound ?? true;
                 let result = null;
                 let designedSfxPlaced = 0;
+                let referenceTransitionsApplied = 0;
                 useTimelineStore.getState().beginHistoryGroup?.();
                 try {
                     result = this._callStore(store, 'designScene', brief, {
@@ -2163,6 +2167,18 @@ export class MediaExecutionEngine {
                         const level = plannedLevel === 'none' ? 'subtle' : plannedLevel;
                         const placed = await this._placeSfxCues(plan.sfxCues, level);
                         designedSfxPlaced = placed.placed || 0;
+                    }
+                    // A request to match an attached reference authorizes its
+                    // observed transition language. Add transitions only at
+                    // source-scene changes, never across dialogue jump cuts.
+                    if (result?.success && args.autoCreative === true && referenceStyle?.transitionTypes?.length) {
+                        const { planReferenceTransitions } = await import('../motion/ReferenceTransitions.js');
+                        const live = useTimelineStore.getState();
+                        const updates = planReferenceTransitions(live.tracks || [], referenceStyle);
+                        for (const update of updates) {
+                            live.updateClip(update.trackId, update.clipId, { transition: update.transition }, { skipHistory: true });
+                            referenceTransitionsApplied += 1;
+                        }
                     }
                 } finally {
                     useTimelineStore.getState().endHistoryGroup?.();
@@ -2211,6 +2227,7 @@ export class MediaExecutionEngine {
                 if (result.fixes?.length) message += ` Adjusted to fit the frame: ${result.fixes[0].message}`;
                 if (left.length) message += ` Worth a look: ${left[0].message}`;
                 if (designedSfxPlaced) message += ` Added ${designedSfxPlaced} sound effect${designedSfxPlaced === 1 ? '' : 's'} matched to the timed visual beats.`;
+                if (referenceTransitionsApplied) message += ` Matched the reference transition style at ${referenceTransitionsApplied} scene change${referenceTransitionsApplied === 1 ? '' : 's'}.`;
                 const fresh = useTimelineStore.getState();
                 const clipIds = (fresh.tracks || []).flatMap(track => (track.clips || []).map(clip => clip.id)).filter(id => !clipsBefore.has(id));
                 // Critique the rendered composition at representative beat
@@ -2251,7 +2268,7 @@ export class MediaExecutionEngine {
                 message += ' One undo reverts the whole sequence.';
                 return {
                     action, success: true, message,
-                    details: { sceneId: result.sceneId, groupId: result.groupId || null, compoundClipId: result.compoundClipId || null, clipCount: result.clipCount, clipIds, beats, tone: result.plan?.tone, placeholders: result.placeholders?.length || 0, usedAiWords: usedAiPlan, usedTranscriptTiming: timelineWords.length > 0, wholeVideo, usedReferenceStyle: !!referenceStyle, soundEffectsPlaced: designedSfxPlaced, visualReview: review },
+                    details: { sceneId: result.sceneId, groupId: result.groupId || null, compoundClipId: result.compoundClipId || null, clipCount: result.clipCount, clipIds, beats, tone: result.plan?.tone, placeholders: result.placeholders?.length || 0, usedAiWords: usedAiPlan, usedTranscriptTiming: timelineWords.length > 0, wholeVideo, usedReferenceStyle: !!referenceStyle, soundEffectsPlaced: designedSfxPlaced, referenceTransitionsApplied, visualReview: review },
                 };
             }
 
@@ -3101,6 +3118,7 @@ export class MediaExecutionEngine {
                                 tone: 'punchy',
                                 editingStyle: st.editingStyle || (isReel ? 'reel' : null),
                                 autoCreative: args.autoCreative === true,
+                                brandKit: brandPromptProfile(st.brandKit),
                                 signal: job?.signal,
                             })
                             : Promise.resolve(null),
@@ -3152,7 +3170,7 @@ export class MediaExecutionEngine {
                     ? args.layers
                     : (isReel ? reelLayers : undefined);
                 const polished = polishShort({ tracks: sourceTracks, duration: total, aspectRatio: st.aspectRatio },
-                    profile, { words, events, plan, scenePlan, referenceStyleProfile, captionStyle, assets: st.assets || [], layers, autoCreative: args.autoCreative === true });
+                    profile, { words, events, plan, scenePlan, referenceStyleProfile, captionStyle, assets: st.assets || [], layers, brand: st.brandKit || null, autoCreative: args.autoCreative === true });
                 // The semantic-motion endpoint returns concrete preset IDs,
                 // but the original Pro Finish path kept only event timestamps
                 // for its local camera planner. Apply the resolved motion

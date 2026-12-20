@@ -32,6 +32,7 @@ import { composeComponentScene, LOOKS } from './SceneComposer.js';
 // frame as the accent, so it can be any hue at any lightness; passing it
 // straight through meant the shot decided legibility by luck.
 import { harmonisePalette } from './ColorTheory.js';
+import { normalizeBrand } from './BrandKit.js';
 import { contentRectFor, resolveFrame } from './SceneLayout.js';
 import { createScene, createGroup, createNode, normalizeScene, sceneContentDuration, NODE_TYPES } from './SceneSchema.js';
 import { auditMotionCraft } from './MotionCraftQA.js';
@@ -728,6 +729,7 @@ export function composeSceneFromBrief(brief, opts = {}) {
     // wherever the suggestion would be illegible, or so close to the text
     // colour that the accent stops reading as an accent.
     const referenceStyle = opts.referenceStyle || null;
+    const brandKit = opts.brandKit && typeof opts.brandKit === 'object' ? normalizeBrand(opts.brandKit) : null;
     const suggested = {
         ...(opts.palette || {}),
         ...(referenceStyle?.textColor ? { text: referenceStyle.textColor } : {}),
@@ -735,6 +737,13 @@ export function composeSceneFromBrief(brief, opts = {}) {
         ...(referenceStyle?.colorPalette?.[1] ? { sub: referenceStyle.colorPalette[1] } : {}),
         ...(referenceStyle?.accent ? { accent: referenceStyle.accent } : {}),
     };
+    // A project brand is an explicit design-system choice and wins over the
+    // sampled footage/reference palette. Contrast correction still runs below.
+    if (brandKit) Object.assign(suggested, {
+        text: brandKit.text,
+        sub: brandKit.accent2,
+        accent: brandKit.accent,
+    });
     const palette = harmonisePalette(suggested, plan.tone.palette);
 
     const placeholders = [];
@@ -802,7 +811,7 @@ export function composeSceneFromBrief(brief, opts = {}) {
             color: palette.text,
             subColor: palette.sub,
             accentColor: palette.accent,
-            ...((referenceCue?.fontFamily || roleTextStyle?.fontFamily || referenceTitleStyle?.fontFamily) ? { fontFamily: referenceCue?.fontFamily || roleTextStyle?.fontFamily || referenceTitleStyle.fontFamily } : {}),
+            ...((brandKit?.display || referenceCue?.fontFamily || roleTextStyle?.fontFamily || referenceTitleStyle?.fontFamily) ? { fontFamily: brandKit?.display || referenceCue?.fontFamily || roleTextStyle?.fontFamily || referenceTitleStyle?.fontFamily } : {}),
             ...((referenceCue?.fontWeight || roleTextStyle?.fontWeight || referenceTitleStyle?.fontWeight) ? { fontWeight: referenceCue?.fontWeight || roleTextStyle?.fontWeight || referenceTitleStyle.fontWeight } : {}),
             ...((referenceCue?.color || roleTextStyle?.color) ? { color: referenceCue?.color || roleTextStyle.color } : {}),
             ...((referenceCue?.accentColor || roleTextStyle?.accentColor) ? { accentColor: referenceCue?.accentColor || roleTextStyle.accentColor } : {}),

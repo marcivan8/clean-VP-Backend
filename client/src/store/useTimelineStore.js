@@ -2841,6 +2841,7 @@ const useTimelineStore = create(
                         timelineAnchored: opts.timelineAnchored === true,
                         plan: opts.plan || null,
                         referenceStyle: opts.referenceStyle || null,
+                        brandKit: opts.brandKit === null ? null : (opts.brandKit || st.brandKit || null),
                         title: opts.title || null,
                         items: Array.isArray(opts.items) ? opts.items : null,
                         tone: opts.tone || null,
@@ -4429,6 +4430,7 @@ const useTimelineStore = create(
                     // Per project: a project saved without one opens with none.
                     editingStyle:         projectData.editingStyle || null,
                     projectLUTId:         projectData.projectLUTId || null,
+                    brandKit:             projectData.brandKit || null,
                     editingMode:          'normal',
                     autoEditReports:      Array.isArray(projectData.autoEditReports) ? projectData.autoEditReports.slice(-10) : [],
                     shorts:               Array.isArray(projectData.shorts) ? projectData.shorts : [],

@@ -41,11 +41,13 @@ function buildDesignCraftSkill({ format = {}, brief = '', brandKit = null, mode 
     const brand = brandKit && typeof brandKit === 'object'
         ? JSON.stringify(brandKit).slice(0, 500)
         : 'No brand kit supplied.';
+    const isThumbnail = /thumbnail|miniature/i.test(String(format?.id || format?.designType || ''));
     return [
         `--- VIBED Design Craft Skill v${DESIGN_SKILL_VERSION} ---`,
         `Design for this exact ${width}x${height} format. Establish a single visual thesis and focal point before adding detail. Use deliberate alignment, controlled asymmetry where useful, generous negative space, and platform-safe margins.`,
         'Balance image and typography as one composition: choose a real supplied image that supports the message, protect faces and focal details, and place copy in the available negative space. Use a restrained overlay only when needed for legibility.',
         'Set a clear type hierarchy with short, specific copy. Use one display voice plus at most one supporting voice, strong contrast, intentional line breaks, and sizes that read at the final display size.',
+        isThumbnail ? 'YouTube thumbnail craft: compose at 16:9 for a 1280x720 artboard (or the user’s exact requested dimensions). Judge the title at a 320x180 browse preview: keep it brief, large, high-contrast, and within two intentional lines; make the main subject instantly recognizable; preserve faces and hands; maintain a clear focal point and generous edge margins. Avoid tiny labels, long copy, split attention, and decorations that compete with the subject. Honor any exact title, subject count, or layout specified by the user.' : '',
         'Use the supplied brand kit as constraints, not decoration. Limit accent colors, repeat a small set of spacing and shape decisions, and avoid generic badges, random pills, gratuitous outlines, filler text, and unrelated icons.',
         mode === 'build'
             ? 'Build one complete, finished composition. Replace starter placeholders, verify visual balance at the whole-artboard scale, and add a layer only when it strengthens hierarchy, meaning, framing, or depth.'
@@ -56,12 +58,13 @@ function buildDesignCraftSkill({ format = {}, brief = '', brandKit = null, mode 
     ].join('\n');
 }
 
-function buildDesignCriticSkill({ brief = '', format = {} } = {}) {
+function buildDesignCriticSkill({ brief = '', format = {}, designType = '' } = {}) {
     const width = Math.max(1, Math.min(4000, Number(format?.w) || 1280));
     const height = Math.max(1, Math.min(4000, Number(format?.h) || 720));
     return [
         `--- VIBED Render Critic Skill v${DESIGN_SKILL_VERSION} ---`,
         `Judge the provided rendered ${width}x${height} artboard at full composition scale against this brief: ${clip(brief, 500) || 'No explicit brief.'}`,
+        /thumbnail|miniature/i.test(String(designType || format?.id || '')) ? 'Thumbnail-specific review: also inspect a mentally downscaled 320x180 version. The title must remain readable, the main subject must register immediately, faces must not be hidden, and the composition must retain one clear focal hierarchy. Do not penalize intentional user-requested content or layout.' : '',
         'Inspect the pixels, not just the layer list. Check focal hierarchy, balance, negative space, alignment, text readability at actual size, contrast, image/copy relationship, brand consistency, safe areas, clipping/overlap, and whether each visible element earns its place.',
         'Separate objective defects from taste. Return only visible, material defects with a specific correction; do not reward complexity or invent details not present in the image. A simple design can score highly when it is resolved and intentional.',
     ].join('\n');

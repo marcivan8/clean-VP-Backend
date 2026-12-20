@@ -12,6 +12,7 @@ import { EventBus, EVENT_TYPES } from './EventBus.js';
 import { getPlanAccessOrNull } from '../hooks/useUserPlan.js';
 import { isFrenchUi } from '../utils/uiLanguage.js';
 import { AI_OPS_LIMITS } from '../lib/planLimits.js';
+import { DESIGN_REPAIR_PASSES, buildDesignRepairPrompt, getDesignQualityStatus, shouldKeepDesignCandidate, shouldRepairDesign } from './designQualityPolicy.js';
 
 async function uploadImage(blob, filename) {
     const body = new FormData();
@@ -63,8 +64,8 @@ async function makeReviewImageDataUrl(blob) {
     }
 }
 
-async function reviewVisual(preview, brief, narrativeContext, format, layers) {
-    const response = await authFetch('/api/ai/design-review', { method: 'POST', body: JSON.stringify({ preview, brief, narrativeContext, format, layers }) });
+async function reviewVisual(preview, brief, narrativeContext, format, designType, layers, brandKit) {
+    const response = await authFetch('/api/ai/design-review', { method: 'POST', body: JSON.stringify({ preview, brief, narrativeContext, format, designType, layers, brandKit }) });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.success) throw new Error(data?.error || 'Visual review is unavailable.');
     return { ...data, score: Number(data.score) || 0, findings: Array.isArray(data.findings) ? data.findings : [] };
@@ -120,6 +121,7 @@ export async function createBackgroundVisual(request) {
         const designFormat = { w: format.w, h: format.h, id: format.id, designType: request.visualKind || request.id };
         const response = await authFetch('/api/ai/design-copilot', { method: 'POST', body: JSON.stringify({
             prompt, mode: 'build', layers: [], format: designFormat, designType: request.visualKind || request.id,
+            brandKit: timeline.brandKit || null,
             catalog: buildComponentCatalog(STARTER_COMPONENTS), media: media.map(({ id, name }) => ({ id, name })),
             sourceFrameContext,
             sourceNarrativeContext: (timeline.captions || []).map(word => word?.word || word?.text || '').join(' ').slice(0, 1800),
@@ -134,7 +136,7 @@ export async function createBackgroundVisual(request) {
             throw new Error(`ROKA could not build a complete ${format.label}${reason ? `: ${reason}` : ''}. Please add more detail and try again.`);
         }
         const selectedFrameAsset = media.find(item => item.origin === 'design-studio-source-frame');
-        const layers = selectedFrameAsset
+        let layers = selectedFrameAsset
             ? result.layers.map(layer => layer.type === 'image' ? { ...layer, src: selectedFrameAsset.url } : layer)
             : result.layers;
         if (selectedFrameAsset && !layers.some(layer => layer.type === 'image')) layers.unshift({ id: `source-frame-${Date.now()}`, name: 'Video frame', type: 'image', origin: 'design-studio-source-frame', src: selectedFrameAsset.url, x: 0, y: 0, w: format.w, h: format.h, opacity: 100 });
@@ -144,14 +146,18 @@ export async function createBackgroundVisual(request) {
         let visualReview = null;
         let reviewFailed = false;
         try {
-            visualReview = await reviewVisual(await makeReviewImageDataUrl(previewBlob), prompt, (timeline.captions || []).map(word => word?.word || word?.text || '').join(' ').slice(0, 1800), designFormat, layers);
-            if (visualReview.findings.length && (visualReview.score < 82 || visualReview.findings.some(item => item.severity === 'high'))) {
+            const narrativeContext = (timeline.captions || []).map(word => word?.word || word?.text || '').join(' ').slice(0, 1800);
+            const designType = request.visualKind || request.id;
+            const brandKit = timeline.brandKit || null;
+            visualReview = await reviewVisual(await makeReviewImageDataUrl(previewBlob), prompt, narrativeContext, designFormat, designType, layers, brandKit);
+            for (let pass = 1; pass <= DESIGN_REPAIR_PASSES && shouldRepairDesign(visualReview); pass++) {
                 try {
-                    const repairPrompt = `Improve this existing ${request.visualKind || request.id} composition using the visual review findings. Preserve the request's content and intent. Fix concrete visible issues only; do not add unsupported facts or change any source image. Findings: ${JSON.stringify(visualReview.findings)}. Summary: ${String(visualReview.summary || '').slice(0, 300)}`;
+                    const repairPrompt = buildDesignRepairPrompt({ visualKind: designType, review: visualReview, previousScore: visualReview.score, brandKit });
                     const repairResponse = await authFetch('/api/ai/design-copilot', { method: 'POST', body: JSON.stringify({
-                        prompt: repairPrompt, mode: 'edit', layers, format: designFormat, designType: request.visualKind || request.id,
+                        prompt: repairPrompt, mode: 'edit', layers, format: designFormat, designType,
+                        brandKit,
                         catalog: buildComponentCatalog(STARTER_COMPONENTS), media: media.map(({ id, name }) => ({ id, name })),
-                        sourceFrameContext, sourceNarrativeContext: (timeline.captions || []).map(word => word?.word || word?.text || '').join(' ').slice(0, 1800),
+                        sourceFrameContext, sourceNarrativeContext: narrativeContext,
                     }) });
                     const repairData = await repairResponse.json().catch(() => null);
                     if (repairResponse.ok && repairData?.success) {
@@ -159,11 +165,10 @@ export async function createBackgroundVisual(request) {
                         const refinedCheck = inspectBackgroundVisual(refined.layers, format);
                         if (refined.applied && refinedCheck.valid) {
                             const refinedBlob = await getPreviewBlob(refined.layers);
-                            const refinedReview = await reviewVisual(await makeReviewImageDataUrl(refinedBlob), prompt, (timeline.captions || []).map(word => word?.word || word?.text || '').join(' ').slice(0, 1800), designFormat, refined.layers);
-                            // Keep the original unless the critic confirms a measurable improvement.
-                            if (refinedReview.score > visualReview.score) {
+                            const refinedReview = await reviewVisual(await makeReviewImageDataUrl(refinedBlob), prompt, narrativeContext, designFormat, designType, refined.layers, brandKit);
+                            if (shouldKeepDesignCandidate(visualReview, refinedReview)) {
                                 result = refined;
-                                layers.splice(0, layers.length, ...refined.layers);
+                                layers = refined.layers;
                                 previewBlob = refinedBlob;
                                 visualReview = refinedReview;
                                 check = refinedCheck;
@@ -180,13 +185,19 @@ export async function createBackgroundVisual(request) {
         }
         const projectName = `${format.title} · ${prompt.slice(0, 72)}`.slice(0, 120);
         const previewUrl = await uploadImage(previewBlob, `design-preview-${Date.now()}.jpg`);
-        const project = await createDesignProject(projectName, { selectedFormat: format.id, customFormat: format.customFormat, layers, mediaAssets: media, briefText: prompt });
+        const project = await createDesignProject(projectName, { selectedFormat: format.id, customFormat: format.customFormat, layers, mediaAssets: media, brandKit: timeline.brandKit || null, briefText: prompt });
         if (!project?.id) throw new Error(project?.error || `The editable ${format.label} could not be saved.`);
-        const qualityNote = reviewFailed ? ' Visual review was unavailable; this is an unchecked draft.'
-            : visualReview?.score < 82 ? ` Visual check: ${visualReview.score}/100. It may need refinement${visualReview.findings[0]?.fix ? `: ${visualReview.findings[0].fix}` : '.'}`
-                : visualReview ? ` Visual check: ${visualReview.score}/100.` : '';
+        const qualityStatus = getDesignQualityStatus(visualReview, reviewFailed);
+        const qualityNote = qualityStatus === 'unreviewed' ? ' Visual review was unavailable; this is an unchecked draft.'
+            : qualityStatus === 'needs-review' ? ` Visual check: ${visualReview.score}/100 after up to ${DESIGN_REPAIR_PASSES} repair passes. This is still a draft and needs review${visualReview.findings[0]?.fix ? `: ${visualReview.findings[0].fix}` : '.'}`
+                : ` Visual check: ${visualReview.score}/100; it passed review.`;
         const skippedNote = result.skipped.length ? ` Some requested design details could not be applied: ${result.skipped.slice(0, 2).join(', ')}.` : '';
-        ai.addLog({ id: `design-result-${Date.now()}`, type: 'design_result', message: `${data.message || `${format.title} created.`} It is saved as an editable Design Studio project.${qualityNote}${skippedNote}`, timestamp: new Date().toLocaleTimeString(), data: { designPreviewUrl: previewUrl, designProjectId: project.id, backgroundDesign: true, qualityScore: visualReview?.score ?? null, qualityStatus: reviewFailed ? 'unreviewed' : visualReview?.score < 82 ? 'needs-review' : 'reviewed', qualitySummary: visualReview?.summary || '', placementRequested: Boolean(request.placementRequested), placementStartSeconds: request.placementStartSeconds, position: request.position, assetClipKind: request.assetClipKind, assetLabel: format.title } });
+        const resultMessage = qualityStatus === 'needs-review'
+            ? `Saved an editable ${format.title.toLowerCase()} draft, but it did not pass the quality check.`
+            : qualityStatus === 'unreviewed'
+                ? `Saved an editable ${format.title.toLowerCase()} draft, but the quality check could not run.`
+                : `${data.message || `${format.title} created.`} It is saved as an editable Design Studio project.`;
+        ai.addLog({ id: `design-result-${Date.now()}`, type: 'design_result', message: `${resultMessage}${qualityNote}${skippedNote}`, timestamp: new Date().toLocaleTimeString(), data: { designPreviewUrl: previewUrl, designProjectId: project.id, backgroundDesign: true, qualityScore: visualReview?.score ?? null, qualityStatus, qualitySummary: visualReview?.summary || '', placementRequested: Boolean(request.placementRequested), placementStartSeconds: request.placementStartSeconds, position: request.position, assetClipKind: request.assetClipKind, assetLabel: format.title } });
         return { success: true };
     } catch (error) {
         ai.addLog({ id: `design-error-${Date.now()}`, type: 'assistant', message: error?.message || 'I could not create that design. Please try again.', timestamp: new Date().toLocaleTimeString() });

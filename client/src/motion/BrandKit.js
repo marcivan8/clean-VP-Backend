@@ -176,6 +176,24 @@ export function brandFonts(brand) {
     return { display: b.display, label: b.label, body: b.body, mono: b.mono };
 }
 
+/** Small, non-binary projection for AI planning requests. */
+export function brandPromptProfile(brand) {
+    if (!brand || typeof brand !== 'object') return null;
+    const b = normalizeBrand(brand);
+    return {
+        name: b.name,
+        accent: b.accent,
+        accent2: b.accent2,
+        text: b.text,
+        surface: b.surface,
+        display: b.display,
+        label: b.label,
+        body: b.body,
+        mono: b.mono,
+        hasLogo: Boolean(b.logoUrl),
+    };
+}
+
 /**
  * Fill a template's colour fields from the brand, leaving anything the caller
  * chose alone.
@@ -245,6 +263,6 @@ export function brandFromProject({ brand, palette } = {}) {
 }
 
 export default {
-    BRAND_DEFAULTS, BRAND_COLOR_FIELDS, isColor, normalizeBrand, brandFonts,
+    BRAND_DEFAULTS, BRAND_COLOR_FIELDS, isColor, normalizeBrand, brandFonts, brandPromptProfile,
     applyBrand, paced, brandFromProject,
 };

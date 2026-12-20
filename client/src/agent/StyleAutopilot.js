@@ -186,7 +186,7 @@ export async function runAutopilot(request, opts = {}) {
             // The former generic first step caused ROKA to lose the story,
             // references, shot length, and cleanup instructions before it ever
             // chose which source moments belonged on the timeline.
-            prompt: `Build an editable montage from the uploaded ${videoOnly ? 'video clips only' : 'video and image assets'} as the first stage of this request. Use the user's brief to choose relevant source moments, sequence them, and trim each shot: ${originalBrief.slice(0, 6000)}. Reference media is guidance only and must never be placed on the timeline.`,
+            prompt: `Build an editable montage from the uploaded ${videoOnly ? 'video clips only' : 'video and image assets'} as the first stage of this request. ${hasStyleReference ? 'Use the analyzed reference edit map and the user brief to identify primary footage, overlays/cutaways, and matching source moments; map reference roles to uploaded assets, keep speaker audio present under overlays as the reference does, and sequence/trim in the reference’s broad rhythm. Captions must come from the source transcript; use unrelated reference text as style evidence only.' : "Use the user's brief to choose relevant source moments, sequence them, and trim each shot."} ${originalBrief.slice(0, 6000)}. Reference media is guidance only and must never be placed on the timeline.`,
         }, ...steps];
     }
 

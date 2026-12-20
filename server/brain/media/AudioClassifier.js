@@ -25,6 +25,52 @@ try {
 
 const MAX_BUFFER = 1024 * 1024 * 50; // 50 MB
 
+/** Extract FFmpeg loudnorm's JSON object without swallowing surrounding logs. */
+function parseLoudnormStats(stderr) {
+    const text = String(stderr || '');
+    const keyAt = text.indexOf('"input_i"');
+    if (keyAt < 0) return null;
+    const start = text.lastIndexOf('{', keyAt);
+    if (start < 0) return null;
+
+    // Find this object's closing brace instead of using a greedy regex. FFmpeg
+    // may print other brace-delimited diagnostics before the loudnorm summary.
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+    for (let i = start; i < text.length; i += 1) {
+        const char = text[i];
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (char === '\\') escaped = true;
+            else if (char === '"') inString = false;
+            continue;
+        }
+        if (char === '"') inString = true;
+        else if (char === '{') depth += 1;
+        else if (char === '}' && --depth === 0) { end = i + 1; break; }
+    }
+    if (end < 0) return null;
+
+    try {
+        const parsed = JSON.parse(text.slice(start, end));
+        const number = value => {
+            if (value == null || String(value).trim() === '') return null;
+            const result = Number(value);
+            return Number.isFinite(result) ? result : null;
+        };
+        return {
+            integratedLoudness: number(parsed.input_i),
+            loudnessRange: number(parsed.input_lra),
+            truePeak: number(parsed.input_tp),
+            threshold: number(parsed.input_thresh),
+        };
+    } catch {
+        return null;
+    }
+}
+
 class AudioClassifier {
 
     /**
@@ -113,17 +159,7 @@ class AudioClassifier {
                 stdout: '', stderr: err.stderr || '',
             }));
 
-            // Extract the JSON block from loudnorm output
-            const match = stderr.match(/\{[\s\S]*"input_i"[\s\S]*?\}/);
-            if (!match) return null;
-
-            const parsed = JSON.parse(match[0]);
-            return {
-                integratedLoudness: parseFloat(parsed.input_i) || null,
-                loudnessRange:      parseFloat(parsed.input_lra) || null,
-                truePeak:           parseFloat(parsed.input_tp) || null,
-                threshold:          parseFloat(parsed.input_thresh) || null,
-            };
+            return parseLoudnormStats(stderr);
         } catch (err) {
             console.error('[AudioClassifier] analyzeLoudness error:', err.message);
             return null;
@@ -201,4 +237,4 @@ class AudioClassifier {
     }
 }
 
-module.exports = { AudioClassifier };
+module.exports = { AudioClassifier, parseLoudnormStats };
