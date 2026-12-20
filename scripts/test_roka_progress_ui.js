@@ -11,12 +11,12 @@ const indicator = read('../client/src/components/Assistant/RokaWorkingIndicator.
 const css = read('../client/src/index.css');
 
 const checks = [
-    ['indicator renders three animated 3D dots',
-        /\[0, 1, 2\]\.map/.test(indicator) && /roka-working-dot/.test(indicator) && /perspective: 40px/.test(css)],
+    ['indicator renders the ROKA mark in its working state',
+        /<RokaMark state="working"/.test(indicator) && /\.roka-mark--working/.test(css)],
     ['indicator announces a localized status accessibly',
         /role=\{label \? 'status' : undefined\}/.test(indicator) && /aria-label=\{label \|\| undefined\}/.test(indicator)],
     ['animation respects reduced-motion preference',
-        /prefers-reduced-motion:\s*reduce/.test(css) && /\.roka-working-dot\s*\{\s*animation:\s*none/.test(css)],
+        /prefers-reduced-motion:\s*reduce/.test(css) && /\.roka-mark__body, \.roka-mark__eyes rect \{ animation: none !important; \}/.test(css)],
     ['mobile chat suppresses raw step logs',
         /new Set\(\[[^\]]*'step'/.test(mobile) === false && /visibleLogs = logs\.filter\(l => LOG_TYPES\.has\(l\.type\)/.test(mobile)],
     ['desktop feed suppresses raw step logs',

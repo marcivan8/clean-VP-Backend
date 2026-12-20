@@ -7,6 +7,7 @@ import useTimelineStore from '../store/useTimelineStore';
 import useEditStepsStore from '../store/useEditStepsStore.js';
 import { workflowController } from '../agent/WorkflowController.js';
 import { summarizeUploads } from '../utils/uploadStatus.js';
+import RokaMark from './Assistant/RokaMark.jsx';
 import { enqueueIfVideoNotReady, runPromptNow, drainPromptQueue, aiWaitReason } from '../agent/rokaPromptQueue.js';
 import { undoTaskEdits } from '../agent/undoTask.js';
 import { CaptionStyleCallout } from './MobileCaptionSheets';
@@ -388,7 +389,7 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
                             if (log.type === 'assistant') {
                                 return (
                                     <div key={log.id} className="roka-chat-message mobile-roka-chat-message">
-                                        <div className="roka-chat-message__head"><SparklesIcon /><span>ROKA</span></div>
+                                        <div className="roka-chat-message__head"><RokaMark size={18} /><span>ROKA</span></div>
                                         <p>
                                             {text}
                                         </p>

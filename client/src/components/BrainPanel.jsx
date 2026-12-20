@@ -19,7 +19,8 @@
  */
 
 import React, { useState } from 'react';
-import { Sparkles, AlertTriangle, Info, X, ChevronRight, Loader2, Lightbulb } from 'lucide-react';
+import { AlertTriangle, Info, X, ChevronRight, Loader2, Lightbulb } from 'lucide-react';
+import RokaMark from './Assistant/RokaMark.jsx';
 import classNames from 'classnames';
 
 // ── Priority color tokens ─────────────────────────────────────────────────────
@@ -306,7 +307,7 @@ const BrainResponseMessage = ({ message }) => {
                 className="flex items-center gap-1.5 px-3 py-2"
                 style={{ borderBottom: '0.5px solid rgba(255,255,255,0.06)' }}
             >
-                <Sparkles className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                <RokaMark size={16} />
                 <span style={{
                     fontFamily:    'var(--f-mono)',
                     fontSize:      9,

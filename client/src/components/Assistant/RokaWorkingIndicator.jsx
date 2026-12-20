@@ -1,6 +1,7 @@
 import React from 'react';
+import RokaMark from './RokaMark.jsx';
 
-/** A small, calm working cue shared by the desktop and mobile Roka chat. */
+/** ROKA's working cue, shared by the desktop and mobile chat: the mark in its working state. */
 export default function RokaWorkingIndicator({ label, className = '' }) {
     return (
         <span
@@ -9,11 +10,7 @@ export default function RokaWorkingIndicator({ label, className = '' }) {
             aria-label={label || undefined}
             aria-hidden={label ? undefined : true}
         >
-            <span className="roka-working-dots" aria-hidden="true">
-                {[0, 1, 2].map(index => (
-                    <span key={index} className="roka-working-dot" style={{ animationDelay: `${index * 140}ms` }} />
-                ))}
-            </span>
+            <RokaMark state="working" size={20} />
             {label && <span>{label}</span>}
         </span>
     );

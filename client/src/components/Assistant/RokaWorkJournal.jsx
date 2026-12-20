@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Check, Circle, Loader2, TriangleAlert, WandSparkles } from 'lucide-react';
+import { Check, Circle, Loader2, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import useEditStepsStore from '../../store/useEditStepsStore.js';
@@ -53,9 +53,8 @@ export default function RokaWorkJournal({ logs = [], active = false, onCancel, c
             aria-atomic="false"
         >
             <div className="roka-work-journal__top">
-                <span className="roka-work-journal__mark" aria-hidden="true"><WandSparkles size={15} /></span>
-                <span className="roka-work-journal__eyebrow">{t('assistant.journalLabel')}</span>
                 <RokaWorkingIndicator />
+                <span className="roka-work-journal__eyebrow">{t('assistant.journalLabel')}</span>
                 {onCancel && (
                     <button type="button" className="roka-work-journal__cancel" onClick={onCancel}>
                         {t('assistant.cancel')}

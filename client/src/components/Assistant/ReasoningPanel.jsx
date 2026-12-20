@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Sparkles, Brain, Check, X, Activity, Loader2, Shield, Type, Undo2, ArrowRight } from 'lucide-react';
+import { Brain, Check, X, Activity, Loader2, Shield, Type, Undo2, ArrowRight } from 'lucide-react';
 import useAIStore from '../../store/useAIStore';
 import { useShallow } from 'zustand/react/shallow';
 import useTimelineStore from '../../store/useTimelineStore';
@@ -10,6 +10,7 @@ import { parseAgentCommand } from '../../services/autoEditService';
 import classNames from 'classnames';
 import { workflowController } from '../../agent/WorkflowController.js';
 import { useBrain } from '../../hooks/useBrain.js';
+import RokaMark from './RokaMark.jsx';
 // R61 — motion behaviour for this card's caption style packs. See
 // LEGACY_PACK_MOTION for why the mapping lives there rather than a second picker.
 import { CAPTION_STYLES, FONT_STACK, captionPackUpdates, previewStyle, sampleParts } from './captionStylePacks.js';
@@ -74,7 +75,7 @@ const UserMessageItem = ({ log }) => {
 const AssistantLogItem = ({ log }) => (
     <div className="roka-chat-message animate-in fade-in slide-in-from-bottom-2 duration-300">
         <div className="roka-chat-message__head">
-            <Sparkles size={14} aria-hidden="true" />
+            <RokaMark size={18} />
             <span>ROKA</span>
         </div>
         <p className="whitespace-pre-wrap">
@@ -114,7 +115,7 @@ const TaskCompletionCard = ({ log }) => {
     return (
         <div className="roka-action-card roka-action-card--success animate-in fade-in slide-in-from-bottom-2 duration-300">
             <div className="roka-action-card__head">
-                <span className="roka-action-card__icon"><Check size={16} /></span>
+                <span className="roka-action-card__icon roka-action-card__icon--roka"><RokaMark state="done" size={18} /></span>
                 <span className="roka-action-card__eyebrow">{t('assistant.editApplied')}</span>
                 {stepsApplied > 0 && <span className="roka-action-card__count">{t('assistant.editsCount', { count: stepsApplied })}</span>}
             </div>
@@ -589,12 +590,7 @@ const SuggestionCard = ({ suggestion, onAccept, onReject }) => {
             style={{ background: 'rgba(255,255,255,0.04)', border: '0.5px solid rgba(255,255,255,0.09)' }}
         >
             <div className="flex items-center gap-2 mb-2">
-                <div
-                    className="p-1 rounded"
-                    style={{ background: 'color-mix(in oklch, var(--accent) 14%, transparent)', border: '0.5px solid color-mix(in oklch, var(--accent) 28%, transparent)' }}
-                >
-                    <Sparkles className="w-3 h-3" style={{ color: 'var(--accent)' }} />
-                </div>
+                <RokaMark size={16} />
                 <span style={{ fontFamily: 'var(--f-mono)', fontSize: 9, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>
                     {suggestion.type || t('assistant.suggestion')}
                 </span>
@@ -644,7 +640,7 @@ const NextActionsCard = ({ suggestion, onAccept, onReject }) => {
             style={{ background: 'rgba(255,255,255,0.04)', border: '0.5px solid rgba(255,255,255,0.1)' }}
         >
             <div className="flex items-center gap-1.5 mb-2.5">
-                <Sparkles className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                <RokaMark size={16} />
                 <span style={{ fontFamily: 'var(--f-mono)', fontSize: 9, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>
                     {t('assistant.whatsNext')}
                 </span>
@@ -1319,7 +1315,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
                         {lastAutoEdit && (
                             <div className="rounded-xl p-3" style={{ background: 'color-mix(in oklch, var(--accent) 7%, rgba(255,255,255,0.03))', border: '0.5px solid color-mix(in oklch, var(--accent) 22%, transparent)' }}>
                                 <div className="flex items-center gap-1.5 mb-2">
-                                    <Sparkles className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                                    <RokaMark size={16} />
                                     <span style={{ fontFamily: 'var(--f-mono)', fontSize: 9, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>Last Auto edit</span>
                                 </div>
                                 <div className="flex items-center justify-between gap-3">
@@ -1344,7 +1340,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
                         {contextualSuggestion ? (
                             <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.05)', border: '0.5px solid rgba(255,255,255,0.1)' }}>
                                 <div className="flex items-center gap-1.5 mb-2">
-                                    <Sparkles className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                                    <RokaMark size={16} />
                                     <span style={{ fontFamily: 'var(--f-mono)', fontSize: 9, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>{t('assistant.tryThis')}</span>
                                 </div>
                                 <button
