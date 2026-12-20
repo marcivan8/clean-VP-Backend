@@ -13,6 +13,7 @@ import { useUserPlan } from '../hooks/useUserPlan.js';
 import project from '../revideo/project';
 import SettingsPanel from '../components/SettingsPanel';
 import useTimelineStore from '../store/useTimelineStore';
+import { usePreviewLut } from '../hooks/usePreviewLut.js';
 import { transcriptionManager } from '../agent/TranscriptionManager';
 import { warmReferenceStyleProfile } from '../agent/referenceStyleService.js';
 import ErrorBoundary from '../components/ErrorBoundary';
@@ -488,6 +489,9 @@ const IDELayout = ({ mode = 'editor' }) => {
         return url;
     }, []);
 
+    // An uploaded .cube is loaded here and drawn by the Revideo scene.
+    const previewLutId = usePreviewLut(useTimelineStore(state => state.projectLUTId));
+
     const playerVariables = React.useMemo(() => {
         // Text tracks are rendered exclusively by <TextOverlay />, which also
         // handles interactive drag/resize. Passing them to the Revideo player
@@ -560,9 +564,10 @@ const IDELayout = ({ mode = 'editor' }) => {
             // Tell the Revideo scene which origin to prefix /api/ and /uploads/ paths
             // with. Without this the scene defaults to http://127.0.0.1:3000, which
             // points to the user's own machine rather than the deployed backend.
-            backendUrl: window.location.origin
+            backendUrl: window.location.origin,
+            previewLutId,
         };
-    }, [deferredTracks, duration, aspectRatio, assets, toProxyUrl]);
+    }, [deferredTracks, duration, aspectRatio, assets, toProxyUrl, previewLutId]);
 
     // The same string the <Player> puts on its `variables` attribute. The
     // player reloads only when this string changes, so the reload indicator

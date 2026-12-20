@@ -150,6 +150,27 @@ const pixel = (filter) => [...execFileSync(require('ffmpeg-static'), [
         assert.strictEqual((exporter.match(/getLUTFilterForExport\(\w+, tmpDir, userId\)/g) || []).length, 2);
         console.log('✓ applying it leaves the clip free for the file, and export passes the owner');
 
+        const download = who => fetch(`${base}/${assetId}/cube`, { headers: who ? { Authorization: `Bearer ${who}` } : {} });
+        const text = await (await download(OWNER)).text();
+        assert.strictEqual((await download(OTHER)).status, 404);
+        assert.strictEqual((await download(null)).status, 404);
+        const { parseCube } = await import('../client/src/revideo/lutShader.js');
+        const parsed = parseCube(text);
+        assert.strictEqual(parsed.size, 2);
+        // Red is the fastest axis: entry 1 is input red, inverted to cyan.
+        assert.deepStrictEqual([...parsed.data.subarray(4, 8)], [0, 255, 255, 255]);
+        console.log('✓ the preview can load the file, the owner only');
+
+        const read = file => fs.readFileSync(path.join(root, 'client', 'src', file), 'utf8');
+        const scene = read('revideo/project.tsx');
+        assert.ok(scene.includes('scene.execute(() => shaderCanvas.call(') && scene.includes('sceneByView.set(view, scene)'), 'shader nodes would render black');
+        assert.strictEqual((scene.match(/graded\(clip, track, wrapperRef/g) || []).length, 2);
+        assert.ok(read('revideo/colorGradeShader.js').includes('d, q.x);'), 'a neutral grade would shift colours');
+        assert.ok(/previewLutId,\n/.test(read('layouts/IDELayout.jsx')));
+        assert.strictEqual((read('store/useTimelineStore.js').match(/projectLUTId:\s/g) || []).length, 3);
+        assert.ok(read('hooks/useSupabasePersistence.js').includes('state.projectLUTId'));
+        console.log('✓ the preview draws it and the selection is saved with the project');
+
         await deleteUserLutRows(OWNER);
         assert.strictEqual(rows.assets.length, 0);
         console.log('✓ account deletion removes the rows');

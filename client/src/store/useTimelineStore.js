@@ -348,6 +348,9 @@ const useTimelineStore = create(
             // saved with the project. Mode is Normal or Auto; it is not saved, so a
             // reload never resumes in Auto by surprise.
             editingStyle: _preRestoredProject?.editingStyle || null,
+            // The selected project LUT. An uploaded .cube leaves nothing on the
+            // clips, so without this a reload would drop it.
+            projectLUTId: _preRestoredProject?.projectLUTId || null,
             editingMode: 'normal',
             // Keep a short, project-scoped record of completed Auto runs so
             // users can inspect how an edit was built after closing/reopening
@@ -4326,6 +4329,7 @@ const useTimelineStore = create(
                     transcriptVerified:   state.transcriptVerified || {},
                     contentAnalysis:      state.contentAnalysis || null,
                     editingStyle:         state.editingStyle || null,
+                    projectLUTId:         state.projectLUTId || null,
                     autoEditReports:      Array.isArray(state.autoEditReports) ? state.autoEditReports.slice(-10) : [],
                     // R114: the brand kit belongs in the save for exactly the
                     // reason the note above gives. Omitted, it would reset on
@@ -4424,6 +4428,7 @@ const useTimelineStore = create(
                     contentAnalysis:      projectData.contentAnalysis      ?? get().contentAnalysis,
                     // Per project: a project saved without one opens with none.
                     editingStyle:         projectData.editingStyle || null,
+                    projectLUTId:         projectData.projectLUTId || null,
                     editingMode:          'normal',
                     autoEditReports:      Array.isArray(projectData.autoEditReports) ? projectData.autoEditReports.slice(-10) : [],
                     shorts:               Array.isArray(projectData.shorts) ? projectData.shorts : [],

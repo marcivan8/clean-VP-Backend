@@ -3940,7 +3940,7 @@ export class VideoEditorTools {
                 : '';
             return {
                 success: true,
-                message: `✓ Applied "${lut.display_name || lut.name || lutId}" to ${touched} clip(s)${skippedNote}.${lut.gcs_path ? ' Your uploaded LUT shows in the exported video, not in the preview.' : ''}`,
+                message: `✓ Applied "${lut.display_name || lut.name || lutId}" to ${touched} clip(s)${skippedNote}.`,
                 lutId, cssFilter, touched, skipped,
             };
         } catch (error) {

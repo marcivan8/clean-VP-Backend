@@ -7,6 +7,7 @@ import { resolveMotionAt, sampleKeyframeTrack } from '../motion/MotionResolver.j
 import { composeAnimatedCrop } from '../motion/CameraMotionCompiler.js';
 import { createRevideoEffectFilters, resolveRevideoPreviewEffects } from './EffectAdapter.js';
 import { createColorGradeShader } from './colorGradeShader.js';
+import { createLutShader } from './lutShader.js';
 
 /**
  * PATCH: DependencyContext.collectPromise uses Promise.all in consumePromises(),
@@ -19,6 +20,24 @@ import { createColorGradeShader } from './colorGradeShader.js';
     (DependencyContext as any).collectPromise = function(promise: Promise<any>, initialValue: any = null) {
         const safe = Promise.resolve(promise).catch(() => null);
         return orig(safe, initialValue);
+    };
+})();
+
+/**
+ * PATCH: Revideo 0.10.4 draws a frame without putting its scene on the scene
+ * stack, but Node.shaderCanvas() calls useScene2D(). Every node with a shader
+ * (clip colour grade, project LUT) threw "The scene is not available in the
+ * current context" and the preview went black. Run that step inside its scene.
+ */
+const sceneByView = new WeakMap<object, any>();
+;(function patchNodeShaders() {
+    const proto = Node.prototype as any;
+    const shaderCanvas = proto.shaderCanvas;
+    proto.shaderCanvas = function(destination: any, source: any) {
+        const scene = sceneByView.get(this.view2D);
+        return scene
+            ? scene.execute(() => shaderCanvas.call(this, destination, source))
+            : shaderCanvas.call(this, destination, source);
     };
 })();
 
@@ -98,6 +117,7 @@ const timelineScene = makeScene2D('timeline', function* (view) {
     const scene = useScene();
     const playback = scene.playback;
     const vars = scene.variables;
+    sceneByView.set(view, scene);
 
     const durationSignal = vars.get('duration', 10);
     const totalDuration: number = (durationSignal ? typeof durationSignal === 'function' ? durationSignal() : durationSignal : 10) as number;
@@ -118,6 +138,9 @@ const timelineScene = makeScene2D('timeline', function* (view) {
         const base = backendUrl ? backendUrl.replace(/\/$/, '') : '';
         return url.startsWith('/') ? `${base}${url}` : `${base}/${url}`;
     };
+
+    const lutSignal = vars.get('previewLutId', null);
+    const previewLutId: any = typeof lutSignal === 'function' ? lutSignal() : lutSignal;
 
     const arSignal = vars.get('aspectRatio', '16:9');
     const ar: string = (typeof arSignal === 'function' ? arSignal() : arSignal) as string;
@@ -181,6 +204,24 @@ const timelineScene = makeScene2D('timeline', function* (view) {
         return { w: Math.round(mediaW * s), h: Math.round(mediaH * s) };
     }
 
+    /**
+     * The media node with the clip's grade and, for an uploaded project LUT, a
+     * second shader node around it: clip grade first, then the LUT, as in the
+     * export. A clip graded from that same LUT is not graded twice.
+     */
+    function graded(clip: any, track: any, ref: any, media: any) {
+        const grade = clip.grading ? createColorGradeShader(clip.grading) : undefined;
+        const lut = previewLutId && track.type !== 'overlay' && clip.grading?._lutId !== previewLutId
+            ? createLutShader(previewLutId)
+            : undefined;
+        if (!lut) return <Node ref={ref} shaders={grade}>{media}</Node>;
+        return (
+            <Node ref={ref} shaders={lut}>
+                <Node shaders={grade}>{media}</Node>
+            </Node>
+        );
+    }
+
     // Play all clips at their respective start times
     const runningClips: any[] = [];
     sortedTracks.forEach((track: any) => {
@@ -232,10 +273,8 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                     const fcBottom = Math.min(Math.max(0, Number(fc.bottom) || 0), 0.95 - fcTop);
                     const hasFrameCrop = fcLeft + fcRight + fcTop + fcBottom > 0.0001;
 
-                    // Read grading once at render time (static snapshot).
-                    // Reactive callbacks calling tracksSignal() inside filter lambdas
-                    // cause "scene not available" errors in Revideo's signal context.
-                    const g = clip.grading;
+                    // Grading is read once at render time: reactive filter
+                    // callbacks cause "scene not available" errors.
                     const previewEffects = resolveRevideoPreviewEffects(clip);
                     const effectFilters = createRevideoEffectFilters(
                         previewEffects.effects, clip.start, clip.duration, () => playback.time,
@@ -348,8 +387,8 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                     );
 
                     layerRefs[track.id]().add(
-                        <Node ref={wrapperRef} shaders={g ? createColorGradeShader(g) : undefined}>
-                            {hasFrameCrop ? (
+                        graded(clip, track, wrapperRef, (
+                            hasFrameCrop ? (
                                 <Layout
                                     x={() => posX() + (fcLeft - fcRight) * fitted.w * totalScaleX() / 2}
                                     y={() => posY() + (fcTop - fcBottom) * fitted.h * totalScaleY() / 2}
@@ -363,8 +402,8 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                                 >
                                     {videoNode}
                                 </Layout>
-                            ) : videoNode}
-                        </Node>
+                            ) : videoNode
+                        ))
                     );
                 } else if (clip.type === 'audio') {
                     const resolvedUrl = fixUrl(clip.url);
@@ -406,7 +445,6 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                     const fitted = fitSize(srcW, srcH);
                     const overlayScaleBase = canvasWidth * 0.25 / Math.max(1, fitted.w);
 
-                    const g = clip.grading;
                     const previewEffects = resolveRevideoPreviewEffects(clip);
                     const effectFilters = createRevideoEffectFilters(
                         previewEffects.effects, clip.start, clip.duration, () => playback.time,
@@ -443,7 +481,7 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                     };
 
                     layerRefs[track.id]().add(
-                        <Node ref={wrapperRef} shaders={g ? createColorGradeShader(g) : undefined}>
+                        graded(clip, track, wrapperRef, (
                             <Img
                                 ref={mediaRef}
                             src={resolvedUrl}
@@ -471,7 +509,7 @@ const timelineScene = makeScene2D('timeline', function* (view) {
                             opacity={() => motionLayer ? motionOffsets(motionLayer, playback.time, canvasWidth, canvasHeight).opacity : evaluateKF(kf.opacity, clipLocalTime(playback.time, clip.start), clip.opacity ?? 1)}
                             filters={effectFilters}
                         />
-                        </Node>
+                        ))
                     );
                 } else if (clip.type === 'text') {
                     wrapperRef = createRef<Node>();

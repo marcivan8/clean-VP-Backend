@@ -27,7 +27,7 @@ const { lutService }           = require('../lut-engine/library/LUTService.js');
 const { recommendationEngine } = require('../audio-engine/recommendations/RecommendationEngine.js');
 const { QueryParser }          = require('../audio-engine/search/QueryParser.js');
 const { AssetType }            = require('../audio-engine/types.js');
-const { canUseLut, createUserLut, listUserLuts } = require('../lut-engine/library/userLuts.js');
+const { userLutOwner, canUseLut, createUserLut, listUserLuts, readCube } = require('../lut-engine/library/userLuts.js');
 
 // Multer: memory storage — the file is checked, then written to storage
 const upload = multer({
@@ -72,6 +72,21 @@ router.get('/:id', optionalAuth, async (req, res) => {
     } catch (err) {
         console.error('[lutRoutes GET /:id] error:', err.message);
         return res.status(500).json({ error: err.message });
+    }
+});
+
+// ── GET /api/luts/:id/cube ────────────────────────────────────────────────────
+// The owner's uploaded .cube, for the editor preview. Library LUTs have no file.
+router.get('/:id/cube', optionalAuth, async (req, res) => {
+    try {
+        const lut = await lutService.getLUTById(req.params.id);
+        if (!lut || !userLutOwner(lut) || !canUseLut(lut, req.user?.id)) {
+            return res.status(404).json({ error: 'LUT file not found' });
+        }
+        return res.type('text/plain').send(await readCube(lut.gcs_path));
+    } catch (err) {
+        console.error('[lutRoutes GET /:id/cube] error:', err.message);
+        return res.status(500).json({ error: 'LUT file could not be read' });
     }
 });
 
@@ -124,7 +139,7 @@ router.post('/search', optionalAuth, async (req, res) => {
 
 // ── POST /api/luts/upload ─────────────────────────────────────────────────────
 // Upload a custom 3D .cube LUT, private to the signed-in user (see userLuts.js).
-// It applies in the exported video; the editor preview has no CSS equivalent.
+// The preview and the export both read this file.
 const receiveCube = (req, res, next) => upload.single('lut')(req, res, err => {
     if (!err) return next();
     const message = err.code === 'LIMIT_FILE_SIZE' ? 'The .cube file is larger than 10 MB' : err.message;

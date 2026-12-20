@@ -406,7 +406,7 @@ export default function ColorGradePanel({
         setLutUploadMsg(null);
         try {
             const result = await audioEngineAPI.uploadLUT(file);
-            setLutUploadMsg(`✓ Uploaded "${result.displayName || file.name}". It shows in the exported video, not in the preview.`);
+            setLutUploadMsg(`✓ Uploaded "${result.displayName || file.name}"`);
             searchLUTs('');
         } catch (err) {
             setLutUploadMsg(`✗ ${err.message || 'Upload failed'}`);

@@ -85,6 +85,14 @@ async function downloadCube(gcsPath, destination) {
     await fs.promises.copyFile(path.join(LOCAL_ROOT, gcsPath), destination);
 }
 
+async function readCube(gcsPath) {
+    if (storageConfig.bucket && !storageConfig.useLocalStorage) {
+        const [buffer] = await storageConfig.bucket.file(gcsPath).download();
+        return buffer;
+    }
+    return fs.promises.readFile(path.join(LOCAL_ROOT, gcsPath));
+}
+
 async function removeCube(gcsPath) {
     try {
         if (storageConfig.bucket && !storageConfig.useLocalStorage) await storageConfig.bucket.file(gcsPath).delete();
@@ -173,4 +181,4 @@ async function deleteUserLutRows(userId) {
     if (error) console.warn(`[userLuts] cleanup skipped: ${error.message}`);
 }
 
-module.exports = { userLutOwner, canUseLut, normalizeCube, createUserLut, listUserLuts, deleteUserLutRows, downloadCube };
+module.exports = { userLutOwner, canUseLut, normalizeCube, createUserLut, listUserLuts, deleteUserLutRows, downloadCube, readCube };

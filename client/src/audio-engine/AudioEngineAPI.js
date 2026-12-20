@@ -74,6 +74,15 @@ class AudioEngineAPI {
         }
     }
 
+    /** The text of an uploaded .cube, or null for a library LUT. */
+    async getLUTCube(lutId) {
+        const lut = await this.getLUT(lutId);
+        if (!lut?.gcs_path) return null; // library LUTs have no file
+        const resp = await authFetch(`/api/luts/${lutId}/cube`);
+        if (!resp.ok) throw new Error(`LUT file request failed: ${resp.status}`);
+        return resp.text();
+    }
+
     /**
      * Fetch a single LUT by id — includes the raw warmth/contrast/saturation/
      * highlights/shadows columns needed to compute a real per-clip grade

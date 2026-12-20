@@ -555,7 +555,6 @@ export default function AssetPanel({ onClose, initialTab = 'sfx' }) {
                                 style={{ display: 'none' }}
                             />
                         </label>
-                        <div style={{ marginTop: 5, fontSize: 10, color: 'var(--fg-3)' }}>{t('assetPanel.lutPreviewNote')}</div>
                         {lutUploadError && (
                             <div style={{ marginTop: 5, fontSize: 10, color: '#ff8faa' }}>{lutUploadError}</div>
                         )}

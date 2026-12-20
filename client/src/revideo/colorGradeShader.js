@@ -105,7 +105,8 @@ vec3 rgb2hcv(vec3 c) {
     vec4 p = mix(vec4(c.bg, k.wz), vec4(c.gb, k.xy), step(c.b, c.g));
     vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
     float d = q.x - min(q.w, q.y);
-    return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1.0e-10)), d / (q.x + 1.0e-10), q.x);
+    // Hue, chroma, value. rgb2hsl needs the chroma, not HSV saturation.
+    return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1.0e-10)), d, q.x);
 }
 vec3 rgb2hsl(vec3 c) {
     vec3 hcv = rgb2hcv(c);
