@@ -129,9 +129,11 @@ await check('Auto playbooks: every style gets one style-aware creative pass', ()
         assert.ok(steps(id).some(s => s.key === 'creative'), id);
     }
     for (const id of ['vlog', 'talking_head', 'podcast', 'interview']) {
-        assert.ok(steps(id).some(s => s.key === 'motion'), id);
         assert.ok(!steps(id).some(s => s.key === 'recipe'), id);
     }
+    for (const id of ['vlog', 'talking_head']) assert.ok(steps(id).some(s => s.key === 'motion'), id);
+    // Speaker-driven camera work: a generic animation pass would fight the multicam crops.
+    for (const id of ['podcast', 'interview']) assert.ok(!steps(id).some(s => s.key === 'motion'), id);
     assert.match(engine, /action: 'animate_automatically'/);
 });
 await check('post-edit Brain refreshes coalesce Auto operation bursts', () => {

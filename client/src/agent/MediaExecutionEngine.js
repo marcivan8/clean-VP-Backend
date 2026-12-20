@@ -5952,6 +5952,64 @@ export class MediaExecutionEngine {
         // it used to send timeline-time captions (wrong places once silences
         // were cut) or every video's words flattened together.
         let retakeAssetId = null;
+        // Auto cleanup must inspect every recording file on a stitched
+        // interview, not just the most represented asset. Source timestamps
+        // restart at zero for each file, so each detector request and cut is
+        // deliberately scoped to one asset at a time.
+        if (endpoint === '/api/ai/detect-repeated-takes' && command.args?.optional === true) {
+            const sources = listMainTrackSources(store.tracks, store.assets);
+            if (sources.length > 1) {
+                const { authFetch } = await import('../utils/authFetch.js');
+                const appliedAssets = [];
+                const failures = [];
+                let takeCount = 0;
+                let analyzedAssets = 0;
+                for (const source of sources) {
+                    if (job.signal.aborted) throw new Error('API call cancelled');
+                    const asset = (store.assets || []).find(item => {
+                        const names = [item.gcsPath, item.name, item.path].filter(Boolean).map(value => value.split(/[\\/]/).pop());
+                        return names.includes(source.key);
+                    });
+                    if (!asset) { failures.push(source.name); continue; }
+                    const detected = resolveRetakeSource(store, { assetId: asset.id, filePath: source.path });
+                    if (detected.error || !detected.words?.length) { failures.push(source.name); continue; }
+                    try {
+                        const response = await authFetch(endpoint, {
+                            method,
+                            body: JSON.stringify({
+                                ...resolvedPayload,
+                                words: detected.words,
+                                totalDuration: Number(asset.sourceDuration || asset.duration) || detected.words.at(-1)?.end || 0,
+                                language: (typeof navigator !== 'undefined' && navigator.language) ? navigator.language.slice(0, 5) : null,
+                            }),
+                            signal: job.signal,
+                        });
+                        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                        let result = await response.json();
+                        if (result?.jobId) result = await pollJobResult(result.jobId, job.signal);
+                        analyzedAssets++;
+                        const segments = result?.activeSegments || [];
+                        if (!segments.length || result?.removedCount === 0) continue;
+                        const applied = this._applySegmentsToTimeline(segments, 'take', null, asset.id);
+                        if (applied.applied) {
+                            takeCount += Number(result.removedCount) || segments.length;
+                            appliedAssets.push(source.name);
+                        } else failures.push(source.name);
+                    } catch (error) {
+                        failures.push(`${source.name} (${error.message})`);
+                    }
+                }
+                return {
+                    engine: 'api', success: appliedAssets.length > 0 || analyzedAssets > 0, endpoint,
+                    skipped: appliedAssets.length === 0,
+                    message: appliedAssets.length
+                        ? `Removed repeated takes from ${appliedAssets.length} of ${sources.length} recording parts (${takeCount} cut(s)).${failures.length ? ` Could not analyze: ${failures.join(', ')}.` : ''}`
+                        : analyzedAssets > 0
+                            ? 'No repeated takes found in the interview recording parts.'
+                            : `Repeated-take cleanup could not analyze ${failures.join(', ')}.`,
+                };
+            }
+        }
         if (endpoint === '/api/ai/detect-repeated-takes') {
             const source = resolveRetakeSource(store, {
                 assetId:  command.args?.asset_id || null,

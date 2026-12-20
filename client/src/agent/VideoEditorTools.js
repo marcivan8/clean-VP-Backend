@@ -582,7 +582,7 @@ export const TOOL_DEFINITIONS = [
     { name: 'cut_segment', description: 'Cut a selected source or timeline range.', parameters: { type: 'object', properties: { start: { type: 'number' }, end: { type: 'number' }, clipId: { type: 'string' } }, required: ['start', 'end'] } },
     { name: 'identify_quotable_moments', description: 'Analyze the transcript for strong quotable moments and return timestamped candidates.', parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } } },
     { name: 'create_video_from_script', description: 'Build a video from a supplied script using matched visual assets and motion design.', parameters: { type: 'object', properties: { script: { type: 'string' }, style: { type: 'string' }, includeImages: { type: 'boolean' } }, required: ['script'] } },
-    { name: 'create_video_from_assets', description: 'Build an editable montage from user-uploaded Media Bin assets. Use assetManifest to classify each selected asset exactly once: baseAssetIds are primary speaking/story footage on Video Track 1; overlayAssetIds are graphic elements or intentional cutaways placed above it. When a reference is attached, use referenceStyle.referenceEditMap and referenceAudioSummary to map its main shot, overlay, caption, and overlay-text roles onto matching source moments. Match the reference composition rhythm and layer hierarchy while keeping its media off the timeline. Use source transcripts for source captions and speech; never copy unrelated reference captions as source dialogue. For each main video, choose evidence-backed sourceSegments in story order. Keep dialogue clips untransitioned unless the user explicitly asks for transitions. Validate all IDs and source ranges.', parameters: { type: 'object', properties: { assetIds: { type: 'array', items: { type: 'string' }, description: 'All selected editable source asset IDs. When assigning roles, list every selected ID exactly once across baseAssetIds and overlayAssetIds.' }, baseAssetIds: { type: 'array', items: { type: 'string' }, description: 'Selected primary story footage and supporting main-track shots, in timeline order.' }, overlayAssetIds: { type: 'array', items: { type: 'string' }, description: 'Selected graphics, logos, stickers, or deliberate cutaway footage to place on an overlay track.' }, overlayPlacements: { type: 'array', items: { type: 'object', properties: { assetId: { type: 'string' }, kind: { type: 'string', enum: ['graphic', 'cutaway'] }, start: { type: 'number' }, duration: { type: 'number' }, x: { type: 'number' }, y: { type: 'number' }, scale: { type: 'number' }, layout: { type: 'string', enum: ['fullscreen', 'split', 'pip'] } }, required: ['assetId', 'kind'] }, description: 'Placement details for each overlay. Use graphic for persistent/small design elements; use cutaway for footage/photo inserts and set start/duration/layout.' }, reorder: { type: 'boolean' }, rebuildTimeline: { type: 'boolean' }, includeImages: { type: 'boolean' }, style: { type: 'string' }, selectionBrief: { type: 'string' }, targetDuration: { type: 'number' }, sourceDuration: { type: 'number' }, shotDuration: { type: 'number' }, imageDuration: { type: 'number' }, speedFactor: { type: 'number' }, sourceSegments: { type: 'array', items: { type: 'object', properties: { assetId: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, reason: { type: 'string' } }, required: ['assetId', 'start', 'end'] } } } } },
+    { name: 'create_video_from_assets', description: 'Build an editable montage from user-uploaded Media Bin assets. Use assetManifest to classify each selected asset exactly once: baseAssetIds are primary speaking/story footage on Video Track 1; overlayAssetIds are graphic elements or intentional cutaways placed above it. When a reference is attached, use referenceStyle.referenceEditMap and referenceAudioSummary to map its main shot, overlay, caption, and overlay-text roles onto matching source moments. Match the reference composition rhythm and layer hierarchy while keeping its media off the timeline. Use source transcripts for source captions and speech; never copy unrelated reference captions as source dialogue. For each main video, choose evidence-backed sourceSegments in story order. Keep dialogue clips untransitioned unless the user explicitly asks for transitions. Validate all IDs and source ranges.', parameters: { type: 'object', properties: { assetIds: { type: 'array', items: { type: 'string' }, description: 'All selected editable source asset IDs. When assigning roles, list every selected ID exactly once across baseAssetIds and overlayAssetIds.' }, baseAssetIds: { type: 'array', items: { type: 'string' }, description: 'Selected primary story footage and supporting main-track shots, in timeline order.' }, overlayAssetIds: { type: 'array', items: { type: 'string' }, description: 'Selected graphics, logos, stickers, or deliberate cutaway footage to place on an overlay track.' }, overlayPlacements: { type: 'array', items: { type: 'object', properties: { assetId: { type: 'string' }, kind: { type: 'string', enum: ['graphic', 'cutaway'] }, start: { type: 'number' }, duration: { type: 'number' }, x: { type: 'number' }, y: { type: 'number' }, scale: { type: 'number' }, layout: { type: 'string', enum: ['fullscreen', 'split', 'pip'] } }, required: ['assetId', 'kind'] }, description: 'Placement details for each overlay. Use graphic for persistent/small design elements; use cutaway for footage/photo inserts and set start/duration/layout.' }, reorder: { type: 'boolean' }, rebuildTimeline: { type: 'boolean' }, preserveSourceOrder: { type: 'boolean', description: 'For a long interview/podcast recorded as multiple files, place the complete files sequentially in recording order without interleaving or shortening them into montage windows.' }, includeImages: { type: 'boolean' }, style: { type: 'string' }, selectionBrief: { type: 'string' }, targetDuration: { type: 'number' }, sourceDuration: { type: 'number' }, shotDuration: { type: 'number' }, imageDuration: { type: 'number' }, speedFactor: { type: 'number' }, sourceSegments: { type: 'array', items: { type: 'object', properties: { assetId: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, reason: { type: 'string' } }, required: ['assetId', 'start', 'end'] } } } } },
     { name: 'layout_split_screen', description: 'Arrange the selected speaker and visual asset in a split-screen composition.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, ratio: { type: 'number' } } } },
     { name: 'layout_picture_in_picture', description: 'Place the selected visual asset in a picture-in-picture frame.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, position: { type: 'string' }, scale: { type: 'number' } } } },
     { name: 'layout_fullscreen', description: 'Show the selected visual asset full-frame for the requested range.', parameters: { type: 'object', properties: { clipId: { type: 'string' }, assetId: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' } } } },
@@ -4354,14 +4354,24 @@ export class VideoEditorTools {
         }
         const selectedById = new Map(sourceAssets.map(asset => [String(asset.id), asset]));
         const requestedOverlayIdSet = new Set(requestedOverlayIds || []);
-        const baseAssets = requestedBaseIds
+        let baseAssets = requestedBaseIds
             ? requestedBaseIds.map(id => selectedById.get(id)).filter(Boolean)
             : sourceAssets.filter(asset => !requestedOverlayIdSet.has(String(asset.id)));
-        const overlayAssets = requestedOverlayIds
+        let overlayAssets = requestedOverlayIds
             ? requestedOverlayIds.map(id => selectedById.get(id)).filter(Boolean)
             : requestedBaseIds
                 ? sourceAssets.filter(asset => !requestedBaseIds.includes(String(asset.id)))
                 : [];
+        const preserveSourceOrderRequested = args.preserveSourceOrder === true
+            && !(args.targetDuration != null && Number.isFinite(Number(args.targetDuration)) && Number(args.targetDuration) > 0);
+        if (preserveSourceOrderRequested) {
+            // In an interview continuity pass, uploaded video files are the
+            // speakers' source footage even if a model's role manifest happens
+            // to classify one as an overlay. Keep stills separate for the
+            // existing overlay policy.
+            baseAssets = sourceAssets.filter(asset => String(asset.type || '').toLowerCase() === 'video');
+            overlayAssets = sourceAssets.filter(asset => String(asset.type || '').toLowerCase() === 'image');
+        }
         const overlayIdSet = new Set(overlayAssets.map(asset => String(asset.id)));
         if ((requestedBaseIds || requestedOverlayIds)
             && baseAssets.length + overlayAssets.length !== sourceAssets.length) {
@@ -4390,9 +4400,44 @@ export class VideoEditorTools {
         const montageSpeed = Number.isFinite(requestedSpeedFactor) && requestedSpeedFactor > 0
             ? Math.max(0.25, Math.min(2, requestedSpeedFactor))
             : 1;
+        const preserveInterviewOrder = preserveSourceOrderRequested
+            && !Number.isFinite(targetDuration)
+            && (!allVisualTrackClips.length || rebuildTimeline)
+            && baseAssets.length > 0
+            && baseAssets.every(asset => String(asset.type || '').toLowerCase() === 'video');
         let sourceSelection = 'conservative-source-order';
         let sourceSegmentsApplied = 0;
-        if ((!allVisualTrackClips.length || rebuildTimeline)
+        if (preserveInterviewOrder) {
+            // A long interview split across files is one continuous recording,
+            // not a highlight montage. Preserve all source duration and keep
+            // every file contiguous. Use embedded recording timestamps when
+            // the entire set has them; otherwise keep the Media Bin's upload
+            // order rather than round-robining short windows between files.
+            const recordingTime = asset => {
+                const candidates = [
+                    asset.recordedAt, asset.recordingTime, asset.recordingDate,
+                    asset.mediaCreatedAt, asset.creationTime, asset.creation_time,
+                    asset.metadata?.recordedAt, asset.metadata?.recordingTime,
+                    asset.metadata?.recordingDate, asset.metadata?.creationTime,
+                    asset.metadata?.creation_time, asset.exif?.DateTimeOriginal,
+                    asset.file?.lastModified, asset.file?.lastModifiedDate,
+                ];
+                for (const value of candidates) {
+                    let time = typeof value === 'number' ? value : Date.parse(String(value || ''));
+                    if (typeof value === 'number' && time > 0 && time < 1e12) time *= 1000;
+                    if (Number.isFinite(time) && time > 0) return time;
+                }
+                return null;
+            };
+            const timestamps = baseAssets.map(recordingTime);
+            const binPosition = new Map(allowedAssets.map((asset, index) => [String(asset.id), index]));
+            const hasCompleteRecordingTimestamps = timestamps.every(time => time != null);
+            assetsToPlace = [...baseAssets].sort((a, b) => hasCompleteRecordingTimestamps
+                ? recordingTime(a) - recordingTime(b)
+                : (binPosition.get(String(a.id)) ?? 0) - (binPosition.get(String(b.id)) ?? 0));
+            sourceSelection = hasCompleteRecordingTimestamps ? 'recording-timestamp-order' : 'media-bin-order';
+        }
+        if (!preserveInterviewOrder && (!allVisualTrackClips.length || rebuildTimeline)
             && ((Number.isFinite(targetDuration) && targetDuration > 0) || hasRequestedSourceSegments)
             && baseAssets.length) {
             const shotDuration = Math.max(1, Math.min(12, Number(args.shotDuration) || 3.5));
@@ -4722,7 +4767,7 @@ export class VideoEditorTools {
             const currentVisualAssetIds = new Set(allVisualTrackClips.map(({ clip }) => String(clip.assetId || '')));
             canReorderWholeSequence = requestedIds.length > 0
                 && [...currentVisualAssetIds].every(id => selectedIds.has(id));
-            if (args.reorder === true && canReorderWholeSequence) {
+            if (args.reorder === true && canReorderWholeSequence && !preserveInterviewOrder) {
                 const requestedBaseOrder = requestedBaseIds || requestedIds.filter(id => selectedIds.has(id));
                 const orderedTargets = requestedBaseOrder.flatMap(assetId => targets
                     .filter(({ clip }) => String(clip.assetId || '') === assetId)

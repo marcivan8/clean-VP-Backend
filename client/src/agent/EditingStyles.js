@@ -269,7 +269,7 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
     // when at least two speakers are present. If diarization has not run yet,
     // let the operation determine that and safely no-op for a solo recording.
     if (['interview', 'podcast'].includes(style.id)
-        && facts.singleAngleInterview
+        && facts.hasVideoSource
         && facts.speakerCount !== 1) {
         steps.push({ key: 'multicam', prompt: `Apply virtual multicam to this ${style.id}` });
     }
@@ -304,7 +304,12 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
         // The semantic motion pass plans camera movement and sound from this
         // edit's transcript and scene changes; it is separate from the creative
         // scene planner so style recipes never supply a fixed SFX/motion pack.
-        if (style.id !== 'reel' && !facts.hasStyleReference) steps.push({ key: 'motion', prompt: 'Animate automatically' });
+        // Interview and podcast camera treatment is speaker driven above.
+        // Running the generic animation pass afterwards adds unrelated zoom
+        // keyframes that compete with the virtual multicam crop changes.
+        if (!['reel', 'interview', 'podcast'].includes(style.id) && !facts.hasStyleReference) {
+            steps.push({ key: 'motion', prompt: 'Animate automatically' });
+        }
     }
     return steps;
 }

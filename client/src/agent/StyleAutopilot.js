@@ -168,6 +168,7 @@ export async function runAutopilot(request, opts = {}) {
         || (hasBrandReference && hasVideoSource);
     let steps = buildAutopilotSteps(styleId, request, {
         hasTranscript,
+        hasVideoSource,
         visualOnly,
         videoOnly,
         hasStyleReference,
@@ -180,13 +181,14 @@ export async function runAutopilot(request, opts = {}) {
     const userDirection = String(opts.userDirection || '').trim();
     if (!visualClips.length && visualAssets.length && steps.length && steps[0].key !== 'montage') {
         const originalBrief = [request, userDirection].filter(Boolean).join('\n');
+        const preserveInterviewRecording = ['interview', 'podcast'].includes(styleId);
         steps = [{
             key: 'montage',
             // Preserve the actual outcome request through source assembly.
             // The former generic first step caused ROKA to lose the story,
             // references, shot length, and cleanup instructions before it ever
             // chose which source moments belonged on the timeline.
-            prompt: `Build an editable montage from the uploaded ${videoOnly ? 'video clips only' : 'video and image assets'} as the first stage of this request. ${hasStyleReference ? 'Use the analyzed reference edit map and the user brief to identify primary footage, overlays/cutaways, and matching source moments; map reference roles to uploaded assets, keep speaker audio present under overlays as the reference does, and sequence/trim in the reference’s broad rhythm. Captions must come from the source transcript; use unrelated reference text as style evidence only.' : "Use the user's brief to choose relevant source moments, sequence them, and trim each shot."} ${originalBrief.slice(0, 6000)}. Reference media is guidance only and must never be placed on the timeline.`,
+            prompt: `Build an editable ${preserveInterviewRecording ? 'continuous interview/podcast edit' : 'montage'} from the uploaded ${videoOnly ? 'video clips only' : 'video and image assets'} as the first stage of this request. ${preserveInterviewRecording ? 'Treat the video files as parts of the same recording when they show the same interview. Keep each complete source file contiguous, in recording order, and preserve the original dialogue and source audio; do not interleave short snippets or reduce the interview to a highlight montage. Classify interview footage as main video, not overlays.' : hasStyleReference ? 'Use the analyzed reference edit map and the user brief to identify primary footage, overlays/cutaways, and matching source moments; map reference roles to uploaded assets, keep speaker audio present under overlays as the reference does, and sequence/trim in the reference’s broad rhythm. Captions must come from the source transcript; use unrelated reference text as style evidence only.' : "Use the user's brief to choose relevant source moments, sequence them, and trim each shot."} ${originalBrief.slice(0, 6000)}. Reference media is guidance only and must never be placed on the timeline.`,
         }, ...steps];
     }
 
@@ -293,9 +295,12 @@ export async function runAutopilot(request, opts = {}) {
             try { opts.onStep?.({ index: i, state: 'running', label: STEP_LABEL[step.key] || step.key }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
             let res = null;
             try {
-                res = await run(step.prompt, step.key === 'multicam'
-                    ? { commandParameters: { requireMultipleSpeakers: true } }
-                    : undefined);
+                const commandParameters = step.key === 'multicam'
+                    ? { requireMultipleSpeakers: true }
+                    : step.key === 'montage' && ['interview', 'podcast'].includes(styleId)
+                        ? { preserveSourceOrder: true }
+                        : undefined;
+                res = await run(step.prompt, commandParameters ? { commandParameters } : undefined);
             } catch (err) {
                 console.error('[StyleAutopilot] step failed:', step.key, err);
                 res = { success: false, message: err.message };

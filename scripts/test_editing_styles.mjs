@@ -105,9 +105,10 @@ await check('playbooks: cuts first, captions after them, levelling after cuts', 
     // reference-led creative pass. Reel Pro Finish owns its own scene planner.
     assert.deepEqual(keys('talking_head'), ['cleanup', 'captions', 'creative', 'motion']);
     assert.deepEqual(keys('vlog'), ['silences', 'enhance', 'captions', 'creative', 'motion']);
-    assert.deepEqual(keys('podcast'), ['cleanup', 'captions', 'motion']);
-    assert.deepEqual(keys('interview'), ['cleanup', 'captions', 'speaker_cards', 'motion']);
-    assert.deepEqual(keys('interview', 'edit it', { hasTranscript: true, singleAngleInterview: true }), ['cleanup', 'multicam', 'captions', 'speaker_cards', 'motion']);
+    // Interview and podcast camera work is speaker driven; no generic animation pass.
+    assert.deepEqual(keys('podcast'), ['cleanup', 'captions']);
+    assert.deepEqual(keys('interview'), ['cleanup', 'captions', 'speaker_cards']);
+    assert.deepEqual(keys('interview', 'edit it', { hasTranscript: true, hasVideoSource: true }), ['cleanup', 'multicam', 'captions', 'speaker_cards']);
     assert.deepEqual(keys('reel'), ['short', 'vertical', 'cleanup', 'finish']);
     assert.deepEqual(keys('reel', 'go', {}), ['transcript', 'short', 'vertical', 'cleanup', 'finish']);
     const referenceSteps = ES.buildAutopilotSteps('reel', 'I want to edit my video just like this reference video', { hasTranscript: true, hasStyleReference: true });

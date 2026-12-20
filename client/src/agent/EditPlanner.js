@@ -879,6 +879,7 @@ export class EditPlanner {
                 const targetDuration = Number(constraints.targetDuration) || (durationMatch ? Number(durationMatch[1]) : null);
                 const shotDuration = Number(constraints.shotDuration) || (shotMatch ? (Number(shotMatch[1]) + Number(shotMatch[2])) / 2 : null);
                 const speedFactor = Number(constraints.speedFactor) || (/\bslow[- ]motion\b/i.test(request) ? 0.75 : null);
+                const preserveSourceOrder = constraints.preserveSourceOrder === true;
                 const style = constraints.style || (/\bbeautiful\s+visuals?\b/i.test(request) ? 'cinematic' : undefined);
                 const assetIds = Array.isArray(constraints.assetIds)
                     ? [...new Set(constraints.assetIds.map(id => String(id || '').trim()).filter(Boolean))]
@@ -925,6 +926,7 @@ export class EditPlanner {
                         ...(request ? { selectionBrief: request } : {}),
                         ...(constraints.rebuildTimeline === true ? { rebuildTimeline: true } : {}),
                         ...(constraints.reorder === true ? { reorder: true } : {}),
+                        ...(preserveSourceOrder ? { preserveSourceOrder: true } : {}),
                         includeImages,
                         ...(Number(constraints.sourceDuration) > 0 ? { sourceDuration: Number(constraints.sourceDuration) } : {}),
                         ...(targetDuration ? { targetDuration } : {}),
