@@ -179,15 +179,16 @@ export default function AssetPanel({ onClose, initialTab = 'sfx' }) {
         setLutUploading(true);
         try {
             await audioEngineAPI.uploadLUT(file);
-            // Refresh so the new LUT appears in the grid straight away.
-            await searchLUTs(query || '');
+            // Show everything so the new LUT is in the grid whatever was typed.
+            setQuery('');
+            await searchLUTs('');
         } catch (err) {
             console.error('[AssetPanel] LUT upload failed:', err.message);
             setLutUploadError(err.message);
         } finally {
             setLutUploading(false);
         }
-    }, [searchLUTs, query]);
+    }, [searchLUTs]);
 
     const handleSearch = useCallback(e => {
         e.preventDefault();
@@ -554,6 +555,7 @@ export default function AssetPanel({ onClose, initialTab = 'sfx' }) {
                                 style={{ display: 'none' }}
                             />
                         </label>
+                        <div style={{ marginTop: 5, fontSize: 10, color: 'var(--fg-3)' }}>{t('assetPanel.lutPreviewNote')}</div>
                         {lutUploadError && (
                             <div style={{ marginTop: 5, fontSize: 10, color: '#ff8faa' }}>{lutUploadError}</div>
                         )}

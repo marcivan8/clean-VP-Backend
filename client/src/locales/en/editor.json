@@ -521,6 +521,7 @@
     "cutaway": "Cutaway",
     "addToMediaBin": "Add to Media Bin",
     "inMediaBin": "In Media Bin",
+    "lutPreviewNote": "Your own LUT shows in the exported video, not in the preview.",
     "lutImport": "Import .cube LUT",
     "lutUploading": "Uploading…",
     "brollSuggestions": "AI Suggestions",

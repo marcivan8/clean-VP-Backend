@@ -22,8 +22,8 @@
 const fs   = require('fs');
 const path = require('path');
 const os   = require('os');
-const { supabaseAdmin } = require('../../../config/database.js');
 const { lutService }    = require('./LUTService.js');
+const { canUseLut, downloadCube } = require('./userLuts.js');
 
 class LUTExportIntegration {
     /**
@@ -31,14 +31,15 @@ class LUTExportIntegration {
      *
      * @param {string}      lutId      — UUID of the LUT asset
      * @param {string|null} [tempDir]  — directory to store temp file (default: os.tmpdir())
+     * @param {string|null} [userId]   — whose export this is; a custom LUT needs its owner
      * @returns {Promise<string|null>} FFmpeg filter string, or null if unavailable
      */
-    async getLUTFilterForExport(lutId, tempDir = null) {
+    async getLUTFilterForExport(lutId, tempDir = null, userId = null) {
         if (!lutId) return null;
 
         try {
             const lut = await lutService.getLUTById(lutId);
-            if (!lut) {
+            if (!lut || !canUseLut(lut, userId)) {
                 console.warn(`[LUTExportIntegration] LUT ${lutId} not found`);
                 return null;
             }
@@ -112,10 +113,7 @@ class LUTExportIntegration {
         if (fs.existsSync(localPath)) return localPath;
 
         try {
-            // Try StorageService download (GCS in prod, local in dev)
-            const { StorageService } = require('../../../services/StorageService.js');
-            const storage = new StorageService();
-            await storage.downloadFile(gcsPath, localPath);
+            await downloadCube(gcsPath, localPath);
             return localPath;
         } catch (err) {
             console.error('[LUTExportIntegration._downloadLUT] download failed:', err.message);

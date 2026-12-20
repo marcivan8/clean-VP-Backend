@@ -21,20 +21,18 @@ const express  = require('express');
 const router   = express.Router();
 const multer   = require('multer');
 const path     = require('path');
-const { v4: uuidv4 } = require('uuid');
 
-const { authenticateUser }     = require('../../middleware/auth.js');
+const { authenticateUser, optionalAuth } = require('../../middleware/auth.js');
 const { lutService }           = require('../lut-engine/library/LUTService.js');
 const { recommendationEngine } = require('../audio-engine/recommendations/RecommendationEngine.js');
 const { QueryParser }          = require('../audio-engine/search/QueryParser.js');
 const { AssetType }            = require('../audio-engine/types.js');
-const { StorageService }       = require('../../services/StorageService.js');
-const { supabaseAdmin }        = require('../../config/database.js');
+const { canUseLut, createUserLut, listUserLuts } = require('../lut-engine/library/userLuts.js');
 
-// Multer: memory storage — file is uploaded to GCS, not written to disk
+// Multer: memory storage — the file is checked, then written to storage
 const upload = multer({
     storage: multer.memoryStorage(),
-    limits:  { fileSize: 5 * 1024 * 1024 }, // 5 MB max
+    limits:  { fileSize: 10 * 1024 * 1024 }, // a 65-point .cube is about 8 MB
     fileFilter: (_req, file, cb) => {
         const ext = path.extname(file.originalname).toLowerCase();
         if (ext === '.cube') return cb(null, true);
@@ -47,14 +45,15 @@ const upload = multer({
 const qp = new QueryParser();
 
 // ── GET /api/luts ─────────────────────────────────────────────────────────────
-router.get('/', async (req, res) => {
+router.get('/', optionalAuth, async (req, res) => {
     const limit         = Math.min(parseInt(req.query.limit, 10) || 20, 50);
     const cinematicOnly = req.query.cinematic === 'true';
     const category      = req.query.category || null;
 
     try {
         const luts = await lutService.listLUTs({ limit, cinematicOnly, category });
-        return res.json({ luts });
+        const own = category || cinematicOnly ? [] : await listUserLuts(req.user?.id);
+        return res.json({ luts: [...own, ...luts] });
     } catch (err) {
         console.error('[lutRoutes GET /] error:', err.message);
         return res.status(500).json({ error: err.message });
@@ -62,13 +61,13 @@ router.get('/', async (req, res) => {
 });
 
 // ── GET /api/luts/:id ─────────────────────────────────────────────────────────
-router.get('/:id', async (req, res) => {
+router.get('/:id', optionalAuth, async (req, res) => {
     const { id } = req.params;
     if (!id) return res.status(400).json({ error: 'id is required' });
 
     try {
         const lut = await lutService.getLUTById(id);
-        if (!lut) return res.status(404).json({ error: 'LUT not found' });
+        if (!lut || !canUseLut(lut, req.user?.id)) return res.status(404).json({ error: 'LUT not found' });
         return res.json({ lut });
     } catch (err) {
         console.error('[lutRoutes GET /:id] error:', err.message);
@@ -93,7 +92,7 @@ router.get('/:id/preview', async (req, res) => {
 });
 
 // ── POST /api/luts/search ─────────────────────────────────────────────────────
-router.post('/search', async (req, res) => {
+router.post('/search', optionalAuth, async (req, res) => {
     const { query, warmthMin, warmthMax, contrastMin, contrastMax, saturationMin, saturationMax, cinematicOnly, limit } = req.body || {};
 
     try {
@@ -115,7 +114,8 @@ router.post('/search', async (req, res) => {
         }
 
         const luts = await lutService.searchLUTs(profileQuery, Math.min(parseInt(limit, 10) || 10, 30));
-        return res.json({ luts });
+        const own = cinematicOnly ? [] : await listUserLuts(req.user?.id, query);
+        return res.json({ luts: [...own, ...luts] });
     } catch (err) {
         console.error('[lutRoutes POST /search] error:', err.message);
         return res.status(500).json({ error: err.message });
@@ -123,69 +123,29 @@ router.post('/search', async (req, res) => {
 });
 
 // ── POST /api/luts/upload ─────────────────────────────────────────────────────
-// Upload a custom .cube LUT file scoped to the authenticated user.
-//
-// Storage path: luts/{userId}/custom/{assetId}.cube
-// The userId prefix is the isolation boundary — signed URL generation in
-// StorageService always includes this prefix, so no user can craft a URL
-// for another user's custom LUT.
-//
-// Returns { assetId, gcsPath, cssFilterPreview }
-// Note: cssFilterPreview will be 'none' — the user should apply the LUT and
-// preview via the export pipeline, or provide a manual CSS string.
-router.post('/upload', authenticateUser, upload.single('lut'), async (req, res) => {
+// Upload a custom 3D .cube LUT, private to the signed-in user (see userLuts.js).
+// It applies in the exported video; the editor preview has no CSS equivalent.
+const receiveCube = (req, res, next) => upload.single('lut')(req, res, err => {
+    if (!err) return next();
+    const message = err.code === 'LIMIT_FILE_SIZE' ? 'The .cube file is larger than 10 MB' : err.message;
+    return res.status(400).json({ error: message });
+});
+
+router.post('/upload', authenticateUser, receiveCube, async (req, res) => {
     if (!req.file) {
         return res.status(400).json({ error: 'A .cube file is required (field name: lut)' });
     }
 
-    const userId    = req.user.id;
-    const assetId   = uuidv4();
-    const displayName = req.body.name || path.basename(req.file.originalname, '.cube');
-
-    // SECURITY: path is always userId-scoped — no cross-user access possible
-    const gcsPath = `luts/${userId}/custom/${assetId}.cube`;
-
     try {
-        const storage = new StorageService();
-
-        // Write buffer to temp file then upload (StorageService expects a file path or buffer)
-        const publicUrl = await storage.uploadBuffer(req.file.buffer, gcsPath, 'application/octet-stream');
-
-        // Insert into assets table so it appears in the LUT library for this user
-        const { data: asset, error: insertError } = await supabaseAdmin
-            .from('assets')
-            .insert({
-                id:                 assetId,
-                type:               AssetType.LUT,
-                display_name:       displayName,
-                is_active:          true,
-                is_user_uploaded:   true,
-                uploaded_by:        userId,
-                asset_url:          publicUrl || gcsPath,
-                gcs_path:           gcsPath,
-                css_filter_preview: 'none', // custom LUTs don't have a pre-computed CSS preview
-                source:             'user_upload',
-                use_count:          0,
-            })
-            .select()
-            .single();
-
-        if (insertError) {
-            console.error('[lutRoutes POST /upload] DB insert error:', insertError.message);
-            return res.status(500).json({ error: insertError.message });
-        }
-
-        return res.status(201).json({
-            assetId,
-            gcsPath,
-            displayName,
-            cssFilterPreview: 'none',
-            asset,
+        const created = await createUserLut({
+            userId:      req.user.id,
+            buffer:      req.file.buffer,
+            displayName: req.body.name || path.basename(req.file.originalname, path.extname(req.file.originalname)),
         });
-
+        return res.status(201).json({ ...created, cssFilterPreview: 'none' });
     } catch (err) {
         console.error('[lutRoutes POST /upload] error:', err.message);
-        return res.status(500).json({ error: err.message });
+        return res.status(err.status || 500).json({ error: err.status ? err.message : 'LUT upload failed' });
     }
 });
 

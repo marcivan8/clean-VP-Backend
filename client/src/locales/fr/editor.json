@@ -521,6 +521,7 @@
     "cutaway": "Incrustation",
     "addToMediaBin": "Ajouter au chutier",
     "inMediaBin": "Dans le chutier",
+    "lutPreviewNote": "Votre propre LUT apparaît dans la vidéo exportée, pas dans l’aperçu.",
     "lutImport": "Importer un LUT .cube",
     "lutUploading": "Envoi en cours…",
     "brollSuggestions": "Suggestions IA",

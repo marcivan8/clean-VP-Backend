@@ -273,6 +273,7 @@ router.delete('/account', authenticateUser, async (req, res) => {
       const { error } = await supabaseAdmin.from(table).delete().eq('user_id', userId);
       if (error) console.warn(`[auth] ${table} cleanup skipped: ${error.message}`);
     }
+    await require('../server/lut-engine/library/userLuts').deleteUserLutRows(userId);
     await supabaseAdmin.from('profiles').delete().eq('id', userId);
 
     // 3. Delete from Supabase Auth last (invalidates the token used for this request)

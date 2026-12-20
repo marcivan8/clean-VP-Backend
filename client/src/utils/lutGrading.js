@@ -22,9 +22,13 @@
 
 /**
  * @param {object} lut — { id, highlights, shadows, contrast, saturation, warmth, name, display_name }
- * @returns {object} grading — { brightness, contrast, saturate, hueRotate, _lutId, _lutName }
+ * @returns {object|null} grading — { brightness, contrast, saturate, hueRotate, _lutId, _lutName }
+ *
+ * null for an uploaded .cube: its look lives in the file. A neutral grade
+ * tagged with its id would make export skip the file for that clip.
  */
 export function lutToGrading(lut) {
+    if (lut?.gcs_path) return null;
     const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
     return {
         // Shadows/highlights nudge overall brightness — a coarse stand-in

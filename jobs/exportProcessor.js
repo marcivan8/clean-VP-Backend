@@ -3626,7 +3626,7 @@ module.exports = async function processExportJob(job) {
     if (projectLUTId) {
         try {
             const { lutExportIntegration } = require('../server/lut-engine/library/LUTExportIntegration.js');
-            lutFilter = await lutExportIntegration.getLUTFilterForExport(projectLUTId, tmpDir);
+            lutFilter = await lutExportIntegration.getLUTFilterForExport(projectLUTId, tmpDir, userId);
             console.log(lutFilter
                 ? `🎨 [ExportJob ${job.id}] LUT ${projectLUTId} applied: ${lutFilter}`
                 : `🎨 [ExportJob ${job.id}] LUT ${projectLUTId} could not be resolved — exporting ungraded`);
@@ -3647,7 +3647,7 @@ module.exports = async function processExportJob(job) {
         try {
             const { lutExportIntegration } = require('../server/lut-engine/library/LUTExportIntegration.js');
             for (const lutId of clipLutIds) {
-                const filter = await lutExportIntegration.getLUTFilterForExport(lutId, tmpDir);
+                const filter = await lutExportIntegration.getLUTFilterForExport(lutId, tmpDir, userId);
                 if (filter) clipLutFilters.set(lutId, filter);
             }
         } catch (lutErr) {
