@@ -4,7 +4,7 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const { authenticateUser } = require('../middleware/auth.js');
-const { StorageService } = require('../services/StorageService.js');
+const StorageService = require('../services/StorageService.js');
 const storageConfig = require('../config/storage.js');
 const { supabaseAdmin } = require('../config/database.js');
 

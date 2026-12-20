@@ -2,6 +2,7 @@
 // node scripts/test_chat_composer.mjs
 import assert from 'assert/strict';
 import fs from 'fs';
+import { createRequire } from 'node:module';
 
 const log = console.log;
 let failures = 0;
@@ -9,6 +10,7 @@ const check = async (name, fn) => {
     try { await fn(); log(`  ok  ${name}`); } catch (e) { failures++; log(`  FAIL ${name}: ${e.message}`); }
 };
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
+const require = createRequire(import.meta.url);
 
 const T = await import('../client/src/components/Assistant/composerTools.js');
 const D = await import('../client/src/components/Assistant/assistantDocuments.js');
@@ -129,6 +131,10 @@ await check('chat references use isolated storage and are never treated as edita
     const cc = read('../client/src/components/Assistant/ChatComposer.jsx');
     const layout = read('../client/src/layouts/IDELayout.jsx');
     const uploadRoute = read('../routes/mediaAssetRoutes.js');
+    process.env.SUPABASE_URL ||= 'http://127.0.0.1:54321';
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||= 'test-service-role-key';
+    process.env.SUPABASE_ANON_KEY ||= 'test-anon-key';
+    const storageService = require('../services/StorageService.js');
     const proxyService = read('../client/src/services/proxyService.js');
     const engine = read('../client/src/agent/MediaExecutionEngine.js');
     const timelineStore = read('../client/src/store/useTimelineStore.js');
@@ -151,6 +157,9 @@ await check('chat references use isolated storage and are never treated as edita
     assert.match(timelineStore, /Ignored attempt to set an assistant reference as the editable source/);
     assert.match(timelineStore, /editableUploadPath\(projectData\.uploadedFilePath, updates\.assets\)/);
     assert.match(uploadRoute, /router\.post\('\/image', authenticateUser, upload\.single\('image'\)/);
+    assert.equal(typeof storageService.uploadVideo, 'function', 'StorageService exports the uploadVideo static method');
+    assert.match(uploadRoute, /const StorageService = require\('\.\.\/services\/StorageService\.js'\)/, 'the image route must import the class using its default CommonJS export');
+    assert.doesNotMatch(uploadRoute, /const \{ StorageService \} = require\('\.\.\/services\/StorageService\.js'\)/, 'a named import would make the uploader undefined');
     assert.match(uploadRoute, /fileSize: 20 \* 1024 \* 1024/);
     assert.match(server, /app\.use\('\/api\/assets', uploadLimiter, require\('\.\/routes\/mediaAssetRoutes'\)\)/);
     const prompt = D.withAssistantMedia('edit it', [{ id: 'asset-1', name: 'rush.mp4', type: 'video' }]);
