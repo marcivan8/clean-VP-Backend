@@ -78,6 +78,10 @@ import { getReferenceStyleProfile } from './referenceStyleService.js';
 import { packSegments } from './segmentPacking.js';
 import { splitClipAtSpeakerSegments } from './virtualMulticamTimeline.js';
 import { quotaReason } from '../lib/quotaReason.js';
+// The Auto montage path is a core edit operation. Keep its executor on a
+// static ESM import so it cannot receive an empty namespace from a stale or
+// partially resolved lazy chunk while the Auto workflow is running.
+import { VideoEditorTools } from './VideoEditorTools.js';
 
 // See _deriveAudioPeaksForClip below.
 const DERIVED_PEAK_DB_FLOOR = -8;
@@ -4059,20 +4063,6 @@ export class MediaExecutionEngine {
             case 'locateVisualTargets':
             case 'applyTargetRanges':
             case 'longFormEdit': {
-                let VideoEditorTools;
-                try {
-                    const module = await import('./VideoEditorTools.js');
-                    VideoEditorTools = module.VideoEditorTools;
-                } catch (err) {
-                    // Auto-recover if the server deployed a new version and this chunk's hash changed
-                    if (err.message && (err.message.includes('fetch dynamically imported module') || err.message.includes('MIME type'))) {
-                        console.warn('[MediaExecutionEngine] New app deployment detected. Reloading page to fetch the latest chunks...');
-                        useTimelineStore.getState().saveProject(); // save current state before reload
-                        window.location.reload();
-                        return { action: command.action, success: false, message: 'App updated. Reloading...', skipped: true };
-                    }
-                    throw err;
-                }
                 const tools = new VideoEditorTools();
                 const toolName = action
                     .replace(/([A-Z])/g, m => `_${m.toLowerCase()}`)
