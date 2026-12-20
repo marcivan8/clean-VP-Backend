@@ -142,7 +142,7 @@ section('3 · buildChapterMarkerPayloads — the previously-dead CHAPTER_START p
     const sections = [
         { start: 0,  end: 45,  topic: 'Introduction', type: 'intro' },
         { start: 45, end: 120, type: 'main' },                          // no topic — falls back to type
-        { start: 120, end: 120 },                                       // no topic, no type, zero-length
+        { start: 120, end: 130 },                                       // no topic, no type
     ];
     const payloads = buildChapterMarkerPayloads(sections);
 
@@ -153,11 +153,15 @@ section('3 · buildChapterMarkerPayloads — the previously-dead CHAPTER_START p
     check('a body section without a topic is "Chapter N"', payloads[1].label === 'Chapter 1');
     check('chapter numbers count chapters only, not the intro', payloads[2].label === 'Chapter 2');
     check('offset is always 0 — a marker has no source media to offset into', payloads.every(p => p.offset === 0));
-    check('zero-length section duration is floored to 0.1s', payloads[2].duration === 0.1);
+    check('a section shorter than 3s is dropped, not floored', buildChapterMarkerPayloads([{ start: 0, end: 20 }, { start: 20, end: 20 }]).length === 1);
+    check('chapters are continuous: each runs to the next start, the last to the end',
+        payloads[0].start === 0 && payloads[0].duration === 45 && payloads[1].duration === 75 && payloads[2].duration === 10);
+    check('chapters carry their own number', payloads[1].chapterNumber === 1 && payloads[2].chapterNumber === 2 && payloads[0].chapterNumber === null);
     check('ids are unique across the batch', new Set(payloads.map(p => p.id)).size === 3);
     check('name matches the label', payloads.every(p => p.name === p.label));
     check('a chapter topic is kept in its label',
-        buildChapterMarkerPayloads([{ start: 0, end: 10, topic: 'Pricing', type: 'main' }])[0].label === 'Chapter 1 — Pricing');
+        buildChapterMarkerPayloads([{ start: 0, end: 10, topic: 'Pricing', type: 'main' }])[0].label === 'Chapter 1 — Pricing',
+        'a lone section is a chapter, not an intro');
 }
 
 section('4 · Static wiring — findHook, identifyQuotableMoments, analyzeStructure actually call the helpers');
@@ -177,7 +181,7 @@ section('4 · Static wiring — findHook, identifyQuotableMoments, analyzeStruct
         /clipId:\s*highlightClipId/.test(vetSrcRaw));
 
     check('analyzeStructure reads result.structure?.sections before building its outline',
-        /const sections = result\.structure\?\.sections \|\| \[\];\s*const segmentCount[\s\S]{0,600}buildChapterMarkerPayloads\(sections\)/.test(vetSrcRaw));
+        /const sections = result\.structure\?\.sections \|\| \[\];\s*const segmentCount[\s\S]{0,600}buildChapterMarkerPayloads\(sections[,)]/.test(vetSrcRaw));
     check('analyzeStructure places markers through refreshChapterMarkersFromStory',
         /await this\.refreshChapterMarkersFromStory\(/.test(vetSrcRaw));
     check('the refresh creates a "Chapters" video track and adds each marker as a clip',

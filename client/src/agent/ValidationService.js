@@ -769,11 +769,17 @@ export class ValidationService {
         const warnings = [];
 
         for (const track of state.tracks || []) {
-            if (!track.clips || track.clips.length === 0) continue;
+            // Chapter bands are marker metadata stored on a legacy video
+            // track. They do not consume footage time and must not participate
+            // in overlap, gap, or duration validation for playable clips.
+            const playableClips = (track.clips || []).filter(clip =>
+                clip?.isChapter !== true && clip?.type !== 'marker'
+            );
+            if (playableClips.length === 0) continue;
             // Caption, text, audio, and SFX tracks are non-exclusive / non-contiguous by design — skip overlap checks
             if (track.type === 'caption' || track.type === 'text' || track.type === 'audio' || track.isSFX || /sfx/i.test(track.id || track.name || '')) continue;
 
-            const clips = [...track.clips].sort((a, b) => a.start - b.start);
+            const clips = [...playableClips].sort((a, b) => a.start - b.start);
             let lastEnd = 0;
 
             for (let i = 0; i < clips.length; i++) {

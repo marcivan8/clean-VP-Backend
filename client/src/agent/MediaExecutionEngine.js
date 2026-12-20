@@ -602,7 +602,7 @@ export class MediaExecutionEngine {
                         }
                         for (const r of renames || []) {
                             useTimelineStore.getState().updateClip(r.trackId, r.clipId,
-                                { label: r.label, name: r.label }, { skipHistory: true });
+                                { label: r.label, name: r.label, chapterNumber: r.chapterNumber }, { skipHistory: true });
                         }
                     } catch (error) {
                         console.warn('[MediaExecutionEngine] Chapter marker reposition failed:', error.message);

@@ -407,6 +407,9 @@ export class ContextGenerator {
                 .map(clip => ({
                     title: clip.label || clip.name || 'Chapter',
                     role: clip.chapterRole || clip.sectionType || 'chapter',
+                    chapterNumber: Number.isFinite(Number(clip.chapterNumber)) ? Number(clip.chapterNumber) : null,
+                    sectionType: clip.sectionType || null,
+                    summary: clip.sectionSummary || null,
                     start: Number(clip.start) || 0,
                     end: (Number(clip.start) || 0) + (Number(clip.duration) || 0),
                 })))

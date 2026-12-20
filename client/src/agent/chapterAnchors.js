@@ -92,7 +92,9 @@ export function planChapterRemap(tracks) {
         chapterNumber++;
         const oldLabel = String(marker.clip.label || marker.clip.name || '');
         const nextLabel = oldLabel.replace(/^Chapter\s+\d+\b/i, `Chapter ${chapterNumber}`);
-        if (nextLabel !== oldLabel) renames.push({ trackId: marker.trackId, clipId: marker.clip.id, label: nextLabel });
+        if (nextLabel !== oldLabel || Number(marker.clip.chapterNumber) !== chapterNumber) {
+            renames.push({ trackId: marker.trackId, clipId: marker.clip.id, label: nextLabel, chapterNumber });
+        }
     }
     return { moves, drops, renames };
 }

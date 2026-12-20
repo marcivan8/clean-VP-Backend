@@ -34,7 +34,7 @@ assert.deepEqual(planChapterRemap(timeline([clip('x', 0, 5, 0)], [{ id: 'h', typ
 assert.deepEqual(planChapterRemap(timeline([], markers)), { moves: [], drops: [], renames: [] });
 
 // A dropped chapter renumbers the ones after it.
-const numbered = markers.map((m, i) => ({ ...m, chapterRole: 'chapter', label: `Chapter ${i + 1} — t${i + 1}` }));
+const numbered = markers.map((m, i) => ({ ...m, chapterRole: 'chapter', chapterNumber: i + 1, label: `Chapter ${i + 1} — t${i + 1}` }));
 plan = planChapterRemap(timeline([clip('x', 0, 20, 0), clip('y', 20, 20, 40)], numbered));
 assert.deepEqual(plan.renames.map(r => [r.clipId, r.label]), [['m3', 'Chapter 2 — t3']]);
 

@@ -798,21 +798,63 @@ export function buildHighlightClipPayload(baseClip, segStart, segEnd, name) {
  * @param {Array<{start:number,end:number,topic?:string,type?:string}>} sections
  * @returns {Array<Object>} one clip payload per section
  */
-export function buildChapterMarkerPayloads(sections) {
+function chapterRoleForSection(section, index, sectionCount, startsAtBeginning, endsAtTimelineEnd) {
+    const type = String(section?.type || section?.role || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const topic = String(section?.topic || section?.title || section?.label || '').trim().toLowerCase();
+    const descriptor = `${type} ${topic} ${String(section?.summary || section?.description || '').toLowerCase()}`;
+    if (/^(?:hook|intro|introduction|opening|cold_open|setup|context)$/.test(type)
+        || /\b(?:intro(?:duction)?|opening question|cold open|welcome|background context)\b/.test(descriptor)
+        || (index === 0 && sectionCount > 1 && startsAtBeginning && /^(?:section|main|body|value)?$/.test(type))) return 'intro';
+    if (/^(?:outro|closing|ending|wrap_up|sign_off)$/.test(type)
+        || /\b(?:outro|closing remarks|wrap[ -]?up|sign[ -]?off|thanks for watching)\b/.test(descriptor)) return 'outro';
+    if (/^(?:conclusion|summary|takeaway|cta|call_to_action)$/.test(type)
+        || /\b(?:conclusion|key takeaways|final thoughts|to summarize|call to action)\b/.test(descriptor)) return 'conclusion';
+    // Generic final sections are conclusions only when their text signals a
+    // recap. Otherwise they stay chapters so we do not invent an outro.
+    if (index === sectionCount - 1 && endsAtTimelineEnd
+        && /\b(?:summary|takeaway|conclusion|final thoughts)\b/.test(descriptor)) return 'conclusion';
+    return 'chapter';
+}
+
+export function buildChapterMarkerPayloads(sections, timelineDuration = null) {
     if (!Array.isArray(sections)) return [];
+    const requestedDuration = Number(timelineDuration);
+    const inferredDuration = sections.reduce((max, section) => Math.max(max, Number(section?.end) || 0), 0);
+    const durationLimit = Number.isFinite(requestedDuration) && requestedDuration > 0
+        ? requestedDuration
+        : inferredDuration;
+    const orderedSections = sections.map((section, sourceIndex) => {
+        const rawStart = Number(section?.start);
+        const rawEnd = Number(section?.end);
+        if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd) || rawEnd - rawStart < 3) return null;
+        const start = Math.max(0, Math.min(durationLimit || rawEnd, rawStart));
+        const end = Math.max(start, Math.min(durationLimit || rawEnd, rawEnd));
+        if (end - start < 3) return null;
+        return { section, sourceIndex, start, end };
+    }).filter(Boolean).sort((a, b) => a.start - b.start || a.sourceIndex - b.sourceIndex);
+
     let chapterNumber = 0;
-    return sections.map((section, i) => {
-        const start = section?.start ?? 0;
-        const end = section?.end ?? start;
+    return orderedSections.map(({ section, start: rawStart, end: rawEnd }, i) => {
+        // Story analysis can leave uncovered gaps between sections or stop
+        // before the end of the edited sequence. The chapter bands are a
+        // continuous structure, so each section owns the interval up to the
+        // next chapter and the final one runs to the timeline end.
+        const start = i === 0 ? 0 : rawStart;
+        const nextStart = orderedSections[i + 1]?.start;
+        const end = Number.isFinite(nextStart)
+            ? Math.max(start, nextStart)
+            : Math.max(rawEnd, durationLimit || rawEnd);
         const duration = Math.max(0.1, end - start);
+        if (duration < 0.1) return null;
         const sectionType = String(section?.type || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
-        const topic = String(section?.topic || '').trim().slice(0, 100);
-        const topicType = topic.toLowerCase().replace(/[^a-z0-9_-]/g, '');
-        const roleType = !sectionType || /^(section|main|body|value|chapter)$/.test(sectionType) ? topicType : sectionType;
-        const role = /^(hook|intro|introduction)$/.test(roleType) ? 'intro'
-            : /^(outro|closing|ending)$/.test(roleType) ? 'outro'
-                : /^(conclusion|summary|takeaway)$/.test(roleType) ? 'conclusion'
-                    : 'chapter';
+        const topic = String(section?.topic || section?.title || section?.label || '').trim().slice(0, 100);
+        const role = chapterRoleForSection(
+            section,
+            i,
+            orderedSections.length,
+            start <= 2,
+            end >= (durationLimit || end) - 2,
+        );
         if (role === 'chapter') chapterNumber += 1;
         const label = role === 'intro' ? (topic && !/^intro(?:duction)?$/i.test(topic) ? `Intro — ${topic}` : 'Intro')
             : role === 'outro' ? (topic && !/^(outro|closing|ending)$/i.test(topic) ? `Outro — ${topic}` : 'Outro')
@@ -825,6 +867,9 @@ export function buildChapterMarkerPayloads(sections) {
             isChapter: true,
             chapterRole: role,
             sectionType: sectionType || role,
+            chapterNumber: role === 'chapter' ? chapterNumber : null,
+            sectionIndex: i,
+            sectionSummary: String(section?.summary || section?.description || '').trim().slice(0, 240) || null,
             markerColor,
             chapterSource: 'story-intelligence',
             start,
@@ -833,7 +878,7 @@ export function buildChapterMarkerPayloads(sections) {
             label,
             name: label,
         };
-    });
+    }).filter(Boolean);
 }
 
 /**
@@ -2463,7 +2508,7 @@ export class VideoEditorTools {
             const value = Math.max(0, Math.floor(Number(seconds) || 0));
             return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
         };
-        const outline = (chaptersCreated > 0 ? buildChapterMarkerPayloads(sections) : [])
+        const outline = (chaptersCreated > 0 ? buildChapterMarkerPayloads(sections, Number(this.store.duration) || null) : [])
             .filter(section => Number.isFinite(Number(section.start)) && Number(section.duration) > 0)
             .map(section => `• ${section.label} (${formatTime(section.start)}–${formatTime(section.start + section.duration)})`);
         const message = chaptersCreated > 0
@@ -2538,7 +2583,7 @@ export class VideoEditorTools {
             }
             const trackId = track?.id;
             if (!trackId) return { success: false, skipped: true, chaptersCreated: 0, message: 'Could not create a Chapters track.' };
-            const payloads = buildChapterMarkerPayloads(sections);
+            const payloads = buildChapterMarkerPayloads(sections, duration);
             // Remember which source moment each marker points at, so later
             // edits reposition it without asking the model again.
             const tracksNow = this.store.tracks;
@@ -4257,10 +4302,19 @@ export class VideoEditorTools {
     /** Build a visual montage from uploaded media when no narration is needed. */
     createVideoFromAssets(args = {}) {
         const initial = useTimelineStore.getState();
-        const allVisualTrackClips = (initial.tracks || []).filter(track => track.type === 'video')
+        const isChapterMarker = clip => clip?.isChapter === true || clip?.type === 'marker';
+        const isChapterTrack = track => /chapters?/i.test(String(track?.name || ''))
+            || ((track?.clips || []).length > 0 && (track.clips || []).every(isChapterMarker));
+        // Chapter bands are stored as marker clips on a legacy video track,
+        // but they are timeline metadata rather than footage. Never treat
+        // that track as the source sequence or as already placed bin media.
+        const allVisualTrackClips = (initial.tracks || []).filter(track => track.type === 'video' && !isChapterTrack(track))
             .flatMap(track => (track.clips || []).map(clip => ({ track, clip })))
             .filter(({ clip }) => ['video', 'image'].includes(clip.type))
             .sort((a, b) => (Number(a.clip.start) || 0) - (Number(b.clip.start) || 0));
+        const chapterTrackAssetIds = new Set((initial.tracks || []).filter(isChapterTrack)
+            .flatMap(track => (track.clips || []).filter(clip => ['video', 'image'].includes(clip.type))
+                .map(clip => String(clip.assetId || clip.sourceAssetId || '')).filter(Boolean)));
         const uploadedVisuals = (initial.assets || []).filter(asset =>
             ['video', 'image'].includes(String(asset.type || '').toLowerCase())
             && !asset.provider && !asset.isStock && !asset.stockProvider
@@ -4328,7 +4382,8 @@ export class VideoEditorTools {
         const rebuildTimeline = args.rebuildTimeline === true;
         let assetsToPlace = rebuildTimeline
             ? [...baseAssets]
-            : baseAssets.filter(asset => !allVisualTrackClips.some(({ clip }) => String(clip.assetId || '') === String(asset.id)));
+            : baseAssets.filter(asset => !allVisualTrackClips.some(({ clip }) => String(clip.assetId || '') === String(asset.id))
+                && !chapterTrackAssetIds.has(String(asset.id)));
         const targetDuration = Number(args.targetDuration);
         const hasRequestedSourceSegments = Array.isArray(args.sourceSegments) && args.sourceSegments.length > 0;
         const requestedSpeedFactor = Number(args.speedFactor);
@@ -4509,6 +4564,21 @@ export class VideoEditorTools {
         let overlayTrackId = null;
         initial.beginHistoryGroup();
         try {
+            // Earlier Auto runs could select the first video track even when
+            // that track was the dedicated Chapters lane. Repair that legacy
+            // placement in the same undo group before adding new footage.
+            let current = useTimelineStore.getState();
+            const chapterStrays = (current.tracks || []).filter(track => track.type === 'video' && isChapterTrack(track))
+                .flatMap(track => (track.clips || [])
+                    .filter(clip => ['video', 'image'].includes(clip.type))
+                    .map(clip => ({ trackId: track.id, clip })));
+            if (chapterStrays.length) {
+                let destination = (current.tracks || []).find(track => track.type === 'video' && !isChapterTrack(track));
+                const destinationId = destination?.id || current.addTrack('video', { skipHistory: true });
+                for (const { trackId, clip } of chapterStrays) {
+                    useTimelineStore.getState().moveClipToTrack(trackId, clip.id, destinationId);
+                }
+            }
             if (rebuildTimeline) {
                 const rebuildIds = new Set(baseAssets.map(asset => String(asset.id)));
                 const current = useTimelineStore.getState();
@@ -4522,7 +4592,7 @@ export class VideoEditorTools {
             }
             if (assetsToPlace.length) {
                 let state = useTimelineStore.getState();
-                let track = state.tracks.find(item => item.type === 'video');
+                let track = state.tracks.find(item => item.type === 'video' && !isChapterTrack(item));
                 const trackId = track?.id || state.addTrack('video', { skipHistory: true });
                 const currentTrack = useTimelineStore.getState().tracks.find(item => item.id === trackId);
                 let cursor = (currentTrack?.clips || []).reduce((end, clip) => {
