@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { backgroundVisualRequest } from '../client/src/agent/backgroundVisualIntent.js';
-import { designPlanBlocked, designUpgradePrompt, inspectBackgroundVisual, renderBackgroundVisualSvg } from '../client/src/agent/backgroundVisualDesign.js';
+import { designPlanBlocked, designTrialNotice, designUpgradePrompt, inspectBackgroundVisual, renderBackgroundVisualSvg } from '../client/src/agent/backgroundVisualDesign.js';
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -73,6 +73,14 @@ assert.equal(designPlanBlocked({ plan: 'free', trialActive: true }), false, 'the
 assert.equal(designPlanBlocked(null), false, 'a failed plan lookup never locks a Pro user out');
 assert.equal(designUpgradePrompt(false).feature, 'designStudio');
 assert.equal(designUpgradePrompt(true).upgradeRequired, 'pro');
-assert.ok(builder.indexOf('designPlanBlocked(await') < builder.indexOf('await captureSourceFrameCandidates('), 'the plan is checked before any capture or upload');
+assert.ok(builder.indexOf('designPlanBlocked(access)') < builder.indexOf('await captureSourceFrameCandidates('), 'the plan is checked before any capture or upload');
+
+assert.match(designTrialNotice({ french: false, useVideo: true, limit: 100 }), /up to 5 of your trial’s 100 AI operations/);
+assert.match(designTrialNotice({ french: true, useVideo: false, limit: 100 }), /jusqu’à 4 des 100/);
+assert.match(builder, /access\?\.plan === 'free' && access\.trialActive[\s\S]*?designTrialNotice/, 'only trial accounts get the usage note');
+for (const lang of ['en', 'fr']) {
+    const pricing = JSON.parse(source(`../client/src/locales/${lang}/landing.json`)).pricing;
+    assert.match(pricing.plans.free.features.join(' '), /Design Studio/, `${lang}: the trial line includes Design Studio`);
+}
 
 console.log('✓ background visual intent, safety, rendering, QA and chat handoff are wired');

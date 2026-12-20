@@ -7,10 +7,11 @@ import { captureSourceFrameCandidates } from '../design-studio/sourceFrameCaptur
 import { buildVideoUrls } from '../utils/captureProjectThumbnail.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { createDesignProject } from '../lib/designProjects.js';
-import { designPlanBlocked, designUpgradePrompt, inspectBackgroundVisual, renderBackgroundVisualSvg } from './backgroundVisualDesign.js';
+import { designPlanBlocked, designTrialNotice, designUpgradePrompt, inspectBackgroundVisual, renderBackgroundVisualSvg } from './backgroundVisualDesign.js';
 import { EventBus, EVENT_TYPES } from './EventBus.js';
 import { getPlanAccessOrNull } from '../hooks/useUserPlan.js';
 import { isFrenchUi } from '../utils/uiLanguage.js';
+import { AI_OPS_LIMITS } from '../lib/planLimits.js';
 
 async function uploadImage(blob, filename) {
     const body = new FormData();
@@ -84,7 +85,12 @@ export async function createBackgroundVisual(request) {
     const { prompt, ...format } = request;
     try {
         // Before any frame capture, upload or AI call.
-        if (designPlanBlocked(await getPlanAccessOrNull())) return refuseForPlan();
+        const access = await getPlanAccessOrNull();
+        if (designPlanBlocked(access)) return refuseForPlan();
+        // The trial runs on Creator's operations cap (R188), so say what this costs.
+        if (access?.plan === 'free' && access.trialActive) {
+            ai.addLog({ id: `design-usage-${Date.now()}`, type: 'info', message: designTrialNotice({ french: isFrenchUi(), useVideo: request.useVideo, limit: AI_OPS_LIMITS.creator }), timestamp: new Date().toLocaleTimeString() });
+        }
 
         let selected = null;
         let media = [];

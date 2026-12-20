@@ -173,7 +173,7 @@
   "pricing": {
     "eyebrow": "Simple pricing",
     "headline": "One tool. Three speeds.",
-    "subtitle": "New accounts get 7 days of editing styles and Auto, with up to 100 AI operations a month. Afterward, the Free plan includes 3 AI operations a month.",
+    "subtitle": "New accounts get 7 days of editing styles, Auto and Design Studio, with up to 100 AI operations a month. Afterward, the Free plan includes 3 AI operations a month.",
     "plans": {
       "free": {
         "tagline": "Edit your first project. Feel what conversational editing is.",
@@ -182,7 +182,7 @@
           "2 active projects",
           "Videos up to 20 minutes",
           "7 day storage",
-          "7-day trial of all editing styles and Auto for new accounts",
+          "7-day trial of all editing styles, Auto and Design Studio for new accounts",
           "3 AI operations / month after the trial",
           "Silence removal & trim, unlimited",
           "MP4 export, no watermark"
@@ -191,7 +191,7 @@
           "Editing styles & Auto mode after the trial",
           "Shorts & Stock panels",
           "Transcript intelligence",
-          "Design Studio and social publishing"
+          "Design Studio after the trial, and social publishing"
         ]
       },
       "creator": {
@@ -422,7 +422,7 @@
     },
     "midCta": {
       "title": "Your next edit could already be done.",
-      "body": "New accounts get 7 days to try every editing style and Auto, with up to 100 AI operations per month. No card. After the trial, Free includes 3 AI operations a month."
+      "body": "New accounts get 7 days to try every editing style, Auto and Design Studio, with up to 100 AI operations per month. No card. After the trial, Free includes 3 AI operations a month."
     },
     "craft": {
       "title": "One creative workspace, from story to delivery.",
@@ -488,8 +488,8 @@
         "a": "On EU infrastructure. Storage runs for seven days on the free plan, thirty on Creator, and for as long as you subscribe on Pro."
       },
       "q6": {
-        "q": "What happens after the 7-day editing trial?",
-        "a": "For new accounts starting Dec 5, editing styles and Auto are available for 7 days with up to 100 AI operations per month and no card. Afterward, the Free plan keeps manual editing, projects and export, plus 3 AI operations a month."
+        "q": "What happens after the 7-day trial?",
+        "a": "For new accounts starting Dec 5, editing styles, Auto and Design Studio are available for 7 days with up to 100 AI operations per month and no card. Afterward, the Free plan keeps manual editing, projects and export, plus 3 AI operations a month."
       }
     },
     "finalCta": {
