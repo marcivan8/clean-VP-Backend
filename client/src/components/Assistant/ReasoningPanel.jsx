@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Sparkles, Brain, Check, X, Activity, Loader2, Shield, Type, Undo2, ArrowRight } from 'lucide-react';
 import useAIStore from '../../store/useAIStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -244,10 +245,19 @@ const DesignResultCard = ({ log }) => {
     const [busy, setBusy] = useState(false);
     const [choice, setChoice] = useState('');
     const [error, setError] = useState('');
+    const [previewOpen, setPreviewOpen] = useState(false);
     const [projects, setProjects] = useState([]);
     const [selectedProjectId, setSelectedProjectId] = useState(projectId || '');
     const previewUrl = log.data?.designPreviewUrl;
     const designProjectId = log.data?.designProjectId;
+    useEffect(() => {
+        if (!previewOpen) return undefined;
+        const closeOnEscape = event => {
+            if (event.key === 'Escape') setPreviewOpen(false);
+        };
+        window.addEventListener('keydown', closeOnEscape);
+        return () => window.removeEventListener('keydown', closeOnEscape);
+    }, [previewOpen]);
     const openInStudio = () => {
         if (!designProjectId) return;
         window.dispatchEvent(new CustomEvent('vibed:navigate', { detail: { to: `/design?projectId=${encodeURIComponent(designProjectId)}` } }));
@@ -370,8 +380,11 @@ const DesignResultCard = ({ log }) => {
     };
 
     return (
+        <>
         <section className="mb-3 overflow-hidden rounded-xl" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.12)' }}>
-            {previewUrl && <img src={previewUrl} alt="Generated design preview" className="block w-full" style={{ maxHeight: 280, objectFit: 'contain', background: 'rgba(0,0,0,0.2)' }} />}
+            {previewUrl && <button type="button" onClick={() => setPreviewOpen(true)} className="block w-full cursor-zoom-in border-0 p-0" aria-label="Open generated design preview full size" title="View full size">
+                <img src={previewUrl} alt="Generated design preview. Select to view full size." className="block w-full" style={{ maxHeight: 280, objectFit: 'contain', background: 'rgba(0,0,0,0.2)' }} />
+            </button>}
             <div className="p-3">
                 <p className="mb-3 text-xs leading-relaxed" style={{ color: 'var(--fg-2)' }}>{log.message}</p>
                 {log.data?.qualityStatus === 'needs-review' && <p className="mb-3 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-2 text-[11px] text-amber-200" role="status">Visual check {log.data.qualityScore}/100. Review the draft before using it.</p>}
@@ -407,6 +420,18 @@ const DesignResultCard = ({ log }) => {
                 {error && <p role="alert" className="mt-2 text-[11px] text-amber-300">{error}</p>}
             </div>
         </section>
+        {previewOpen && previewUrl && createPortal(
+            <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/90 p-3 sm:p-8" role="presentation" onClick={() => setPreviewOpen(false)}>
+                <div role="dialog" aria-modal="true" aria-label="Generated design full-size preview" className="relative flex max-h-full max-w-full items-center justify-center" onClick={event => event.stopPropagation()}>
+                    <button type="button" onClick={() => setPreviewOpen(false)} aria-label="Close full-size preview" className="absolute right-2 top-2 z-10 rounded-full border border-white/25 bg-black/70 p-2 text-white hover:bg-black" style={{ lineHeight: 0 }}>
+                        <X size={20} />
+                    </button>
+                    <img src={previewUrl} alt="Generated design preview, full size" className="block max-h-[92vh] max-w-[96vw] object-contain" />
+                </div>
+            </div>,
+            document.body,
+        )}
+        </>
     );
 };
 
