@@ -146,6 +146,28 @@ await check('briefs map to the named motions', () => {
     assert.deepEqual(verbs('animate it'), ['rise-in', 'punch', 'fade-out']);
     assert.equal(C.planMotionFromBrief('slide in from the left').beats[0].direction, 'right');
 });
+await check('layer motion understands exits, zoom sequences, dissolves and directional reveals', () => {
+    const verbs = brief => C.planMotionFromBrief(brief, { duration: 3 }).beats.map(x => x.verb);
+    assert.deepEqual(verbs('slide the title out to the right'), ['slide-out']);
+    assert.deepEqual(verbs('fade the title in'), ['fade-in']);
+    assert.deepEqual(verbs('fade the title out'), ['fade-out']);
+    for (const direction of ['up', 'down', 'left', 'right']) {
+        const plan = C.planMotionFromBrief(`slide the title ${direction}`, { duration: 3 });
+        assert.deepEqual(plan.beats.map(x => x.verb), ['slide-in']);
+        assert.equal(plan.beats[0].direction, direction);
+    }
+    assert.deepEqual(verbs('zoom this overlay in then out'), ['zoom-in', 'zoom-out']);
+    assert.deepEqual(verbs('dissolve this graphic out'), ['fade-out']);
+    assert.deepEqual(verbs('dissolve this graphic in'), ['fade-in']);
+    assert.deepEqual(verbs('reveal the icon from right to left'), ['wipe-in']);
+
+    const slide = C.composeMotion(C.planMotionFromBrief('slide the title out to the right', { duration: 3 }), { duration: 3 }).animations[0];
+    assert.ok(slide.keyframes.some(k => k.properties.x > 0), 'rightward exit should move toward positive x');
+    const reveal = C.composeMotion(C.planMotionFromBrief('reveal the icon from right to left', { duration: 3 }), { duration: 3 }).animations[0];
+    assert.equal(reveal.keyframes[0].properties.reveal, 0);
+    assert.ok(reveal.keyframes[0].properties.x > 0, 'right-to-left reveal should start on the right');
+    assert.equal(reveal.keyframes.at(-1).properties.reveal, 1);
+});
 await check('"subtle" lowers energy and "very" raises it', () => {
     const e = b => C.planMotionFromBrief(b).beats[0].energy;
     assert.ok(e('subtle pop') < e('pop') && e('pop') < e('very big pop'));
@@ -166,6 +188,8 @@ await check('targets follow the words, then the selection, then titles and graph
     const ids = r => r.layers.map(l => l.clip.id).sort();
     assert.deepEqual(ids(T.pickMotionTargets(tracks, 'animate the captions so they pop in')), ['caption-1', 'caption-2']);
     assert.deepEqual(ids(T.pickMotionTargets(tracks, 'animate the title')), ['title']);
+    assert.deepEqual(ids(T.pickMotionTargets(tracks, 'animate the overlay')), ['tpl']);
+    assert.deepEqual(ids(T.pickMotionTargets(tracks, 'reveal the icon from right to left')), ['tpl']);
     assert.deepEqual(ids(T.pickMotionTargets(tracks, 'make it slam in', ['tpl'])), ['tpl']);
     assert.deepEqual(ids(T.pickMotionTargets(tracks, 'make it slam in')), ['title', 'tpl']);
     assert.deepEqual(ids(T.pickMotionTargets(tracks, 'animate everything')), ['caption-1', 'caption-2', 'title', 'tpl']);
@@ -350,6 +374,13 @@ await check('the motion prompt carries the vocabulary, the limits and the calm-s
     assert.match(p, /springSnappy/);
     assert.doesNotMatch(motion.buildMotionPrompt({ brief: 'x', layers, catalog: [], editingStyle: 'reel' }), /restrained/);
 });
+await check('scene-plan motion validation accepts the new directional reveal and exit verbs', () => {
+    const beat = motion.cleanBeat({ kind: 'point', motion: { enter: 'wipe-in', exit: 'slide-out' } });
+    assert.equal(beat.motion.enter, 'wipe-in');
+    assert.equal(beat.motion.exit, 'slide-out');
+    const zoom = motion.cleanBeat({ kind: 'point', motion: { enter: 'zoom-in', exit: 'zoom-out' } });
+    assert.equal(zoom.motion.exit, 'zoom-out');
+});
 
 // ── 8. Store ─────────────────────────────────────────────────────────────────
 log('\n8 · Store');
@@ -390,6 +421,15 @@ await check('chat phrases reach the new commands and "animate it" still auto-ani
     assert.equal(id('animate the title so it slams in'), 'compose_motion');
     assert.equal(id('elegant animation on the text'), 'compose_motion');
     assert.equal(id('make the title fade in'), 'compose_motion');
+    assert.equal(id('fade out the title'), 'compose_motion');
+    assert.equal(id('fade the title out'), 'compose_motion');
+    assert.equal(id('fade out the logo'), 'compose_motion');
+    assert.equal(id('dissolve the icon out'), 'compose_motion');
+    assert.equal(id('slide the title out to the right'), 'compose_motion');
+    assert.equal(id('slide the title down'), 'compose_motion');
+    assert.equal(id('zoom this overlay in then out'), 'compose_motion');
+    assert.equal(id('dissolve this graphic out'), 'compose_motion');
+    assert.equal(id('reveal the icon from right to left'), 'compose_motion');
     assert.equal(id('fade out'), 'add_transition');
     assert.equal(id('remove the background'), 'remove_background');
     assert.equal(id('blur the background'), 'remove_background');

@@ -44,7 +44,7 @@ export function pickMotionTargets(tracks, prompt, selectedIds = []) {
     }
     const wantsCaptions = /\bcaptions?\b|\bsubtitles?\b|sous-titres?/.test(s);
     const wantsTitles = /\btitles?\b|\bheadlines?\b|\btexts?\b|\btitres?\b|\btexte\b/.test(s);
-    const wantsGraphics = /\bstickers?\b|\blogos?\b|\bgraphics?\b|\btemplates?\b|\bcounters?\b|\bimages?\b/.test(s);
+    const wantsGraphics = /\bstickers?\b|\blogos?\b|\bgraphics?\b|\boverlays?\b|\bobjects?\b|\bshapes?\b|\bicons?\b|\btemplates?\b|\bcounters?\b|\bimages?\b/.test(s);
     const wantsAll = /\beverything\b|\ball (?:the )?(?:layers|elements|text)\b|\btout\b/.test(s);
 
     let picked;

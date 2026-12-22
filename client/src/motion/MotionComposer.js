@@ -312,6 +312,26 @@ export const VERBS = {
         group: 'out', describe: 'Soft fade away.',
         build: ({ at, duration, easing }) => [anim([[0, { opacity: 1 }], [duration, { opacity: 0 }]], { at, easing: easing || 'easeInSine', anchor: 'out', verb: 'fade-out' })],
     },
+    'zoom-out': {
+        group: 'out', describe: 'Pulls the layer back and fades it away.',
+        build: ({ at, duration, energy, easing }) => [anim([[0, { scale: 1, opacity: 1 }], [duration, { scale: Math.max(0.35, 1 - lerp(0.18, 0.62, energy)), opacity: 0 }]], { at, easing: easing || 'easeInCubic', anchor: 'out', verb: 'zoom-out' })],
+    },
+    'slide-out': {
+        group: 'out', describe: 'Slides the layer off-frame in the requested direction.',
+        build: ({ at, duration, energy, dir, easing }) => {
+            const v = dir || DIRS.left;
+            const d = lerp(16, 48, energy);
+            return [anim([[0, { x: 0, y: 0, opacity: 1 }], [duration, { x: -v.x * d, y: -v.y * d, opacity: 0 }]], { at, easing: easing || 'easeInCubic', anchor: 'out', verb: 'slide-out' })];
+        },
+    },
+    'wipe-in': {
+        group: 'in', describe: 'Reveals the layer progressively while moving in from a direction.',
+        build: ({ at, duration, energy, dir, easing }) => {
+            const v = dir || DIRS.right;
+            const d = lerp(2, 8, energy);
+            return [anim([[0, { reveal: 0, x: v.x * d, y: v.y * d, opacity: 1 }], [duration, { reveal: 1, x: 0, y: 0, opacity: 1 }]], { at, easing: easing || 'easeInOutCubic', verb: 'wipe-in' })];
+        },
+    },
     'sink-out': {
         group: 'out', describe: 'Sinks down while fading.',
         build: ({ at, duration, energy, easing }) => [anim([[0, { y: 0, opacity: 1 }], [duration, { y: lerp(4, 14, energy), opacity: 0 }]], { at, easing: easing || 'easeInCubic', anchor: 'out', verb: 'sink-out' })],
@@ -541,14 +561,14 @@ const RULE_RECIPES = Object.freeze({
 });
 
 const ACTION_PATTERNS = [
-    ['in', /\b(?:slam(?:s|med)?\s*(?:in|on)?|claque(?:r|z)?|surgi(?:t|r)|pop(?:s|ped)?\s*(?:in|up|on)|jailli(?:t|r)|drop(?:s|ped)?\s*in|tombe(?:r)?\s*(?:du|de)\s*(?:haut|dessus)|rise(?:s|n)?\s*(?:in|up)?|monte(?:r)?|slide(?:s|d)?\s*in|glisse(?:r)?|whip(?:s|ped)?\s*in|swing(?:s|ing)?\s*in|spin(?:s|ning)?\s*in|blur(?:s|red)?\s*in|floute(?:r)?\s*(?:en\s*)?apparition|typewriter|typing|type(?:s|d)?\s*(?:in|on)|glitch(?:es|ed)?\s*in|zoom(?:s|ed)?\s*in|fade(?:s|d)?\s*in|fade\s*in|fondu\s*(?:entrant|en\s*entree)|appar(?:ais|ait|aitre|aisse|aissent)|reveal(?:s|ed)?|word\s*by\s*word)\b/gu,
-        { slam: 'slam-in', claque: 'slam-in', surg: 'rise-in', pop: 'pop-in', jaill: 'pop-in', drop: 'drop-in', tomb: 'drop-in', rise: 'rise-in', mont: 'rise-in', slide: 'slide-in', gliss: 'slide-in', whip: 'whip-in', swing: 'swing-in', spin: 'spin-in', blur: 'blur-in', flout: 'blur-in', typewriter: 'typewriter', typing: 'typewriter', type: 'typewriter', glitch: 'glitch-in', zoom: 'zoom-in', fade: 'fade-in', fondu: 'fade-in', appar: 'fade-in', reveal: 'word-reveal' }],
+    ['in', /\b(?:slam(?:s|med)?\s*(?:in|on)?|claque(?:r|z)?|surgi(?:t|r)|pop(?:s|ped)?\s*(?:in|up|on)|jailli(?:t|r)|drop(?:s|ped)?\s*in|tombe(?:r)?\s*(?:du|de)\s*(?:haut|dessus)|rise(?:s|n)?\s*(?:in|up)?|monte(?:r)?|slide(?:s|d)?(?:\s+\w+){0,3}\s+in|glisse(?:r)?|whip(?:s|ped)?\s*in|swing(?:s|ing)?\s*in|spin(?:s|ning)?\s*in|blur(?:s|red)?\s*in|floute(?:r)?\s*(?:en\s*)?apparition|typewriter|typing|type(?:s|d)?\s*(?:in|on)|glitch(?:es|ed)?\s*in|zoom(?:s|ed)?(?:\s+\w+){0,3}\s+in|dissolv(?:e|es|ed|ing)(?:\s+\w+){0,3}\s+in|fade(?:s|d)?(?:\s+\w+){0,3}\s+in|fondu\s*(?:entrant|en\s*entree)|appar(?:ais|ait|aitre|aisse|aissent)|reveal(?:s|ed)?|word\s*by\s*word)\b/gu,
+        { slam: 'slam-in', claque: 'slam-in', surg: 'rise-in', pop: 'pop-in', jaill: 'pop-in', drop: 'drop-in', tomb: 'drop-in', rise: 'rise-in', mont: 'rise-in', slide: 'slide-in', gliss: 'slide-in', whip: 'whip-in', swing: 'swing-in', spin: 'spin-in', blur: 'blur-in', flout: 'blur-in', typewriter: 'typewriter', typing: 'typewriter', type: 'typewriter', glitch: 'glitch-in', zoom: 'zoom-in', dissolv: 'fade-in', fade: 'fade-in', fondu: 'fade-in', appar: 'fade-in', reveal: 'wipe-in' }],
     ['emphasis', /\b(?:follow\s*through|overshoot|settle(?:s|d)?|catch(?:es)?\s*up|punch(?:es|ed)?|pulse(?:s|d)?|heartbeat|shake(?:s|n)?|shaking|wobble(?:s|d)?|flash(?:es|ed)?|glow(?:s|ed)?|jiggle(?:s|d)?|squash(?:es|ed)?|bounce(?:s|d)?|bounc(?:e|es|ed)|nod(?:s|ded)?|rebondit|rebond|tremble|oscille(?:r)?|pulse|souligne)\b/gu,
         { follow: 'follow-through', overshoot: 'follow-through', settle: 'follow-through', catch: 'follow-through', punch: 'punch', pulse: 'pulse', heartbeat: 'pulse', shake: 'shake', shaking: 'shake', wobble: 'wobble', flash: 'flash', glow: 'flash', jiggle: 'jiggle', squash: 'jiggle', bounce: 'bounce', bounc: 'bounce', nod: 'nod', rebond: 'bounce', tremble: 'shake', oscill: 'wobble', soulign: 'flash' }],
     ['hold', /\b(?:float(?:s|ing|ed)?|drift(?:s|ing|ed)?|breath(?:e|es|ing)?|sway(?:s|ing|ed)?|parallax|ken\s*burns|push\s*in|slow\s*zoom|flotte(?:r)?|derive(?:r)?|respire(?:r)?|balance(?:r)?|pan(?:s|ning)?\s*(?:left|right|up|down)|zooms?\s*(?:lentement|slowly))\b/gu,
         { float: 'float', drift: 'drift', breath: 'breathe', sway: 'sway', parallax: 'drift', ken: 'push-in', push: 'push-in', slow: 'push-in', flotte: 'float', derive: 'drift', respir: 'breathe', balance: 'sway', pan: 'drift', zoom: 'push-in' }],
-    ['out', /\b(?:fly\s*(?:out|off|away)|whip\s*(?:out|off|away)|shrink(?:s|ing)?\s*(?:out|away)?|sink(?:s|ing)?\s*(?:out|away)?|blur\s*(?:out|away)|defocus|fade\s*(?:out|away)|fade\s*out|fondu\s*(?:sortant|de\s*sortie)|disparai(?:t|sse)|sort(?:ir|ie)|s'envole|s'efface)\b/gu,
-        { fly: 'fly-out', whip: 'whip-out', shrink: 'shrink-out', sink: 'sink-out', blur: 'blur-out', defocus: 'blur-out', fade: 'fade-out', fondu: 'fade-out', disparai: 'fade-out', sort: 'fade-out', "s'envole": 'fly-out', "s'efface": 'fade-out' }],
+    ['out', /\b(?:fly\s*(?:out|off|away)|whip\s*(?:out|off|away)|slide(?:s|d)?(?:\s+\w+){0,5}\s*(?:out|off|away)|zoom(?:s|ed)?(?:\s+\w+){0,5}\s*(?:out|away)|dissolv(?:e|es|ed|ing)(?:\s+\w+){0,5}\s*(?:out|away)|shrink(?:s|ing)?\s*(?:out|away)?|sink(?:s|ing)?\s*(?:out|away)?|blur\s*(?:out|away)|defocus|fade(?:s|d)?(?:\s+\w+){0,5}\s*(?:out|away)|fondu\s*(?:sortant|de\s*sortie)|disparai(?:t|sse)|sort(?:ir|ie)|s'envole|s'efface)\b/gu,
+        { fly: 'fly-out', whip: 'whip-out', slide: 'slide-out', zoom: 'zoom-out', dissolv: 'fade-out', shrink: 'shrink-out', sink: 'sink-out', blur: 'blur-out', defocus: 'blur-out', fade: 'fade-out', fondu: 'fade-out', disparai: 'fade-out', sort: 'fade-out', "s'envole": 'fly-out', "s'efface": 'fade-out' }],
 ];
 
 function normalizedBrief(value) {
@@ -648,8 +668,18 @@ export function planMotionFromBrief(brief, {
     if (/podcast|interview|talking.head|entretien/.test(style)) mood = 'calm';
     const energy = Math.min(energyFromBrief(s), /podcast|interview|talking.head|entretien/.test(style) ? 0.4 : 1);
     const explicit = parsedActions(s);
+    // “Slide the title left/down” is a direction request, with entry implied.
+    // Keep it separate from “slide the title out to the right”, whose out beat
+    // is already captured above and must not also acquire an entrance.
+    const directionalSlide = s.match(/\bslide(?:s|d)?(?:\s+\w+){0,3}\s+(left|right|up|down|gauche|droite|haut|bas)\b/);
+    if (directionalSlide && !explicit.some(item => item.verb === 'slide-out' || item.verb === 'slide-in')) {
+        explicit.push({ group: 'in', verb: 'slide-in', index: directionalSlide.index, phrase: directionalSlide[0] });
+        explicit.sort((a, b) => a.index - b.index);
+    }
     const anticipated = /anticipat|wind(?:s|ing)? up|winds? back|pulls? back|crouch|coil|lean(?:s|ing)? back|brace|anticipation|prend son elan|recul avant/.test(s);
     const sourceDirection = (s.match(/\b(?:from|depuis|de)\s+(?:(?:the|la|le|les)\s+)?(left|right|top|bottom|above|below|gauche|droite|haut|bas)\b/) || [])[1];
+    const destinationDirection = (s.match(/\bto\s+(?:(?:the|la|le|les)\s+)?(left|right|top|bottom|above|below|gauche|droite|haut|bas)\b/) || [])[1];
+    const plainSlideDirection = directionalSlide?.[1];
     const toward = { left: 'right', right: 'left', top: 'down', above: 'down', bottom: 'up', below: 'up', gauche: 'right', droite: 'left', haut: 'down', bas: 'up' };
     const layerSeed = hashSeed(`${seed}|${brief}|${resolvedRole}|${resolvedKind}|${layerIndex}`);
     const recipe = RULE_RECIPES[recipeRole]?.[mood] || RULE_RECIPES.title.punchy;
@@ -658,8 +688,8 @@ export function planMotionFromBrief(brief, {
         beats = explicit.map((item, index) => {
             const progress = explicit.length > 1 ? index / (explicit.length - 1) : 0;
             const common = { verb: item.verb, energy, ...(anticipated && ['emphasis', 'out'].includes(item.group) ? { anticipate: true } : {}) };
-            if (item.group === 'in') return { ...common, at: Math.min(d * 0.6, d * progress), duration: Math.min(0.65, d * 0.24), ...(sourceDirection ? { direction: toward[sourceDirection] } : {}) };
-            if (item.group === 'out') return { ...common, at: explicit.length === 1 ? 0 : Math.max(0, d * (1 - progress) * 0.18), duration: Math.min(0.38, d * 0.18), ...(sourceDirection ? { direction: toward[sourceDirection] } : {}) };
+            if (item.group === 'in') return { ...common, at: Math.min(d * 0.6, d * progress), duration: Math.min(0.65, d * 0.24), ...((destinationDirection || sourceDirection || plainSlideDirection) ? { direction: destinationDirection ? destinationDirection.replace('gauche', 'left').replace('droite', 'right').replace('haut', 'top').replace('bas', 'bottom') : sourceDirection ? toward[sourceDirection] : plainSlideDirection.replace('gauche', 'left').replace('droite', 'right').replace('haut', 'up').replace('bas', 'down') } : {}) };
+            if (item.group === 'out') return { ...common, at: explicit.length === 1 ? 0 : Math.max(0, d * (1 - progress) * 0.18), duration: Math.min(0.38, d * 0.18), ...((destinationDirection || sourceDirection) ? { direction: destinationDirection ? destinationDirection.replace('gauche', 'left').replace('droite', 'right').replace('haut', 'top').replace('bas', 'bottom') : toward[sourceDirection] } : {}) };
             if (item.group === 'hold') return { ...common, at: Math.min(d * 0.55, d * progress), duration: Math.max(0.3, d * (1 - progress - 0.08)), ...(item.verb === 'drift' && (/(?:pan|balanc|drift|derive)/.test(s)) ? { direction: sourceDirection ? toward[sourceDirection] : (layerSeed % 2 ? 'left' : 'right') } : {}) };
             const semanticAt = d * (explicit.length === 1 ? 0.42 : progress);
             const at = item.verb === 'follow-through' ? Math.min(d * 0.2, 0.42) : Math.max(0.12, Math.min(d * 0.76, semanticAt));

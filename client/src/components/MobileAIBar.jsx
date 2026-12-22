@@ -71,14 +71,6 @@ function PreviewStrip({ uploadHeadline }) {
     );
 }
 
-// Inline SVG sparkles (avoids re-importing from lucide just for this)
-const SparklesIcon = ({ style }) => (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-        strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={style} aria-hidden="true">
-        <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
-    </svg>
-);
-
 // Log types shown in the inline chat log
 const LOG_TYPES = new Set(['assistant', 'success', 'warning', 'task_complete', 'info', 'caption_styles']);
 
@@ -318,15 +310,16 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
                 // at, not the thing you work in.
                 style={{ borderBottom: '0.5px solid var(--line-soft)', minHeight: 48 }}
             >
-                <span
-                        className="w-2 h-2 shrink-0 rounded-full"
-                        style={{
-                            background: isAnalyzing || uploadHeadline === 'waiting' || !isEmpty
-                                ? 'var(--accent)'
-                                : uploadHeadline === 'failed' ? 'var(--coral)' : 'var(--line-strong)',
-                            opacity: 0.8,
-                        }}
-                    />
+                <RokaMark
+                    size={22}
+                    state={isAnalyzing
+                        ? 'reading'
+                        : uploadHeadline === 'failed'
+                            ? 'needs-you'
+                            : uploadHeadline === 'waiting'
+                                ? 'reading'
+                                : 'listening'}
+                />
                 <span
                     className="flex-1 text-left"
                     style={{
@@ -349,7 +342,7 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
                 {isEmpty && queuedCount === 0 ? (
                     <div className="mobile-roka-empty">
                         <div className="mobile-roka-empty__intro">
-                            <span className="mobile-roka-empty__mark"><SparklesIcon /></span>
+                            <span className="mobile-roka-empty__mark"><RokaMark state="listening" size={28} /></span>
                             <div className="mobile-roka-empty__copy">
                                 <span className="mobile-roka-empty__eyebrow">{t('mobileRoka.assistantLabel')}</span>
                                 <p>{expanded && !uploadHeadline ? t('mobileRoka.readyTitle') : t('mobileRoka.emptyTitle')}</p>

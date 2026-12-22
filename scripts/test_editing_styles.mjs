@@ -108,7 +108,7 @@ await check('playbooks: cuts first, captions after them, levelling after cuts', 
     // Interview and podcast camera work is speaker driven; no generic animation pass.
     assert.deepEqual(keys('podcast'), ['cleanup', 'captions']);
     assert.deepEqual(keys('interview'), ['cleanup', 'captions', 'speaker_cards']);
-    assert.deepEqual(keys('interview', 'edit it', { hasTranscript: true, hasVideoSource: true }), ['cleanup', 'multicam', 'captions', 'speaker_cards']);
+    assert.deepEqual(keys('interview', 'edit it', { hasTranscript: true, hasVideoSource: true }), ['cleanup', 'multicam', 'captions', 'speaker_cards', 'grade']);
     assert.deepEqual(keys('reel'), ['short', 'vertical', 'cleanup', 'finish']);
     assert.deepEqual(keys('reel', 'go', {}), ['transcript', 'short', 'vertical', 'cleanup', 'finish']);
     const referenceSteps = ES.buildAutopilotSteps('reel', 'I want to edit my video just like this reference video', { hasTranscript: true, hasStyleReference: true });
@@ -381,8 +381,9 @@ await check('runs the playbook in order as ONE undo step and reports skips', asy
         S.getState().addTemplateClip('counter', {}, { start: 2, select: false });
         return { success: true, jobId: 'j2' };
     } });
-    assert.equal(prompts.length, 4);
+    assert.equal(prompts.length, 5);
     assert.deepEqual([prompts[0], prompts[1], prompts[3]], ['Clean up the video', 'Add captions', 'Animate automatically']);
+    assert.match(prompts[4], /^Apply a restrained, consistent color grade to every ungraded video clip/);
     assert.match(prompts[2], /^Storyboard the whole video\. ROKA Auto creative direction/);
     assert.equal(r.success, true); assert.equal(r.operation, 'auto_edit');
     assert.match(r.message, /Talking head/); assert.match(r.message, /ROKA creative direction/);
@@ -394,7 +395,8 @@ await check('Reel Auto delegates captions and creative styling to one Pro Finish
     S.getState().setEditingStyle('reel');
     const prompts = [];
     const r = await runAutopilot('edit it', { run: async prompt => { prompts.push(prompt); return { success: true }; } });
-    assert.equal(prompts.length, 4);
+    assert.equal(prompts.length, 5);
+    assert.match(prompts[4], /^Apply a restrained, consistent color grade/);
     assert.deepEqual(prompts.slice(0, 3), [
         'Extract a short of the strongest moment',
         'Set the aspect ratio to 9:16',
@@ -428,7 +430,7 @@ await check('reference-guided Reel Auto keeps reference media out of the source 
         run: async prompt => { prompts.push(prompt); return { success: true }; },
     });
     assert.equal(r.success, true);
-    assert.ok(prompts.at(-1).includes('attached reference only as visual guidance'));
+    assert.ok(prompts.some(prompt => prompt.includes('attached reference only as visual guidance')));
     assert.ok(!prompts.some(prompt => /Create a video from the uploaded video clips/.test(prompt)));
 });
 await check('Auto mode builds from a video in the Media Bin and excludes a brand logo from source footage', async () => {
@@ -456,7 +458,7 @@ await check('no style picked: Talking head, said so; clarifications skipped; a t
         if (p === 'Animate automatically') throw new Error('boom');
         return { success: true };
     } });
-    assert.equal(prompts.length, 4);
+    assert.equal(prompts.length, 5);
     assert.match(r.message, /No style picked/);
     assert.match(r.message, /needs clarification: The edit planner needs more detail/);
     assert.match(r.message, /boom/);

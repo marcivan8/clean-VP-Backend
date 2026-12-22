@@ -1,10 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation, Trans } from 'react-i18next';
 import { supabase } from '../lib/supabaseClient';
 import useSessionStore from '../store/useSessionStore';
 import { Logo } from '../components/Logo.jsx';
 import { safeNextPath } from '../utils/safeNextPath.js';
+import { trackEvent } from '../utils/trackEvent.js';
+
+const GOOGLE_SIGNUP_ATTEMPT_KEY = 'vibed_google_signup_attempt';
 
 const Spinner = () => (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ animation: 'spin 0.75s linear infinite' }}>
@@ -33,6 +36,7 @@ export default function AuthPage() {
     const [currentUser, setCurrentUser] = useState(undefined); // undefined = loading
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [deleteLoading, setDeleteLoading] = useState(false);
+    const googleCallbackHandled = useRef(false);
 
     // Check current session on mount
     useEffect(() => {
@@ -44,6 +48,72 @@ export default function AuthPage() {
         });
         return () => subscription.unsubscribe();
     }, []);
+
+    // Supabase returns OAuth users to /auth so we can migrate their anonymous
+    // work and then continue to the safe destination they originally requested.
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        const oauthError = params.get('error_description') || params.get('error');
+        const storedAttempt = sessionStorage.getItem(GOOGLE_SIGNUP_ATTEMPT_KEY);
+        if (oauthError && storedAttempt) {
+            let attempt;
+            try { attempt = JSON.parse(storedAttempt); } catch { attempt = null; }
+            sessionStorage.removeItem(GOOGLE_SIGNUP_ATTEMPT_KEY);
+            if (attempt?.mode === 'signup') {
+                trackEvent('signup_failed', { provider: 'google', reason: 'oauth_callback' });
+            }
+            setError(oauthError.replaceAll('+', ' '));
+            return;
+        }
+
+        if (!currentUser || !storedAttempt || googleCallbackHandled.current) return;
+        googleCallbackHandled.current = true;
+        let attempt;
+        try { attempt = JSON.parse(storedAttempt); } catch { attempt = null; }
+        sessionStorage.removeItem(GOOGLE_SIGNUP_ATTEMPT_KEY);
+
+        const finishGoogleSignIn = async () => {
+            try {
+                const { data: { session } } = await supabase.auth.getSession();
+                if (!session?.user) throw new Error('Google sign-in did not return a session.');
+
+                // Google supplies the user's name, while the app profile is
+                // created by the email sign-up form. Create the equivalent
+                // profile here with no invented role.
+                if (session.user.email) {
+                    try {
+                        await fetch('/api/auth/profile', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Bearer ${session.access_token}`,
+                            },
+                            body: JSON.stringify({
+                                email: session.user.email,
+                                fullName: session.user.user_metadata?.full_name || session.user.user_metadata?.name || '',
+                                role: null,
+                            }),
+                        });
+                    } catch (profileError) {
+                        // Authentication should still finish if profile creation
+                        // is briefly unavailable; the user can retry in-account.
+                        console.warn('[auth] Google profile setup deferred:', profileError?.message);
+                    }
+                }
+                await migrateSession(session.user.id);
+                if (attempt?.mode === 'signup') {
+                    trackEvent('signup_completed', { provider: 'google' });
+                }
+                navigate(safeNextPath(attempt?.next || afterAuth), { replace: true });
+            } catch (err) {
+                if (attempt?.mode === 'signup') {
+                    trackEvent('signup_failed', { provider: 'google', reason: 'callback' });
+                }
+                setError(err.message || t('error.google'));
+            }
+        };
+        finishGoogleSignIn();
+    }, [currentUser, afterAuth, migrateSession, navigate, t]);
 
     const sanitizeEmail = (raw) => raw.trim().toLowerCase().slice(0, 254);
 
@@ -102,6 +172,7 @@ export default function AuthPage() {
             return;
         }
         setLoading(true);
+        trackEvent('signup_started', { provider: 'email' });
         try {
             const { data, error: signUpErr } = await supabase.auth.signUp({
                 email: cleanEmail,
@@ -119,6 +190,7 @@ export default function AuthPage() {
             if (data.user && !data.user.identities?.length) {
                 throw new Error(t('error.emailExists'));
             }
+            trackEvent('signup_completed', { provider: 'email', email_confirmation_required: !data.session });
 
             // Create profile in our DB
             if (data.session) {
@@ -136,12 +208,39 @@ export default function AuthPage() {
                 setSuccess(t('success.checkEmail'));
             }
         } catch (err) {
+            trackEvent('signup_failed', { provider: 'email', reason: err.status === 429 ? 'rate_limit' : 'request' });
             if (err.message?.toLowerCase().includes('rate limit') || err.status === 429) {
                 setError(t('error.rateLimit'));
             } else {
                 setError(err.message);
             }
         } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleGoogleSignIn = async () => {
+        setError(null);
+        setSuccess(null);
+        setLoading(true);
+        const mode = tab;
+        const callbackUrl = new URL('/auth', window.location.origin);
+        callbackUrl.searchParams.set('next', afterAuth);
+        sessionStorage.setItem(GOOGLE_SIGNUP_ATTEMPT_KEY, JSON.stringify({ mode, next: afterAuth }));
+        if (mode === 'signup') trackEvent('signup_started', { provider: 'google' });
+        try {
+            const { error: oauthError } = await supabase.auth.signInWithOAuth({
+                provider: 'google',
+                options: {
+                    redirectTo: callbackUrl.toString(),
+                    queryParams: { prompt: 'select_account' },
+                },
+            });
+            if (oauthError) throw oauthError;
+        } catch (err) {
+            sessionStorage.removeItem(GOOGLE_SIGNUP_ATTEMPT_KEY);
+            if (mode === 'signup') trackEvent('signup_failed', { provider: 'google', reason: 'request' });
+            setError(err.message || t('error.google'));
             setLoading(false);
         }
     };
@@ -305,6 +404,26 @@ export default function AuthPage() {
 
                 {/* Tabs */}
                 <TabBar tab={tab} setTab={(v) => { setTab(v); setError(null); setSuccess(null); setFullName(''); setConfirmPassword(''); setRole(''); }} t={t} />
+
+                <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={loading}
+                    className="btn btn-ghost"
+                    style={{
+                        width: '100%', justifyContent: 'center', borderRadius: 12, marginTop: 16,
+                        height: 44, border: '0.5px solid var(--glass-stroke)', gap: 10,
+                    }}
+                >
+                    {loading ? <Spinner /> : <GoogleMark />}
+                    {t('button.google')}
+                </button>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16, color: 'var(--fg-4)', fontSize: 12 }}>
+                    <span style={{ height: 1, flex: 1, background: 'var(--glass-stroke)' }} />
+                    <span>{t('or')}</span>
+                    <span style={{ height: 1, flex: 1, background: 'var(--glass-stroke)' }} />
+                </div>
 
                 {/* Success message */}
                 {success && (
@@ -544,6 +663,17 @@ function Avatar({ email }) {
         }}>
             {initials}
         </div>
+    );
+}
+
+function GoogleMark() {
+    return (
+        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z" />
+            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.72 7.18l7.62 5.91c4.45-4.11 7.14-10.17 7.14-17.56Z" />
+            <path fill="#FBBC05" d="M10.53 28.59A14.4 14.4 0 0 1 9.75 24c0-1.59.27-3.13.76-4.59l-7.98-6.19A23.9 23.9 0 0 0 0 24c0 3.87.93 7.53 2.56 10.78l7.97-6.19Z" />
+            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.9-5.89l-7.62-5.91c-2.12 1.42-4.84 2.27-8.28 2.27-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z" />
+        </svg>
     );
 }
 

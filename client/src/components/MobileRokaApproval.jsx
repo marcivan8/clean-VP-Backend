@@ -4,6 +4,7 @@ import { Check } from 'lucide-react';
 import { EventBus, EVENT_TYPES } from '../agent/EventBus';
 import { planLineKeys, formatLength } from '../agent/planFirst.js';
 import MobileSheet from './MobileSheet';
+import RokaMark from './Assistant/RokaMark.jsx';
 
 /**
  * MobileRokaApproval — on phones, every "wait for the user" moment of the AI
@@ -51,6 +52,10 @@ export default function MobileRokaApproval() {
             title={planFirst ? t('mobileRoka.planTitle') : t('mobileRoka.approveTitle')}
             onClose={() => answer(false)}
         >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 2 }}>
+                <RokaMark state="needs-you" size={20} />
+                <span style={{ font: '600 10px var(--f-mono)', letterSpacing: '.14em', color: 'var(--fg-2)' }}>ROKA · {t('mobileRoka.approvalNeeded', 'YOUR APPROVAL')}</span>
+            </div>
             {!planFirst && current.description && (
                 <p style={{ margin: '-4px 0 0', fontSize: 14, lineHeight: 1.5, color: 'var(--fg-2)' }}>{current.description}</p>
             )}

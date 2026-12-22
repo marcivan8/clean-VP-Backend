@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { ArrowRight, Bot, Loader2 } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import useTimelineStore from '../../store/useTimelineStore';
 import useAIStore from '../../store/useAIStore';
@@ -8,6 +8,7 @@ import useAgentRunStore from '../../store/useAgentRunStore';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore';
 import { STATUS } from '../../agent/runs/runState.js';
 import { getResumableJob } from '../../agent/longFormJobMemory.js';
+import RokaMark from './RokaMark.jsx';
 
 const STATUS_COPY = Object.freeze({
     [STATUS.AWAITING_PLAN]: ['agentRun.presencePlan', 'Plan ready for your review'],
@@ -112,7 +113,7 @@ export default function AgentRunPresence() {
         {projectTask && <section className="mx-1 mb-2 overflow-hidden rounded-xl" role="status" aria-live="polite" data-testid="project-outcome-run-presence" style={{ padding: 0, position: 'relative', background: 'linear-gradient(145deg, rgba(255,255,255,0.055), rgba(255,255,255,0.018) 58%, rgba(255,255,255,0.035))', border: '1px solid rgba(255,255,255,0.13)' }}>
             <div className="h-px" style={{ background: 'linear-gradient(90deg, rgba(255,255,255,0.32), rgba(255,255,255,0.04) 72%, transparent)' }} />
             <div className="p-3">
-                <div className="flex items-center gap-2"><Bot className="h-4 w-4" style={{ color: 'var(--fg-2)' }} /><span className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--fg-2)', fontFamily: 'var(--f-mono)' }}>ROKA · PROJECT TASK</span>{!outcomeSaved && <span className="text-[10px] text-amber-300">Not saved</span>}</div>
+                <div className="flex items-center gap-2"><RokaMark size={17} state={projectTaskActive ? (/cut|silence|trim|repetition/i.test(projectTask.currentActivity || '') ? 'cutting' : 'reading') : (['blocked', 'interrupted', 'failed'].includes(projectTask.status) ? 'needs-you' : 'done')} /><span className="text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: 'var(--fg-2)', fontFamily: 'var(--f-mono)' }}>ROKA · PROJECT TASK</span>{!outcomeSaved && <span className="text-[10px] text-amber-300">Not saved</span>}</div>
                 <p className="mt-1 line-clamp-2 text-xs" style={{ color: 'var(--fg)' }}>{projectTask.goal?.request}</p>
                 <p className="mt-1 text-xs" style={{ color: 'var(--fg-2)' }}>{stageLabels[projectTask.stage] || 'Working toward your goal'}{projectTask.status === 'finding' && projectTask.progress > 0 ? ` · ${projectTask.progress}%` : ''}</p>
                 {(projectTask.currentDomain || projectTask.currentActivity) && <p className="mt-1 text-[11px]" style={{ color: 'var(--fg-3, var(--fg-2))' }}>{domainLabels[projectTask.currentDomain] || 'Project'}{projectTask.currentActivity ? ` · ${OPERATION_LABELS[projectTask.currentActivity] || projectTask.currentActivity}` : ''}</p>}
@@ -153,7 +154,7 @@ export default function AgentRunPresence() {
             <div className="h-px" style={{ background: 'linear-gradient(90deg, rgba(255,255,255,0.32), rgba(255,255,255,0.04) 72%, transparent)' }} />
             <div className="flex items-start gap-2.5 p-3">
                 <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg" style={{ background: 'rgba(255,255,255,0.07)', color: 'var(--fg-2)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Bot className="h-4 w-4" />}
+                    <RokaMark size={19} state={busy ? 'reading' : ([STATUS.BLOCKED, STATUS.INTERRUPTED, STATUS.AWAITING_REVIEW, STATUS.AWAITING_PLAN, STATUS.AWAITING_SCHEDULE].includes(run.status) ? 'needs-you' : run.status === STATUS.DONE ? 'done' : 'listening')} />
                 </span>
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">

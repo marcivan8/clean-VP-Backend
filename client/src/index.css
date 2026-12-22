@@ -953,16 +953,23 @@ section { padding: 96px 0; position: relative; }
 .roka-chat-header__mark .roka-mark { filter: drop-shadow(0 0 5px color-mix(in oklch, var(--accent) 24%, transparent)); }
 .roka-chat-header__wordmark {
   color: var(--fg);
-  font: 700 12px/1 var(--f-mono);
-  letter-spacing: .16em;
-  text-transform: uppercase;
+  font: 800 17px/1 var(--f-display);
+  letter-spacing: -.025em;
 }
 .roka-mark { display: inline-block; flex: 0 0 auto; overflow: visible; vertical-align: middle; }
-.roka-mark__body, .roka-mark__eyes rect { transform-box: fill-box; transform-origin: center; }
-.roka-mark--idle .roka-mark__eyes rect { animation: roka-mark-blink 5.2s ease-in-out infinite; }
-.roka-mark--working .roka-mark__eyes rect { animation: roka-mark-squeeze 1.6s ease-in-out infinite; }
-.roka-mark--working .roka-mark__body { animation: roka-mark-stretch 1.6s ease-in-out infinite; }
+.roka-mark__body, .roka-mark__eyes rect, .roka-mark__cut-left, .roka-mark__cut-right { transform-box: fill-box; transform-origin: center; }
+.roka-mark--listening .roka-mark__eyes rect { animation: roka-mark-blink 5.2s ease-in-out infinite; }
+.roka-mark--reading .roka-mark__eyes rect { animation: roka-mark-squeeze 1.6s ease-in-out infinite; }
+.roka-mark--reading .roka-mark__body { animation: roka-mark-stretch 1.6s ease-in-out infinite; }
+.roka-mark--reading .roka-mark__eyes--reading { animation: roka-mark-read 2.8s ease-in-out infinite; transform-box: view-box; }
+.roka-mark--cutting .roka-mark__cut-left { animation: roka-mark-cut-left 2.2s ease-in-out infinite; }
+.roka-mark--cutting .roka-mark__cut-right { animation: roka-mark-cut-right 2.2s ease-in-out infinite; }
+.roka-mark--needs-you .roka-mark__body { animation: roka-mark-attention 2.6s ease-in-out infinite; }
 .roka-mark--done .roka-mark__body { animation: roka-mark-land 420ms ease-out 1 both; }
+@keyframes roka-mark-read { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(4px); } }
+@keyframes roka-mark-cut-left { 0%, 30%, 100% { transform: translateX(0); } 55%, 85% { transform: translateX(-3px); } }
+@keyframes roka-mark-cut-right { 0%, 30%, 100% { transform: translateX(0); } 55%, 85% { transform: translateX(3px); } }
+@keyframes roka-mark-attention { 0%, 60%, 100% { transform: rotate(0); } 70% { transform: rotate(-5deg); } 85% { transform: rotate(4deg); } }
 @keyframes roka-mark-land {
   0% { transform: scale(1, 1); }
   40% { transform: scale(1.08, 0.88); }
@@ -981,7 +988,7 @@ section { padding: 96px 0; position: relative; }
   50% { transform: scaleX(1.06); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .roka-mark__body, .roka-mark__eyes rect { animation: none !important; }
+  .roka-mark__body, .roka-mark__eyes rect, .roka-mark__eyes--reading, .roka-mark__cut-left, .roka-mark__cut-right { animation: none !important; }
 }
 
 @keyframes drift {

@@ -4,6 +4,7 @@ import { AlertCircle, CalendarClock, Check, Copy, Loader2, Sparkles, X } from 'l
 import { authFetch } from '../utils/authFetch';
 import { connectDestination, fetchDestinations, takeConnectOutcome } from '../lib/socialDestinations';
 import { postFormat } from '../lib/socialFormat.js';
+import RokaMark from './Assistant/RokaMark.jsx';
 
 const PROVIDERS = [
     { id: 'youtube', label: 'YouTube Shorts' },
@@ -341,10 +342,10 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
                     <p className="m-0 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-muted-foreground">{caption.trim() || (provider === 'youtube' ? t('socialPublisher.description', 'Description') : t('socialPublisher.reelCaption', 'Reel caption'))}</p>
                 </div>
                 {onRokaStarted && <div className="rounded-lg border border-primary/25 bg-primary/5 p-2 space-y-1.5">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[.12em] text-primary"><Sparkles className="h-3 w-3" /> ROKA · {t('socialPublisher.rokaGoal', 'Post goal')}</div>
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[.12em] text-primary"><RokaMark state={busy === 'roka' ? 'reading' : 'listening'} size={15} /> ROKA · {t('socialPublisher.rokaGoal', 'Post goal')}</div>
                     {!rokaGoalActive && <><textarea value={rokaRequest} onChange={event => setRokaRequest(event.target.value)} maxLength={500} rows={2} placeholder={t('socialPublisher.rokaPlaceholder', 'Describe the post you want ROKA to prepare…')} className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" />
                     <button type="button" onClick={prepareWithRoka} disabled={!!busy || !mediaUrl} className="flex items-center gap-1 rounded bg-primary/15 px-2 py-1.5 text-[10px] font-semibold text-primary disabled:opacity-50">
-                        {busy === 'roka' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} {t('socialPublisher.rokaPrepare', 'Prepare with ROKA')}
+                        <RokaMark state={busy === 'roka' ? 'reading' : 'listening'} size={15} /> {t('socialPublisher.rokaPrepare', 'Prepare with ROKA')}
                     </button></>}
                 </div>}
                 <div className="flex gap-1.5">

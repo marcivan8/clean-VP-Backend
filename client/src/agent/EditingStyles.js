@@ -179,6 +179,24 @@ export function isQuestion(text) {
     return /^(what|why|how|who|where|when|which|can you explain|explain|describe|tell me|qu[e']|quoi|pourquoi|comment|qui|o[uù] |quand|est-ce que)/.test(s);
 }
 
+/** Auto's finishing grade: request a restrained, named look from the curated
+ * LUT catalog so the existing color pipeline can apply it consistently across
+ * ungraded video clips while preserving clips the user graded by hand. */
+function autoColorGradePrompt(styleId, hasStyleReference) {
+    if (hasStyleReference) {
+        return 'Apply a restrained, consistent color grade to every ungraded video clip. Match the analyzed reference footage’s palette, contrast, and warmth while keeping skin tones credible and detail in highlights and shadows. Use the closest matching curated color look; preserve clips already graded by hand.';
+    }
+    const looks = {
+        interview: 'natural documentary interview with neutral white balance and true-to-life skin tones',
+        podcast: 'natural podcast with neutral white balance, true-to-life skin tones, and subtle contrast',
+        talking_head: 'natural editorial talking head with neutral white balance and true-to-life skin tones',
+        vlog: 'natural lifestyle documentary with balanced warmth and true-to-life skin tones',
+        reel: 'polished social video with lively but true-to-life color and credible skin tones',
+    };
+    const look = looks[styleId] || looks.talking_head;
+    return `Apply a restrained, consistent color grade to every ungraded video clip for a ${look}. Keep exposure and white balance believable, preserve highlight and shadow detail, and avoid an exaggerated tint. Use the closest matching curated color look; preserve clips already graded by hand.`;
+}
+
 /**
  * The Auto playbook: plain prompts, each run through the normal pipeline.
  *
@@ -229,6 +247,9 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
                 key: 'creative',
                 prompt: 'Storyboard the whole video. ROKA Auto creative direction: use the analyzed reference as an edit blueprint. Match its observed main-shot and overlay hierarchy, title and caption treatment, palette, graphic density, motion language, and evidenced transition rhythm while adapting content to the uploaded footage. Create original editable graphics only for roles visible in the reference; do not copy unrelated reference wording or footage. Choose matching sound effects from the project catalog only where the visual/audio beat supports them.',
             });
+        }
+        if (facts.hasVideoSource) {
+            steps.push({ key: 'grade', prompt: autoColorGradePrompt(style.id, facts.hasStyleReference) });
         }
         return steps;
     }
@@ -310,6 +331,9 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
         if (!['reel', 'interview', 'podcast'].includes(style.id) && !facts.hasStyleReference) {
             steps.push({ key: 'motion', prompt: 'Animate automatically' });
         }
+    }
+    if (facts.hasVideoSource) {
+        steps.push({ key: 'grade', prompt: autoColorGradePrompt(style.id, facts.hasStyleReference) });
     }
     return steps;
 }

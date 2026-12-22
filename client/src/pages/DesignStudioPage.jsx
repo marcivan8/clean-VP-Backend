@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 
 import { Logo } from '../components/Logo.jsx';
+import RokaMark from '../components/Assistant/RokaMark.jsx';
 import { useUserPlan } from '../hooks/useUserPlan.js';
 import ProFeatureLock from '../components/ProFeatureLock.jsx';
 import { createDesignProject, loadDesign, saveDesign, isCloudId } from '../lib/designProjects.js';
@@ -237,7 +238,7 @@ function NewDesignDialog({ initialPrompt = '', rokaRunId = '', rokaStepId = '', 
         <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'var(--bg)', color: 'var(--fg)', fontFamily: 'var(--f-sans)' }}>
             <form onSubmit={submit} aria-labelledby="new-design-title" style={{ width: '100%', maxWidth: 440, padding: '28px 24px', borderRadius: 18, background: 'var(--ds-surface-marketing)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <h1 id="new-design-title" style={{ fontFamily: 'var(--f-display)', fontSize: 24, margin: 0 }}>New design</h1>
-                {initialPrompt && <p style={{ margin: 0, color: 'var(--fg-2)', fontSize: 13, lineHeight: 1.5 }}>ROKA has your brief and will start as soon as this project is created.</p>}
+                {initialPrompt && <p style={{ display: 'flex', alignItems: 'flex-start', gap: 9, margin: 0, color: 'var(--fg-2)', fontSize: 13, lineHeight: 1.5 }}><RokaMark state="reading" size={18} /><span>ROKA has your brief and will start as soon as this project is created.</span></p>}
                 <label htmlFor="new-design-name" style={{ fontSize: 13, color: 'var(--fg-2)' }}>Project name</label>
                 <input id="new-design-name" autoFocus value={name} maxLength={120} onChange={e => setName(e.target.value)} placeholder="e.g. Launch thumbnail"
                     style={{ height: 44, padding: '0 12px', borderRadius: 10, border: '1px solid var(--line-strong)', background: 'var(--bg-2)', color: 'var(--fg)', fontSize: 15 }} />

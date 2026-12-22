@@ -10,6 +10,7 @@ import useDeviceType from '../hooks/useDeviceType';
 import { useTranslation } from 'react-i18next';
 import { useApprovalDialog } from '../hooks/useApprovalDialog.js';
 import { AlertTriangle, CheckCircle, XCircle, Clock } from 'lucide-react';
+import RokaMark from './Assistant/RokaMark.jsx';
 
 /**
  * Approval Dialog Component
@@ -40,7 +41,7 @@ export function ApprovalDialog() {
             <div className="approval-dialog">
                 {/* Header */}
                 <div className="approval-dialog-header">
-                    <AlertTriangle className="approval-icon" size={24} />
+                    <RokaMark state="needs-you" size={25} label={t('approvalDialog.rokaNeedsApproval', 'ROKA needs your approval')} />
                     <h2>{title}</h2>
                 </div>
 

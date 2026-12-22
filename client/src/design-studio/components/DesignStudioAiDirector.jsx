@@ -26,6 +26,7 @@ import useTimelineStore from '../../store/useTimelineStore.js';
 import { isReferenceAsset } from '../../utils/assetRoles.js';
 import { buildVideoUrls } from '../../utils/captureProjectThumbnail.js';
 import { captureSourceFrameCandidates } from '../sourceFrameCapture.js';
+import RokaMark from '../../components/Assistant/RokaMark.jsx';
 
 const QUICK_SUGGESTIONS = [
     'Create a bold YouTube thumbnail: big two-line headline, my photo on the right, a red badge',
@@ -500,7 +501,7 @@ export default function DesignStudioAiDirector({
                         transition: 'transform 0.15s ease, box-shadow 0.15s ease',
                     }}
                 >
-                    <Sparkles size={15} color="#00E5FF" />
+                    <RokaMark state={isExecuting ? 'reading' : 'listening'} size={19} />
                     <span>ROKA</span>
                     <span style={{
                         width: '7px',
@@ -543,19 +544,7 @@ export default function DesignStudioAiDirector({
                 justifyContent: 'space-between',
             }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <div style={{
-                        width: '26px',
-                        height: '26px',
-                        borderRadius: '8px',
-                        background: 'linear-gradient(135deg, #0B7C91 0%, #00E5FF 100%)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: '#FFFFFF',
-                        boxShadow: '0 2px 8px rgba(0, 229, 255, 0.3)',
-                    }}>
-                        <Sparkles size={14} />
-                    </div>
+                    <RokaMark state={isExecuting ? 'reading' : 'listening'} size={26} />
                     <div>
                         <div style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A', letterSpacing: '-0.01em' }}>
                             ROKA

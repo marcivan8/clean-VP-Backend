@@ -1285,7 +1285,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
             {/* Header */}
             <div className="roka-chat-header">
                 <div className="roka-chat-header__brand" aria-label="ROKA assistant">
-                    <span className="roka-chat-header__mark"><RokaMark size={25} /></span>
+                    <span className="roka-chat-header__mark"><RokaMark state={isAnalyzing ? 'reading' : 'listening'} size={25} /></span>
                     <span className="roka-chat-header__wordmark">ROKA</span>
                 </div>
                 <div className="flex items-center gap-2">

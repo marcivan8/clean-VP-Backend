@@ -231,11 +231,17 @@ export const COMMANDS = [
         summary: 'Writes custom motion for titles, captions and graphics from a description (slam in, float, glitch, elegant…).',
         phrases: ['animate title', 'animate titles', 'animate text', 'animate captions', 'animate subtitles',
                   'animate selected', 'animate selection', 'animate sticker', 'animate stickers', 'animate logo',
-                  'animate graphics', 'custom animation', 'custom motion', 'design motion', 'motion design',
+                  'animate graphics', 'animate overlay', 'animate overlays', 'animate object', 'animate objects', 'animate shape', 'animate shapes',
+                  'custom animation', 'custom motion', 'design motion', 'motion design',
                   'text animation', 'title animation', 'caption animation',
                   'slam in', 'slams in', 'pop in', 'pops in', 'slide in', 'slides in', 'drop in', 'drops in',
-                  'whip in', 'swing in', 'spin in', 'blur in', 'glitch in', 'fly out', 'flies out', 'shrink out',
-                  'sink out', 'whip out', 'typewriter', 'typing effect', 'type writer', 'title fade', 'text fade',
+                  'whip in', 'swing in', 'spin in', 'blur in', 'glitch in', 'reveal from', 'wipe in',
+                  'slide title', 'slide text', 'slide overlay', 'slide graphic', 'slide caption',
+                  'fly out', 'flies out', 'slide out', 'slides out', 'zoom out', 'zooms out', 'zoom overlay', 'zoom title', 'zoom graphic', 'zoom text', 'zoom icon', 'zoom sticker', 'dissolve out', 'dissolves out',
+                  'dissolve in', 'dissolves in',
+                  'shrink out', 'sink out', 'whip out', 'fade title', 'fade text', 'fade caption', 'fade logo', 'fade overlay', 'fade graphic', 'fade sticker', 'fade icon', 'fade image', 'fade object', 'fade shape',
+                  'dissolve title', 'dissolve text', 'dissolve caption', 'dissolve logo', 'dissolve overlay', 'dissolve graphic', 'dissolve sticker', 'dissolve icon', 'dissolve image', 'dissolve object', 'dissolve shape',
+                  'typewriter', 'typing effect', 'type writer', 'title fade', 'text fade',
                   'text bounce', 'title bounce', 'text shake', 'title shake', 'text float', 'title float',
                   'elegant animation', 'cinematic animation', 'punchy animation', 'smooth animation',
                   'playful animation', 'glitch animation', 'subtle animation',
@@ -931,7 +937,8 @@ export const COMMANDS = [
                   'ajoute une transition', 'ajoute des transitions', 'transition entre', 'mets une transition',
                   'mets des transitions', 'transition flash', 'transition glitch'],
         // "remove the transitions" is not an add.
-        negative: ['remove', 'clear', 'enleve', 'retire', 'supprime'],
+        // A named layer target means an element animation, not an edit at a cut.
+        negative: ['remove', 'clear', 'enleve', 'retire', 'supprime', 'title', 'titles', 'text', 'caption', 'subtitle', 'logo', 'graphic', 'graphics', 'overlay', 'overlays', 'sticker', 'object', 'objects', 'shape', 'shapes', 'icon', 'icons', 'image', 'images', 'element', 'elements', 'layer', 'layers'],
         params: [
             // Matched in this order (first hit wins), longest names first;
             // EditPlanner maps them onto the pack (motion/TransitionFX.js).

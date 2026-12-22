@@ -294,10 +294,10 @@ const TONE_KEYS = ['premium', 'technology', 'viral', 'editorial', 'warm'];
  * client-side before it ever reaches composeMotion, so this server-side
  * check only keeps obviously-wrong values out of the plan early.
  */
-const ENTER_VERBS = ['fade-in', 'rise-in', 'drop-in', 'slide-in', 'slam-in', 'pop-in', 'zoom-in', 'whip-in', 'swing-in', 'spin-in', 'blur-in', 'typewriter', 'word-reveal', 'glitch-in'];
+const ENTER_VERBS = ['fade-in', 'rise-in', 'drop-in', 'slide-in', 'slam-in', 'pop-in', 'zoom-in', 'whip-in', 'swing-in', 'spin-in', 'blur-in', 'typewriter', 'word-reveal', 'glitch-in', 'wipe-in'];
 const EMPHASIS_VERBS = ['punch', 'pulse', 'shake', 'wobble', 'nod', 'flash', 'jiggle', 'bounce'];
 const HOLD_VERBS = ['float', 'breathe', 'sway', 'drift', 'push-in'];
-const EXIT_VERBS = ['fade-out', 'sink-out', 'fly-out', 'shrink-out', 'blur-out', 'whip-out'];
+const EXIT_VERBS = ['fade-out', 'sink-out', 'fly-out', 'shrink-out', 'blur-out', 'whip-out', 'slide-out', 'zoom-out'];
 
 /**
  * R95 PHASE 4 — the words for a designed sequence.

@@ -68,6 +68,8 @@ export const ANTICIPATION = Object.freeze({
     'shrink-out': null, // its own easing is `backIn` — it already winds back; a second one would double the gesture
     'fade-out': null,   // opacity only
     'blur-out': null,   // focus only
+    'zoom-out': null,   // scale and opacity ease in together; its easeInCubic already starts slowly, a wind-up would double it
+    'slide-out': null,  // direction is chosen by the request, so there is no fixed direction to wind up against
 });
 
 /**

@@ -20,7 +20,7 @@ import { authFetch } from '../utils/authFetch.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 
 const STEP_LABEL = {
-    captions: 'captions', transcript: 'transcript', short: 'best moment kept', vertical: 'vertical 9:16', request: 'your request', montage: 'visual montage', storyboard: 'motion storyboard', creative: 'ROKA creative direction', speaker_cards: 'speaker introduction cards', motion: 'semantic motion and sound',
+    captions: 'captions', transcript: 'transcript', short: 'best moment kept', vertical: 'vertical 9:16', request: 'your request', montage: 'visual montage', storyboard: 'motion storyboard', creative: 'ROKA creative direction', speaker_cards: 'speaker introduction cards', motion: 'semantic motion and sound', grade: 'color grade',
     silences: 'silences removed', fillers: 'filler words removed', audio: 'audio levelled',
     multicam: 'virtual camera angles',
     broll: 'b-roll placed',
