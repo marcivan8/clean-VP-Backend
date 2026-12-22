@@ -2418,6 +2418,7 @@ const IDELayout = ({ mode = 'editor' }) => {
              ['camera_motion', result.cameraMotionWarning],
              ['clip', result.clipWarning], ['effect', result.effectWarning]]
                 .forEach(([kind, warning]) => { if (warning) countMetric('export.warning', { ...exportAttrs, kind }); });
+            return { ok: true, filename: result.filename, url: result.url };
         } catch (err) {
             console.error('Export Failed:', err);
             setExportError(err.message);
@@ -2430,11 +2431,42 @@ const IDELayout = ({ mode = 'editor' }) => {
                 duration_ms: nowMs() - exportStartedAt,
                 error_type: /timed out after/i.test(err?.message || '') ? 'timeout' : 'error',
             });
+            return { ok: false, error: err.message || 'The video export failed.' };
         } finally {
             setIsExporting(false);
             clearActiveExport();
         }
     };
+
+    // The Planner can hand off a project selection here. Export the saved edit
+    // with the normal renderer, then return to the Planner with that project
+    // preselected for the post composer.
+    const plannerExportHandlerRef = useRef(null);
+    plannerExportHandlerRef.current = handleExportConfirm;
+    const plannerAutoExportStartedRef = useRef(false);
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('plannerAutoExport') !== '1' || !projectId || plannerAutoExportStartedRef.current) return;
+        const requestedProjectId = params.get('plannerProjectId');
+        if (requestedProjectId && requestedProjectId !== projectId) return;
+        const hasVideo = tracks.some(track => track?.type === 'video' && (track.clips || []).some(clip => !clip?.isChapter && clip?.type !== 'marker' && Number(clip?.duration) > 0));
+        if (!hasVideo || isExporting) return;
+
+        plannerAutoExportStartedRef.current = true;
+        params.delete('plannerAutoExport');
+        params.delete('plannerProjectId');
+        window.history.replaceState(null, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}${window.location.hash}`);
+        setShowExportModal(true);
+        const exportSettings = { platform: null, resolution: '1080p', fps: 30, format: 'mp4', quality: 'high', engine: 'ffmpeg' };
+        void plannerExportHandlerRef.current?.(exportSettings).then(result => {
+            const returnParams = new URLSearchParams({ plannerPostProjectId: projectId });
+            if (!result?.ok) returnParams.set('plannerPostError', result?.error || 'The project could not be exported.');
+            navigate(`/planner?${returnParams.toString()}`, { replace: true });
+        }).catch(error => {
+            const returnParams = new URLSearchParams({ plannerPostProjectId: projectId, plannerPostError: error?.message || 'The project could not be exported.' });
+            navigate(`/planner?${returnParams.toString()}`, { replace: true });
+        });
+    }, [isExporting, navigate, projectId, tracks]);
 
     const handleSaveEditingHabits = async () => {
         const editHistory = useTimelineStore.getState().editHistory || [];

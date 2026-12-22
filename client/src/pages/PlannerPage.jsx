@@ -18,11 +18,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Film, List, Loader2, Plus, X } from 'lucide-react';
+import { ArrowLeft, BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Film, FolderOpen, List, Loader2, Plus, Upload, X } from 'lucide-react';
 import SocialPublisher from '../components/SocialPublisher.jsx';
 import useAgentRunStore from '../store/useAgentRunStore.js';
 import { probeVideo } from '../lib/socialFormat.js';
 import { authFetch } from '../utils/authFetch.js';
+import { listProjects } from '../lib/projectsApi.js';
 import { useUserPlan } from '../hooks/useUserPlan.js';
 import useDeviceType from '../hooks/useDeviceType';
 import ProFeatureLock from '../components/ProFeatureLock.jsx';
@@ -128,6 +129,18 @@ export default function PlannerPage() {
     useEffect(() => {
         try {
             const url = new URL(window.location.href);
+            const plannerPostProjectId = url.searchParams.get('plannerPostProjectId');
+            const plannerPostError = url.searchParams.get('plannerPostError');
+            if (plannerPostProjectId) {
+                setNewPostProjectId(plannerPostProjectId);
+                setNewPostOpen(true);
+                setNewPostSourceId(null);
+                if (plannerPostError) setNotice({ type: 'error', text: plannerPostError });
+                url.searchParams.delete('plannerPostProjectId');
+                url.searchParams.delete('plannerPostError');
+                window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+                return;
+            }
             if (url.searchParams.get('rokaCompose') !== '1') return;
             setNewPostRequest(String(url.searchParams.get('rokaRequest') || '').slice(0, 500));
             setNewPostSourceId(null);
@@ -651,11 +664,18 @@ function PostCard({ post, isPro, busy, timeFmt, t, onReschedule, onCancel, onMar
  * publisher the Shorts panel and Export screen use.
  */
 function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = null, initialProjectId = null, initialRequest = '', platformRunId = '', platformStepId = '' }) {
+    const navigate = useNavigate();
     const [state, setState] = useState({ loading: true, exports: [], error: null, storageUnavailable: false });
     const [exportReloadKey, setExportReloadKey] = useState(0);
     const [picked, setPicked] = useState(null);
     const [video, setVideo] = useState(null);
     const [rokaDraft, setRokaDraft] = useState(null);
+    const [sourceMode, setSourceMode] = useState('');
+    const [projects, setProjects] = useState([]);
+    const [projectsLoading, setProjectsLoading] = useState(false);
+    const [sourceBusy, setSourceBusy] = useState(false);
+    const [sourceError, setSourceError] = useState(null);
+    const deviceFileInputRef = React.useRef(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -679,6 +699,51 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = nu
             || (initialProjectId && state.exports.find(entry => entry.projectId === initialProjectId || entry.project_id === initialProjectId));
         if (item) setPicked(item);
     }, [initialExportId, initialProjectId, picked, state.exports, state.loading]);
+
+    useEffect(() => {
+        if (sourceMode !== 'project') return undefined;
+        let cancelled = false;
+        setProjectsLoading(true);
+        listProjects().then(rows => {
+            if (!cancelled) setProjects((rows || []).filter(project => !project.isDesign));
+        }).catch(error => {
+            if (!cancelled) setSourceError(error?.message || 'Projects could not be loaded.');
+        }).finally(() => { if (!cancelled) setProjectsLoading(false); });
+        return () => { cancelled = true; };
+    }, [sourceMode]);
+
+    const importDeviceVideo = async file => {
+        if (!file) return;
+        setSourceBusy(true);
+        setSourceError(null);
+        try {
+            const initResponse = await authFetch('/api/social/uploads/init', {
+                method: 'POST',
+                body: JSON.stringify({ name: file.name, contentType: file.type || 'application/octet-stream', size: file.size }),
+            });
+            const initBody = await initResponse.json().catch(() => ({}));
+            if (!initResponse.ok || !initBody.sessionUrl || !initBody.destPath) throw new Error(initBody.error || 'The video upload could not start.');
+            const uploadResponse = await fetch(initBody.sessionUrl, {
+                method: 'PUT',
+                headers: { 'Content-Type': file.type || 'application/octet-stream' },
+                body: file,
+            });
+            if (!uploadResponse.ok) throw new Error('The video upload did not finish. Check your connection and try again.');
+            const completeResponse = await authFetch('/api/social/uploads/complete', {
+                method: 'POST',
+                body: JSON.stringify({ destPath: initBody.destPath, name: file.name }),
+            });
+            const completeBody = await completeResponse.json().catch(() => ({}));
+            if (!completeResponse.ok || !completeBody.export?.mediaUrl) throw new Error(completeBody.error || 'The uploaded video could not be prepared for posting.');
+            setPicked(completeBody.export);
+            setSourceMode('');
+        } catch (error) {
+            setSourceError(error?.message || 'The video could not be imported.');
+        } finally {
+            setSourceBusy(false);
+            if (deviceFileInputRef.current) deviceFileInputRef.current.value = '';
+        }
+    };
 
     useEffect(() => {
         if (!picked) return undefined;
@@ -789,9 +854,42 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = nu
 
                 {!picked && state.loading && <p style={{ fontSize: 13, color: '#566274' }}><Loader2 size={14} className="animate-spin" style={{ verticalAlign: 'middle' }} /> {t('planner.loadingExports', 'Loading your exports…')}</p>}
                 {!picked && state.error && <p role="alert" style={{ fontSize: 13, color: '#b42318' }}>{state.error}</p>}
-                {!picked && !state.loading && !state.error && (state.exports.length === 0 || (platformRunId && scopedExports.length === 0)) && (
+                {!picked && !platformRunId && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 9, margin: '14px 0' }}>
+                        <button type="button" onClick={() => { setSourceMode(sourceMode === 'project' ? '' : 'project'); setSourceError(null); }}
+                            style={{ minHeight: 82, display: 'flex', alignItems: 'center', gap: 11, padding: '12px 13px', textAlign: 'left', color: '#15263a', background: sourceMode === 'project' ? '#eaf8fa' : '#fff', border: `1px solid ${sourceMode === 'project' ? '#67c8d3' : 'rgba(21,31,48,.13)'}`, borderRadius: 14, cursor: 'pointer' }}>
+                            <span style={{ width: 36, height: 36, flex: '0 0 auto', display: 'grid', placeItems: 'center', color: '#087c91', background: '#e6f5f7', borderRadius: 11 }}><FolderOpen size={18} /></span>
+                            <span><strong style={{ display: 'block', fontSize: 13 }}>Project</strong><small style={{ display: 'block', marginTop: 3, color: '#64748b', fontSize: 11, lineHeight: 1.35 }}>Export the edited video</small></span>
+                        </button>
+                        <button type="button" onClick={() => { setSourceMode('import'); setSourceError(null); deviceFileInputRef.current?.click(); }} disabled={sourceBusy}
+                            style={{ minHeight: 82, display: 'flex', alignItems: 'center', gap: 11, padding: '12px 13px', textAlign: 'left', color: '#15263a', background: sourceMode === 'import' ? '#eaf8fa' : '#fff', border: `1px solid ${sourceMode === 'import' ? '#67c8d3' : 'rgba(21,31,48,.13)'}`, borderRadius: 14, cursor: sourceBusy ? 'wait' : 'pointer', opacity: sourceBusy ? .7 : 1 }}>
+                            <span style={{ width: 36, height: 36, flex: '0 0 auto', display: 'grid', placeItems: 'center', color: '#087c91', background: '#e6f5f7', borderRadius: 11 }}>{sourceBusy ? <Loader2 size={18} className="animate-spin" /> : <Upload size={18} />}</span>
+                            <span><strong style={{ display: 'block', fontSize: 13 }}>{sourceBusy ? 'Uploading…' : 'Import'}</strong><small style={{ display: 'block', marginTop: 3, color: '#64748b', fontSize: 11, lineHeight: 1.35 }}>Choose a video from device</small></span>
+                        </button>
+                        <input ref={deviceFileInputRef} type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm" hidden onChange={event => importDeviceVideo(event.target.files?.[0])} />
+                    </div>
+                )}
+                {!picked && sourceMode === 'project' && !platformRunId && (
+                    <div style={{ display: 'grid', gap: 7, margin: '0 0 12px', maxHeight: '34vh', overflowY: 'auto' }}>
+                        {projectsLoading && <p style={{ margin: 0, fontSize: 12, color: '#566274' }}><Loader2 size={13} className="animate-spin" style={{ verticalAlign: 'middle' }} /> Loading projects…</p>}
+                        {!projectsLoading && projects.length === 0 && <p style={{ margin: 0, color: '#64748b', fontSize: 12 }}>No editable video projects found.</p>}
+                        {projects.map(project => (
+                            <button key={project.id} type="button" onClick={() => navigate(`/editor/${encodeURIComponent(project.id)}?plannerAutoExport=1&plannerProjectId=${encodeURIComponent(project.id)}`)}
+                                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', textAlign: 'left', color: '#15263a', background: '#fff', border: '1px solid rgba(21,31,48,.12)', borderRadius: 12, cursor: 'pointer' }}>
+                                <span style={{ width: 34, height: 34, flex: '0 0 auto', display: 'grid', placeItems: 'center', color: '#087c91', background: '#e6f5f7', borderRadius: 10 }}><Film size={16} /></span>
+                                <span style={{ flex: 1, minWidth: 0 }}><strong style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12.5 }}>{project.name || 'Untitled project'}</strong><small style={{ display: 'block', marginTop: 2, color: '#64748b', fontSize: 10.5 }}>Open, export, then return to Planner</small></span>
+                                <ChevronRight size={15} color="#667386" />
+                            </button>
+                        ))}
+                    </div>
+                )}
+                {!picked && sourceError && <p role="alert" style={{ margin: '0 0 10px', padding: '9px 11px', color: '#a33b2f', background: '#fff4f1', border: '1px solid #f0d0c8', borderRadius: 10, fontSize: 12 }}>{sourceError}</p>}
+                {!picked && !state.loading && !state.error && state.exports.length === 0 && !sourceMode && !platformRunId && (
+                    <p style={{ margin: '0 0 8px', fontSize: 12, color: '#566274', lineHeight: 1.5 }}>Choose a project to export its edit, import a video from your device, or select a recent export when one is available.</p>
+                )}
+                {!picked && !state.loading && !state.error && platformRunId && (state.exports.length === 0 || scopedExports.length === 0) && (
                     <p style={{ fontSize: 13, color: '#566274', lineHeight: 1.5 }}>
-                        {platformRunId && initialProjectId && state.exports.length > 0
+                        {initialProjectId && state.exports.length > 0
                             ? 'I can only schedule an export from this edited project. Its export is not available yet. Return to the editor, finish exporting, then resume this ROKA task.'
                             : state.storageUnavailable
                             ? t('planner.noCloud', 'Exports are not stored in the cloud on this server, so they cannot be posted from here.')
@@ -801,6 +899,7 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = nu
                 )}
                 {!picked && scopedExports.length > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '58vh', overflowY: 'auto', padding: '2px 3px 4px 1px' }}>
+                        {!platformRunId && <div style={{ padding: '2px 3px', color: '#64748b', fontSize: 10, fontWeight: 700, letterSpacing: '.12em' }}>RECENT EXPORTS</div>}
                         {scopedExports.map(item => (
                             <button key={item.id} type="button" onClick={() => setPicked(item)}
                                 style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 13px', textAlign: 'left', cursor: 'pointer', color: '#151b27', background: '#ffffff', border: '1px solid rgba(21,31,48,.12)', borderRadius: 14, boxShadow: '0 3px 10px rgba(20,31,48,.04)' }}>

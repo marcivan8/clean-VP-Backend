@@ -20,6 +20,7 @@
 'use strict';
 
 const express = require('express');
+const { randomUUID } = require('crypto');
 const { authenticateUser } = require('../middleware/auth');
 const {
     listProviders, getProvider, isConfigured, clientId, clientSecret,
@@ -476,7 +477,69 @@ router.post('/publications', authenticateUser, socialGate, async (req, res) => {
 // The user's own exports, newest first, for the Planner's "New post" (R175).
 // Lists exports/<user>/ in storage (per-project folders and older loose
 // files), videos only, with the project's name when it still exists.
-const POSTABLE_EXPORT = /\.(mp4|mov|webm)$/i;
+const POSTABLE_EXPORT = /\.(mp4|mov|m4v|webm)$/i;
+const PLANNER_UPLOAD_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+const SAFE_VIDEO_MIME = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v', 'application/octet-stream']);
+router.post('/uploads/init', authenticateUser, socialGate, async (req, res) => {
+    const bucket = storageConfig.bucket;
+    if (!bucket || storageConfig.useLocalStorage) return res.status(503).json({ error: 'Device uploads require cloud storage.' });
+    const name = basename(req.body?.name).replace(/[^a-zA-Z0-9._-]/g, '_').slice(-160) || 'video.mp4';
+    const contentType = String(req.body?.contentType || 'application/octet-stream').toLowerCase();
+    const size = Number(req.body?.size);
+    if (!POSTABLE_EXPORT.test(name) || !SAFE_VIDEO_MIME.has(contentType) || !(size > 0) || size > PLANNER_UPLOAD_MAX_BYTES) {
+        return res.status(400).json({ error: 'Choose an MP4, MOV, or WebM video up to 2 GB.' });
+    }
+    try {
+        const userId = String(req.user.id);
+        const destPath = `exports/${userId}/planner-uploads/${randomUUID()}-${name}`;
+        const [sessionUrl] = await bucket.file(destPath).createResumableUpload({
+            origin: req.headers.origin || '*',
+            metadata: {
+                contentType,
+                metadata: { userId, originalName: name, uploadPurpose: 'planner-post', expectedSize: String(size) },
+            },
+        });
+        return res.json({ sessionUrl, destPath });
+    } catch (error) {
+        console.error('[social] Planner upload init failed:', error.message);
+        return res.status(500).json({ error: 'Could not start the video upload.' });
+    }
+});
+
+router.post('/uploads/complete', authenticateUser, socialGate, async (req, res) => {
+    const bucket = storageConfig.bucket;
+    if (!bucket || storageConfig.useLocalStorage) return res.status(503).json({ error: 'Device uploads require cloud storage.' });
+    const userId = String(req.user.id);
+    const destPath = String(req.body?.destPath || '');
+    const name = basename(req.body?.name).slice(0, 200);
+    const expectedPrefix = `exports/${userId}/planner-uploads/`;
+    if (!destPath.startsWith(expectedPrefix) || destPath.slice(expectedPrefix.length).includes('/') || !POSTABLE_EXPORT.test(name)) {
+        return res.status(400).json({ error: 'The uploaded video path is invalid.' });
+    }
+    try {
+        const file = bucket.file(destPath);
+        const [exists] = await file.exists();
+        if (!exists) return res.status(404).json({ error: 'The uploaded video could not be found.' });
+        const [metadata] = await file.getMetadata();
+        const size = Number(metadata?.size) || 0;
+        const owner = metadata?.metadata?.userId;
+        if (owner && String(owner) !== userId) return res.status(403).json({ error: 'The uploaded video belongs to another account.' });
+        if (!(size > 0) || size > PLANNER_UPLOAD_MAX_BYTES) return res.status(400).json({ error: 'The uploaded video is empty or larger than 2 GB.' });
+        return res.json({ export: {
+            id: destPath,
+            mediaUrl: `/api/proxy/gcs-media/${destPath.split('/').map(encodeURIComponent).join('/')}`,
+            name,
+            projectId: null,
+            projectName: name,
+            size,
+            createdAt: metadata?.timeCreated || new Date().toISOString(),
+        } });
+    } catch (error) {
+        console.error('[social] Planner upload completion failed:', error.message);
+        return res.status(500).json({ error: 'Could not finish storing the video.' });
+    }
+});
+
 router.get('/exports', authenticateUser, socialGate, async (req, res) => {
     const bucket = storageConfig.bucket;
     if (!bucket || storageConfig.useLocalStorage) return res.json({ exports: [], storageUnavailable: true });
