@@ -562,23 +562,23 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         showToast('Component removed from library');
     };
 
-    const handleToggleBackgroundRemoval = async (layerId) => {
+    const handleToggleBackgroundRemoval = async (layerId, intensityOverride = null, forceRefine = false) => {
         const targetId = layerId || selectedLayerId;
         const target = layers.find(l => l.id === targetId && (l.type === 'image' || l.src || l.url || l.sourceUrl || l.id === 'subject'))
             || layers.find(l => l.type === 'image' || l.src || l.url || l.sourceUrl || l.id === 'subject');
 
         if (!target) {
             showToast('No image or photo layer found to isolate');
-            return;
+            return false;
         }
 
         const imgSrc = target.src || target.url || target.sourceUrl;
         if (!imgSrc) {
             showToast('Target layer has no image source');
-            return;
+            return false;
         }
 
-        if (target.backgroundRemoved) {
+        if (target.backgroundRemoved && !forceRefine) {
             setLayers(prev => prev.map(l => {
                 if (l.id === target.id) {
                     return {
@@ -591,35 +591,35 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                 return l;
             }));
             showToast(`Restored original background for "${target.name || 'image'}"`);
-            return;
+            return true;
         }
 
         showToast('Removing background with semantic AI...');
         try {
-            const transparentDataUrl = await removeBackgroundFromImage(imgSrc);
+            const intensity = Math.max(0, Math.min(100, Number(intensityOverride ?? target.backgroundRemovalIntensity ?? 55)));
+            const source = target.backgroundRemoved ? (target.originalSrc || imgSrc) : imgSrc;
+            const transparentDataUrl = await removeBackgroundFromImage(source, { intensity });
+            if (!transparentDataUrl || transparentDataUrl === source) throw new Error('The image processor returned no cutout.');
             setLayers(prev => prev.map(l => {
                 if (l.id === target.id) {
                     return {
                         ...l,
-                        originalSrc: l.originalSrc || imgSrc,
+                        originalSrc: l.originalSrc || source,
                         src: transparentDataUrl,
                         url: transparentDataUrl,
                         sourceUrl: transparentDataUrl,
                         backgroundRemoved: true,
+                        backgroundRemovalIntensity: intensity,
                         opacity: 100,
                     };
                 }
                 return l;
             }));
             showToast(`Isolated subject and removed background from "${target.name || 'image'}"`);
+            return true;
         } catch (err) {
-            setLayers(prev => prev.map(l => {
-                if (l.id === target.id) {
-                    return { ...l, backgroundRemoved: true, opacity: 100 };
-                }
-                return l;
-            }));
-            showToast(`Applied subject cutout to "${target.name || 'image'}"`);
+            showToast(`Background removal failed: ${err?.message || 'could not create a cutout'}`);
+            return false;
         }
     };
 

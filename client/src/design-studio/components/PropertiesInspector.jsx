@@ -53,6 +53,10 @@ export default function PropertiesInspector({
     const primaryLayer = selectedLayers[0] || null;
     const [activeTab, setActiveTab] = useState('design'); // 'design' | 'settings' | 'surfaces'
     const [copiedProps, setCopiedProps] = useState(null);
+    const [backgroundRemovalIntensityDraft, setBackgroundRemovalIntensityDraft] = useState(null);
+    const backgroundRemovalIntensity = backgroundRemovalIntensityDraft?.layerId === primaryLayer?.id
+        ? backgroundRemovalIntensityDraft.value
+        : Number(primaryLayer?.backgroundRemovalIntensity ?? 55);
 
     const handleChange = (key, val) => {
         if (!primaryLayer || !onUpdateLayer) return;
@@ -378,6 +382,36 @@ export default function PropertiesInspector({
             {/* TAB 2: SETTINGS */}
             {activeTab === 'settings' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                    {primaryLayer && (primaryLayer.type === 'image' || primaryLayer.src || primaryLayer.id === 'subject') && (
+                        <section style={{ border: '1px solid #DCE7EE', borderRadius: 10, padding: 12, background: '#F7FAFC' }}>
+                            <span style={{ fontSize: 11, color: '#64748B', fontWeight: 700, display: 'block', marginBottom: 8 }}>IMAGE CUTOUT</span>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+                                <label htmlFor="background-removal-intensity" style={{ color: '#334155', fontSize: 12 }}>Cutout intensity</label>
+                                <span style={{ color: '#0B7C91', fontSize: 11, fontWeight: 700 }}>{backgroundRemovalIntensity}%</span>
+                            </div>
+                            <input
+                                id="background-removal-intensity"
+                                aria-label="Background removal intensity"
+                                type="range"
+                                min="0"
+                                max="100"
+                                step="1"
+                                value={backgroundRemovalIntensity}
+                                onChange={event => setBackgroundRemovalIntensityDraft({ layerId: primaryLayer.id, value: Number(event.target.value) })}
+                                style={{ width: '100%', accentColor: '#0B9CAF' }}
+                            />
+                            <p style={{ margin: '3px 0 10px', color: '#718096', fontSize: 11, lineHeight: 1.4 }}>
+                                Higher values remove more uncertain edge pixels. Apply again to refine an existing cutout.
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => onToggleBackgroundRemoval?.(primaryLayer.id, backgroundRemovalIntensity, true)}
+                                style={{ width: '100%', padding: '8px 10px', color: '#fff', background: '#087C91', border: 0, borderRadius: 7, fontSize: 12, fontWeight: 650, cursor: 'pointer' }}
+                            >
+                                {primaryLayer.backgroundRemoved ? 'Refine cutout' : 'Remove background'}
+                            </button>
+                        </section>
+                    )}
                     {primaryLayer ? (
                         <>
                             <div>

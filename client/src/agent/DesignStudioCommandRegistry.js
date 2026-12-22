@@ -1110,7 +1110,7 @@ export const DESIGN_COMMANDS = [
             'cut out person', 'cut out image', 'remove background from image', 'remove background from photo',
             'remove photo background', 'strip background', 'make background transparent'
         ],
-        execute: (params, ctx) => {
+        execute: async (params, ctx) => {
             const layers = ctx.layers || [];
             let target = null;
             if (ctx.selectedLayerId) {
@@ -1127,20 +1127,14 @@ export const DESIGN_COMMANDS = [
                 return { success: false, message: 'No image or photo layer found on canvas to remove background from.' };
             }
 
-            if (ctx.setLayers) {
-                ctx.setLayers(prev => prev.map(l => {
-                    if (l.id === target.id) {
-                        return { ...l, backgroundRemoved: true, opacity: 100 };
-                    }
-                    return l;
-                }));
-            }
-
             if (ctx.onRemoveBackground) {
-                Promise.resolve(ctx.onRemoveBackground(target.id)).catch(() => {});
+                const applied = await ctx.onRemoveBackground(target.id, target.backgroundRemovalIntensity ?? 55);
+                if (applied === false) return { success: false, message: `Background removal did not change "${target.name || 'image'}".` };
+            } else {
+                return { success: false, message: 'Background removal is not available in this workspace.' };
             }
 
-            return { success: true, message: `Removed background from "${target.name || 'image'}" with AI.` };
+            return { success: true, message: `Removed background from "${target.name || 'image'}". The cutout is ready to preview and refine in Settings.` };
         },
     },
 

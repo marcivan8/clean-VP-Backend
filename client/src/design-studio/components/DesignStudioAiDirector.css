@@ -153,11 +153,11 @@
 
 .ds-roka-chat__messages {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   flex-direction: column;
   gap: 12px;
-  min-height: 110px;
-  max-height: 340px;
+  min-height: 0;
+  max-height: min(300px, 42vh);
   overflow: auto;
   padding: 20px 18px 16px;
   background: linear-gradient(145deg, #edf2f6 0%, #f6f8fb 100%);
@@ -314,7 +314,7 @@
   .ds-roka-launcher { right: 14px; bottom: 14px; min-height: 48px; padding: 0 16px; }
   .ds-roka-chat { right: 10px; bottom: 10px; width: calc(100% - 20px); max-height: calc(100% - 20px); border-radius: 20px; }
   .ds-roka-chat__header { min-height: 66px; padding: 10px 13px; }
-  .ds-roka-chat__messages { max-height: none; padding: 15px 13px; }
+  .ds-roka-chat__messages { max-height: min(42vh, 300px); padding: 15px 13px; }
   .ds-roka-chat__message { max-width: 94%; padding: 11px 12px; font-size: 12.5px; }
   .ds-roka-chat__suggestions { padding-right: 12px; padding-left: 12px; }
   .ds-roka-chat__composer { padding: 10px 11px 12px; }

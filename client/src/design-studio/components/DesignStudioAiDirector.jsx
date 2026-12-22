@@ -176,7 +176,14 @@ export default function DesignStudioAiDirector({
 
         // Tier 1: fast local parser for single edits (instant, free).
         if (!build) {
-            const localResult = await executeDesignCommand(textToRun, ctx);
+            setIsExecuting(true);
+            setStatusMessage({ type: 'info', text: 'Applying your change to the design...' });
+            let localResult;
+            try {
+                localResult = await executeDesignCommand(textToRun, ctx);
+            } catch (localError) {
+                localResult = { success: false, message: localError.message, results: [] };
+            }
             const hasUnrecognized = Array.isArray(localResult.results) && localResult.results.some(r => !r.success || /unrecognized/i.test(r.message || ''));
             if (localResult.success && !hasUnrecognized) {
                 await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
@@ -186,8 +193,10 @@ export default function DesignStudioAiDirector({
                 setHistory(prev => [...prev, { role: 'assistant', text: localResult.message, success: true }]);
                 setStatusMessage({ type: 'success', text: localResult.message });
                 setTimeout(() => setStatusMessage(null), 5000);
+                setIsExecuting(false);
                 return;
             }
+            setIsExecuting(false);
         }
 
         // Tier 2: the AI art director, with the real format, brand kit,

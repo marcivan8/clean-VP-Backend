@@ -55,7 +55,7 @@ async function getOrInitImageSegmenter() {
             baseOptions: { modelAssetPath: MODEL_URL, delegate },
             runningMode: 'IMAGE',
             outputCategoryMask: true,
-            outputConfidenceMasks: false,
+            outputConfidenceMasks: true,
         });
 
         try {
@@ -78,7 +78,7 @@ async function getOrInitImageSegmenter() {
  * @param {HTMLImageElement} img
  * @returns {Promise<string|null>} Data URL or null if failed / non-human
  */
-async function segmentWithMediaPipe(img) {
+async function segmentWithMediaPipe(img, options = {}) {
     try {
         const segmenter = await getOrInitImageSegmenter();
         if (!segmenter) return null;
@@ -86,13 +86,23 @@ async function segmentWithMediaPipe(img) {
         const result = segmenter.segment(img);
         if (!result || !result.categoryMask) return null;
 
-        const maskData = result.categoryMask.getAsUint8Array();
-        const maskW = result.categoryMask.width;
-        const maskH = result.categoryMask.height;
+        const categoryMask = result.categoryMask;
+        const confidenceMasks = result.confidenceMasks || [];
+        const maskW = categoryMask?.width || confidenceMasks[0]?.width;
+        const maskH = categoryMask?.height || confidenceMasks[0]?.height;
+        if (!maskW || !maskH) return null;
+        const maskData = categoryMask?.getAsUint8Array?.() || null;
+        const confidenceData = confidenceMasks.map(mask => mask.getAsFloat32Array?.() || null);
+        const intensity = Math.max(0, Math.min(100, Number(options.intensity ?? 55)));
+        // Higher intensity removes more uncertain edge/background pixels.
+        const threshold = 0.18 + (intensity / 100) * 0.38;
 
         let personPixels = 0;
         for (let i = 0; i < maskData.length; i++) {
-            if (maskData[i] > 0) personPixels++;
+            const confidence = confidenceData.length > 1 && confidenceData.some(Boolean)
+                ? confidenceData.slice(1).reduce((sum, mask) => sum + (mask?.[i] || 0), 0)
+                : (maskData?.[i] > 0 ? 1 : 0);
+            if (confidence >= threshold) personPixels++;
         }
 
         // If no significant person detected (< 0.8% of pixels), fall back to contour flood-fill
@@ -110,12 +120,15 @@ async function segmentWithMediaPipe(img) {
         const d = maskImgData.data;
 
         for (let i = 0; i < maskData.length; i++) {
-            const isSubject = maskData[i] > 0;
+            const foregroundConfidence = confidenceData.length > 1 && confidenceData.some(Boolean)
+                ? Math.min(1, confidenceData.slice(1).reduce((sum, mask) => sum + (mask?.[i] || 0), 0))
+                : (maskData?.[i] > 0 ? 1 : 0);
+            const alpha = Math.max(0, Math.min(1, (foregroundConfidence - (threshold - 0.13)) / 0.26));
             const pIdx = i * 4;
             d[pIdx] = 255;
             d[pIdx + 1] = 255;
             d[pIdx + 2] = 255;
-            d[pIdx + 3] = isSubject ? 255 : 0;
+            d[pIdx + 3] = Math.round(alpha * 255);
         }
         mCtx.putImageData(maskImgData, 0, 0);
 
@@ -196,8 +209,9 @@ function fallbackFloodFillRemoval(img, options = {}) {
         { r: 0, g: 0, b: 0 }
     );
 
-    const tolerance = options.tolerance || 38;
-    const feather = options.feather || 16;
+    const intensity = Math.max(0, Math.min(100, Number(options.intensity ?? 55)));
+    const tolerance = options.tolerance ?? (20 + intensity * 0.5);
+    const feather = options.feather ?? 16;
     const visited = new Uint8Array(w * h);
     const queue = [];
 
@@ -276,7 +290,7 @@ export function removeBackgroundFromImage(src, options = {}) {
         img.onload = async () => {
             try {
                 // Tier 1: Try on-device MediaPipe semantic person segmentation
-                const mpResult = await segmentWithMediaPipe(img);
+                const mpResult = await segmentWithMediaPipe(img, options);
                 if (mpResult) {
                     resolve(mpResult);
                     return;
