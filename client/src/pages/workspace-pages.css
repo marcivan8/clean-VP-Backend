@@ -95,6 +95,21 @@
   box-shadow: 0 16px 34px rgba(20,31,48,.12), inset 0 1px rgba(255,255,255,.9);
 }
 
+.vibed-planner-page .planner-attention-item {
+  overflow: hidden;
+}
+
+@media (max-width: 640px) {
+  .vibed-planner-page .planner-attention-item {
+    grid-template-columns: auto minmax(0, 1fr) !important;
+  }
+
+  .vibed-planner-page .planner-attention-actions {
+    grid-column: 2;
+    justify-content: flex-start !important;
+  }
+}
+
 .vibed-planner-page [role="alert"],
 .vibed-planner-page [role="status"] {
   background: #ffffff !important;

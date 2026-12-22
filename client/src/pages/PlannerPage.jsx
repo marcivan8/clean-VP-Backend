@@ -28,6 +28,7 @@ import useDeviceType from '../hooks/useDeviceType';
 import ProFeatureLock from '../components/ProFeatureLock.jsx';
 import PerformanceDashboard from '../components/planner/PerformanceDashboard.jsx';
 import RokaMark from '../components/Assistant/RokaMark.jsx';
+import { groupPlannerAttentionRuns, plannerAttentionSummary } from '../lib/plannerAttention.js';
 import './workspace-pages.css';
 import {
     canScheduleAt, dayKey, gridRange, groupByDay, localInputValue, monthGrid, moveToDay, postActions, postTime,
@@ -163,19 +164,7 @@ export default function PlannerPage() {
     // editor. The Planner is only useful for items that need a decision or a
     // recovery action. Collapse repeated identical attempts so old retries do
     // not turn this into a wall of duplicate cards.
-    const plannerAttentionRuns = useMemo(() => {
-        const actionable = new Set(['awaiting_plan_approval', 'awaiting_short_review', 'awaiting_schedule_approval', 'blocked', 'interrupted']);
-        const grouped = new Map();
-        for (const run of agentRuns) {
-            if (!actionable.has(run.status)) continue;
-            const title = String(run.goal?.request || run.goal?.label || 'ROKA task').trim();
-            const key = [run.projectId || '', run.goal?.kind || '', title.toLowerCase(), run.status, String(run.stopReason || '').trim().toLowerCase()].join('|');
-            const existing = grouped.get(key);
-            if (existing) existing.duplicateCount += 1;
-            else grouped.set(key, { ...run, displayTitle: title, duplicateCount: 1 });
-        }
-        return [...grouped.values()];
-    }, [agentRuns]);
+    const plannerAttentionRuns = useMemo(() => groupPlannerAttentionRuns(agentRuns), [agentRuns]);
     const byDay = useMemo(() => groupByDay(filteredPosts), [filteredPosts]);
 
     const load = useCallback(async () => {
@@ -387,26 +376,37 @@ export default function PlannerPage() {
                     </div>
                 </div>
 
-                {plannerAttentionRuns.length > 0 && <section aria-label={t('planner.rokaAttentionTitle', 'ROKA tasks needing attention')} data-testid="planner-agent-runs" style={{ ...surface, padding: isMobile ? 13 : 18, marginBottom: 18, background: 'linear-gradient(135deg, #ffffff 0%, #f6f8fc 100%)', borderColor: 'rgba(21,31,48,.12)' }}>
+                {plannerAttentionRuns.length > 0 && <section aria-label={t('planner.rokaAttentionTitle', 'ROKA tasks needing attention')} data-testid="planner-agent-runs" style={{ ...surface, boxSizing: 'border-box', width: '100%', minWidth: 0, padding: isMobile ? 13 : 18, marginBottom: 18, background: 'linear-gradient(135deg, #ffffff 0%, #f6f8fc 100%)', borderColor: 'rgba(21,31,48,.12)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 10 }}>
                         <div><div style={{ display: 'flex', alignItems: 'center', gap: 7, color: '#566274', font: '600 10px var(--f-mono)', letterSpacing: '.14em' }}><RokaMark state="needs-you" size={16} />{t('planner.rokaAttentionEyebrow', 'ROKA · NEEDS YOUR ATTENTION')}</div><div style={{ marginTop: 4, color: '#566274', fontSize: 12 }}>{t('planner.rokaAttentionDescription', 'Approvals and tasks that need a retry appear here.')}</div></div>
                         <span aria-label={`${plannerAttentionRuns.length} tasks`} style={{ minWidth: 26, height: 26, display: 'grid', placeItems: 'center', padding: '0 6px', borderRadius: 999, color: '#151b27', background: '#edf1f6', font: '600 11px var(--f-mono)' }}>{plannerAttentionRuns.length}</span>
                     </div>
-                    <div style={{ display: 'grid', gap: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8 }}>
                         {plannerAttentionRuns.map(run => {
                             const isBlocked = ['blocked', 'interrupted'].includes(run.status);
-                            const needsUser = isBlocked || ['awaiting_schedule_approval', 'awaiting_short_review', 'awaiting_plan'].includes(run.status);
+                            const needsUser = isBlocked || ['awaiting_schedule_approval', 'awaiting_short_review', 'awaiting_plan_approval'].includes(run.status);
                             const title = run.displayTitle;
+                            const attentionSummary = plannerAttentionSummary(run);
                             const status = run.status === 'awaiting_schedule_approval' ? 'Waiting for schedule approval'
                                 : run.status === 'awaiting_short_review' ? 'Shorts ready for review'
                                     : run.status === 'blocked' ? 'Needs attention' : run.status === 'interrupted' ? 'Paused after interruption'
                                         : run.currentActivity || run.stage || 'Working';
-                            return <div key={run.id} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 13px', border: '1px solid rgba(21,31,48,.12)', borderRadius: 14, background: '#f4f6fa' }}>
-                                <RokaMark state={needsUser ? 'needs-you' : run.status === 'done' ? 'done' : 'reading'} size={19} />
-                                <div style={{ minWidth: 0, flex: '1 1 240px' }}><div style={{ color: '#151b27', fontSize: 13, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</div><div style={{ color: isBlocked ? '#925000' : '#566274', fontSize: 11, marginTop: 3 }}>{status}{run.currentDomain ? ` · ${run.currentDomain}` : ''}{run.progress > 0 && run.progress < 100 ? ` · ${run.progress}%` : ''}{run.duplicateCount > 1 ? ` · ${run.duplicateCount} ${t('planner.similarAttempts', 'similar attempts')}` : ''}</div>{run.stopReason && <div style={{ color: '#566274', fontSize: 11, lineHeight: 1.45, marginTop: 5 }}>{run.stopReason}</div>}</div>
-                                {run.goal?.kind === 'post_export' && <button type="button" onClick={() => { setNewPostSourceId(run.goal?.params?.sourceId || null); setNewPostOpen(true); }} style={{ ...ghostBtn, minHeight: 34, fontSize: 11, padding: '0 12px' }}>Resume post</button>}
-                                {run.projectId && run.goal?.kind !== 'post_export' && <button type="button" onClick={() => navigate(`/editor/${run.projectId}`)} style={{ ...ghostBtn, minHeight: 34, fontSize: 11, padding: '0 12px' }}>Open in editor</button>}
-                            </div>;
+                            return <article key={run.id} className="planner-attention-item" style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto', alignItems: 'start', gap: 12, minWidth: 0, maxWidth: '100%', boxSizing: 'border-box', padding: '12px 13px', border: '1px solid rgba(21,31,48,.12)', borderRadius: 14, background: '#f4f6fa' }}>
+                                <span style={{ paddingTop: 2 }}><RokaMark state={needsUser ? 'needs-you' : run.status === 'done' ? 'done' : 'reading'} size={19} /></span>
+                                <div style={{ minWidth: 0, width: '100%', overflow: 'hidden' }}>
+                                    <div title={title} style={{ color: '#151b27', fontSize: 13, fontWeight: 650, lineHeight: 1.4, overflowWrap: 'anywhere', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' }}>{title}</div>
+                                    <div style={{ color: isBlocked ? '#925000' : '#566274', fontSize: 11, lineHeight: 1.45, marginTop: 3, overflowWrap: 'anywhere' }}>{status}{run.currentDomain ? ` · ${run.currentDomain}` : ''}{run.progress > 0 && run.progress < 100 ? ` · ${run.progress}%` : ''}{run.duplicateCount > 1 ? ` · ${run.duplicateCount} ${t('planner.similarAttempts', 'similar attempts')}` : ''}</div>
+                                    {attentionSummary && <div style={{ color: '#566274', fontSize: 11, lineHeight: 1.45, marginTop: 5 }}>{attentionSummary}</div>}
+                                    {run.stopReason && <details style={{ marginTop: 5, minWidth: 0, color: '#566274', fontSize: 11 }}>
+                                        <summary style={{ cursor: 'pointer', width: 'fit-content', color: '#566274', fontWeight: 600 }}>Task details</summary>
+                                        <p style={{ margin: '6px 0 0', lineHeight: 1.5, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{run.stopReason}</p>
+                                    </details>}
+                                </div>
+                                <div className="planner-attention-actions" style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 6, maxWidth: '100%' }}>
+                                    {run.goal?.kind === 'post_export' && <button type="button" onClick={() => { setNewPostSourceId(run.goal?.params?.sourceId || null); setNewPostOpen(true); }} style={{ ...ghostBtn, minHeight: 34, fontSize: 11, padding: '0 12px' }}>Resume post</button>}
+                                    {run.projectId && run.goal?.kind !== 'post_export' && <button type="button" onClick={() => navigate(`/editor/${run.projectId}`)} style={{ ...ghostBtn, minHeight: 34, fontSize: 11, padding: '0 12px' }}>Open in editor</button>}
+                                </div>
+                            </article>;
                         })}
                     </div>
                 </section>}

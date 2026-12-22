@@ -12,10 +12,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import {
-    Sparkles, ArrowUp, CheckCircle2, AlertCircle,
-    ChevronDown, ChevronUp, Bot, CornerDownLeft, Plus, Loader2
-} from 'lucide-react';
+import { ArrowUp, ChevronDown, Loader2 } from 'lucide-react';
 import { executeDesignCommand } from '../../agent/DesignStudioCommandRegistry.js';
 import { authFetch } from '../../utils/authFetch.js';
 import { STARTER_COMPONENTS } from '../designSystem.js';
@@ -27,16 +24,13 @@ import { isReferenceAsset } from '../../utils/assetRoles.js';
 import { buildVideoUrls } from '../../utils/captureProjectThumbnail.js';
 import { captureSourceFrameCandidates } from '../sourceFrameCapture.js';
 import RokaMark from '../../components/Assistant/RokaMark.jsx';
+import './DesignStudioAiDirector.css';
 
 const QUICK_SUGGESTIONS = [
-    'Create a bold YouTube thumbnail: big two-line headline, my photo on the right, a red badge',
-    'Remove the background',
-    'Animate this design',
-    'Make headline larger, push left',
-    'Set corner radius to 24px',
-    'Union selected shapes',
-    'Distribute spacing evenly',
-    'Review design for contrast',
+    { label: 'YouTube thumbnail', prompt: 'Create a bold YouTube thumbnail with a large two-line headline and use the strongest available photo from this project.' },
+    { label: 'Remove background', prompt: 'Remove the background from the selected image.' },
+    { label: 'Animate design', prompt: 'Animate this design with a clean entrance and exit.' },
+    { label: 'Check contrast', prompt: 'Review the design for contrast and improve any text that is hard to read.' },
 ];
 
 function getSourceNarrativeContext(timeline) {
@@ -86,7 +80,7 @@ export default function DesignStudioAiDirector({
     const [history, setHistory] = useState([
         {
             role: 'assistant',
-            text: 'Describe a whole design ("create a launch thumbnail with…") and I will build it with your brand kit, components and images, or ask for one change ("make the headline bigger"). Every result is one undo.',
+            text: 'Describe a design or ask for a change. I can use this project’s brand kit, components and images. Each result is one undo.',
         },
     ]);
     const [statusMessage, setStatusMessage] = useState(null);
@@ -475,252 +469,88 @@ export default function DesignStudioAiDirector({
 
     if (!isExpanded) {
         return (
-            <div style={{
-                position: 'absolute',
-                bottom: '44px',
-                right: '20px',
-                zIndex: 60,
-            }}>
-                <button
-                    type="button"
-                    onClick={() => setIsExpanded(true)}
-                    style={{
-                        padding: '10px 18px',
-                        background: 'rgba(15, 23, 42, 0.92)',
-                        backdropFilter: 'blur(16px)',
-                        color: '#FFFFFF',
-                        border: '1px solid rgba(0, 229, 255, 0.4)',
-                        borderRadius: '999px',
-                        boxShadow: '0 10px 30px rgba(0, 229, 255, 0.25), 0 0 20px rgba(0, 229, 255, 0.15)',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        fontWeight: 700,
-                        fontSize: '12.5px',
-                        transition: 'transform 0.15s ease, box-shadow 0.15s ease',
-                    }}
-                >
-                    <RokaMark state={isExecuting ? 'reading' : 'listening'} size={19} />
-                    <span>ROKA</span>
-                    <span style={{
-                        width: '7px',
-                        height: '7px',
-                        borderRadius: '50%',
-                        background: '#10B981',
-                        display: 'inline-block',
-                        boxShadow: '0 0 8px #10B981',
-                    }} />
-                </button>
-            </div>
+            <button
+                className="ds-roka-launcher"
+                type="button"
+                onClick={() => setIsExpanded(true)}
+                aria-label="Open ROKA design assistant"
+            >
+                <RokaMark state={isExecuting ? 'reading' : 'listening'} size={22} />
+                <span>ROKA</span>
+                <span className={`ds-roka-presence${isExecuting ? ' is-working' : ''}`} />
+            </button>
         );
     }
 
     return (
-        <div style={{
-            position: 'absolute',
-            bottom: '44px',
-            right: '20px',
-            width: '380px',
-            maxWidth: 'calc(100% - 40px)',
-            background: 'rgba(255, 255, 255, 0.90)',
-            backdropFilter: 'blur(24px) saturate(190%)',
-            border: '1px solid rgba(0, 229, 255, 0.35)',
-            borderRadius: '20px',
-            boxShadow: '0 24px 50px -10px rgba(15, 23, 42, 0.25), 0 0 28px -4px rgba(0, 229, 255, 0.18)',
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-            userSelect: 'none',
-            zIndex: 60,
-        }}>
-            {/* Elevated Header */}
-            <div style={{
-                padding: '12px 16px',
-                background: 'rgba(248, 250, 252, 0.85)',
-                borderBottom: '1px solid rgba(226, 232, 240, 0.7)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-            }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <RokaMark state={isExecuting ? 'reading' : 'listening'} size={26} />
-                    <div>
-                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A', letterSpacing: '-0.01em' }}>
-                            ROKA
-                        </div>
+        <section className="ds-roka-chat" aria-label="ROKA Design Studio chat">
+            <header className="ds-roka-chat__header">
+                <div className="ds-roka-chat__identity">
+                    <span className="ds-roka-chat__mark"><RokaMark state={isExecuting ? 'reading' : 'listening'} size={28} /></span>
+                    <div className="ds-roka-chat__identity-copy">
+                        <strong>ROKA</strong>
+                        <span>DESIGN ASSISTANT</span>
                     </div>
                 </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '5px',
-                        padding: '3px 8px',
-                        background: isExecuting ? 'rgba(0, 229, 255, 0.12)' : 'rgba(240, 249, 251, 0.9)',
-                        borderRadius: '999px',
-                        border: isExecuting ? '1px solid rgba(0, 229, 255, 0.4)' : '1px solid rgba(11, 124, 145, 0.2)',
-                    }}>
-                        <div style={{
-                            width: '6px',
-                            height: '6px',
-                            borderRadius: '50%',
-                            background: isExecuting ? '#00E5FF' : '#10B981',
-                            boxShadow: isExecuting ? '0 0 8px #00E5FF' : '0 0 6px #10B981',
-                        }} />
-                        <span style={{ fontSize: '10px', color: isExecuting ? '#00B4D8' : '#0B7C91', fontWeight: 700, letterSpacing: '0.04em' }}>
-                            {isExecuting ? 'THINKING' : 'READY'}
-                        </span>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={() => setIsExpanded(false)}
-                        title="Minimize"
-                        style={{ background: 'transparent', border: 'none', color: '#64748B', cursor: 'pointer', padding: '2px', display: 'flex', alignItems: 'center' }}
-                    >
-                        <ChevronDown size={16} />
+                <div className="ds-roka-chat__header-actions">
+                    <span className={`ds-roka-chat__status${isExecuting ? ' is-working' : ''}`} role="status">
+                        <i />{isExecuting ? 'WORKING' : 'READY'}
+                    </span>
+                    <button className="ds-roka-chat__icon-button" type="button" onClick={() => setIsExpanded(false)} aria-label="Minimize ROKA chat" title="Minimize">
+                        <ChevronDown size={18} />
                     </button>
                 </div>
-            </div>
+            </header>
 
-            {/* Message Stream */}
-            <div style={{
-                maxHeight: '160px',
-                overflowY: 'auto',
-                padding: '12px 16px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '8px',
-                fontSize: '12px',
-                background: 'transparent',
-            }}>
+            <div className="ds-roka-chat__messages" aria-live="polite">
                 {history.map((msg, i) => (
-                    <div
-                        key={i}
-                        style={{
-                            alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                            maxWidth: '90%',
-                            padding: '8px 12px',
-                            borderRadius: msg.role === 'user' ? '14px 14px 2px 14px' : '14px 14px 14px 2px',
-                            background: msg.role === 'user' ? 'linear-gradient(135deg, #0B7C91 0%, #086374 100%)' : 'rgba(255, 255, 255, 0.95)',
-                            color: msg.role === 'user' ? '#FFFFFF' : '#1E293B',
-                            border: msg.role === 'user' ? 'none' : '1px solid #E2E8F0',
-                            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
-                            lineHeight: 1.45,
-                        }}
-                    >
+                    <div key={i} className={`ds-roka-chat__message ds-roka-chat__message--${msg.role}`}>
+                        {msg.role === 'assistant' && <span className="ds-roka-chat__message-mark"><RokaMark state="listening" size={17} /></span>}
                         {msg.text}
                     </div>
                 ))}
             </div>
 
+            {statusMessage && (
+                <div className={`ds-roka-chat__activity ds-roka-chat__activity--${statusMessage.type || 'info'}`} role="status">
+                    {statusMessage.type === 'info' ? <Loader2 size={14} /> : <i />}
+                    <span>{statusMessage.text}</span>
+                </div>
+            )}
+
             {recoverableRun && (
-                <div role="status" style={{ margin: '0 14px 8px', padding: '10px 12px', borderRadius: 12,
-                    background: 'rgba(245, 158, 11, 0.10)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#334155', fontSize: 11.5 }}>
-                    <div style={{ fontWeight: 700, marginBottom: 4 }}>Design task paused</div>
-                    <div style={{ marginBottom: 8 }}>{recoverableRun.stopReason || 'The saved design request can be retried safely.'}</div>
-                    <button type="button" disabled={isExecuting} onClick={() => handleExecute(recoverableRun.goal?.request, recoverableRun)}
-                        style={{ border: 0, borderRadius: 999, padding: '7px 12px', background: '#FFFFFF', color: '#111827', fontWeight: 700, cursor: isExecuting ? 'wait' : 'pointer' }}>
+                <div className="ds-roka-chat__recovery" role="status">
+                    <strong>Design task paused</strong>
+                    <span>{recoverableRun.stopReason || 'The saved design request can be retried safely.'}</span>
+                    <button type="button" disabled={isExecuting} onClick={() => handleExecute(recoverableRun.goal?.request, recoverableRun)}>
                         Resume saved request
                     </button>
                 </div>
             )}
 
-            {/* Quick Prompt Suggestions */}
-            <div style={{
-                padding: '8px 14px',
-                display: 'flex',
-                gap: '6px',
-                overflowX: 'auto',
-                background: 'rgba(248, 250, 252, 0.7)',
-                borderTop: '1px solid rgba(226, 232, 240, 0.6)',
-            }}>
-                {QUICK_SUGGESTIONS.map((sug, i) => (
-                    <button
-                        key={i}
-                        type="button"
-                        onClick={() => handleExecute(sug)}
-                        style={{
-                            padding: '4px 10px',
-                            background: '#FFFFFF',
-                            border: '1px solid rgba(11, 124, 145, 0.25)',
-                            borderRadius: '999px',
-                            fontSize: '11px',
-                            fontWeight: 500,
-                            color: '#0B7C91',
-                            whiteSpace: 'nowrap',
-                            cursor: 'pointer',
-                            boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
-                            transition: 'all 0.15s ease',
-                        }}
-                        onMouseEnter={(e) => {
-                            e.currentTarget.style.borderColor = '#00E5FF';
-                            e.currentTarget.style.boxShadow = '0 0 8px rgba(0, 229, 255, 0.3)';
-                        }}
-                        onMouseLeave={(e) => {
-                            e.currentTarget.style.borderColor = 'rgba(11, 124, 145, 0.25)';
-                            e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.02)';
-                        }}
-                    >
-                        {sug}
-                    </button>
-                ))}
+            <div className="ds-roka-chat__suggestions" aria-label="Suggested design requests">
+                <span className="ds-roka-chat__suggestions-label">TRY ASKING</span>
+                <div className="ds-roka-chat__suggestions-list">
+                    {QUICK_SUGGESTIONS.map(suggestion => (
+                        <button key={suggestion.label} type="button" disabled={isExecuting} onClick={() => handleExecute(suggestion.prompt)}>
+                            {suggestion.label}
+                        </button>
+                    ))}
+                </div>
             </div>
 
-            {/* Premium Command Input Bar */}
-            <div style={{ padding: '10px 14px 12px', background: 'rgba(255, 255, 255, 0.95)', borderTop: '1px solid rgba(226, 232, 240, 0.6)' }}>
-                <form
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        handleExecute();
-                    }}
-                    style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        background: '#F8FAFC',
-                        border: '1px solid #E2E8F0',
-                        borderRadius: '12px',
-                        padding: '4px 6px 4px 12px',
-                        boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.03)',
-                    }}
-                >
-                    <input
-                        type="text"
-                        value={promptText}
-                        onChange={(e) => setPromptText(e.target.value)}
-                        placeholder="Ask AI or describe layout changes..."
-                        style={{
-                            flex: 1,
-                            background: 'transparent',
-                            border: 'none',
-                            outline: 'none',
-                            fontSize: '12.5px',
-                            color: '#0F172A',
-                        }}
-                    />
-                    <button
-                        type="submit"
-                        disabled={isExecuting}
-                        style={{
-                            padding: '7px 12px',
-                            background: isExecuting ? '#94A3B8' : 'linear-gradient(135deg, #0B7C91 0%, #00E5FF 100%)',
-                            color: '#FFFFFF',
-                            border: 'none',
-                            borderRadius: '8px',
-                            cursor: isExecuting ? 'not-allowed' : 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            boxShadow: isExecuting ? 'none' : '0 2px 8px rgba(0, 229, 255, 0.3)',
-                            transition: 'all 0.2s ease',
-                        }}
-                    >
-                        {isExecuting ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <ArrowUp size={14} />}
-                    </button>
-                </form>
-            </div>
-        </div>
+            <form className="ds-roka-chat__composer" onSubmit={event => { event.preventDefault(); handleExecute(); }}>
+                <input
+                    type="text"
+                    value={promptText}
+                    onChange={event => setPromptText(event.target.value)}
+                    placeholder="Describe a design or ask for a change…"
+                    aria-label="Message ROKA"
+                />
+                <button type="submit" disabled={isExecuting || !promptText.trim()} aria-label={isExecuting ? 'ROKA is working' : 'Send message'}>
+                    {isExecuting ? <Loader2 size={18} /> : <ArrowUp size={19} />}
+                </button>
+            </form>
+        </section>
     );
 }
