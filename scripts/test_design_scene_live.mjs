@@ -137,6 +137,45 @@ await check('9:16 aspect ratio produces a scene that fits the frame with no unre
     }
 });
 
+await check('a full ROKA-authored SceneSchema scene is normalized, validated and placed through the shared compound renderer', async () => {
+    loadTracks(BASE_TRACKS, { aspectRatio: '9:16' });
+    const authoredScene = {
+        schemaVersion: 1,
+        name: 'Car journey explainer',
+        frame: { aspectRatio: '16:9', w: 1920, h: 1080 },
+        duration: 4,
+        meta: { rationale: 'The car movement makes the route explanation concrete.' },
+        nodes: [{
+            id: 'car-group', type: 'group', name: 'Car journey', start: 0, duration: 4,
+            transform: { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 }, animations: [],
+            children: [{
+                id: 'car-body', type: 'shape', name: 'Car body', start: 0, duration: 4,
+                transform: { x: 50, y: 50, scale: 1, rotation: 0, opacity: 1 },
+                size: { w: 360, h: 180 },
+                vector: { kind: 'rect', fill: '#7C3AED', radius: 32 },
+                effects: [{ kind: 'glow', params: { color: '#7C3AED', intensity: 0.3, radius: 8 } }],
+                animations: [{ startTime: 0, duration: 2, keyframes: [
+                    { time: 0, properties: { x: 18, opacity: 0 } },
+                    { time: 2, properties: { x: 82, opacity: 1 }, easing: 'easeInOutCubic' },
+                ] }],
+            }],
+        }],
+    };
+    const placed = S.getState().designScene('Explain the route', {
+        plan: { tone: 'original', authoredScene }, start: 0, duration: 10, wholeVideo: true, asCompound: true,
+    });
+    assert.equal(placed.success, true, placed.error || 'authored scene placement failed');
+    const state = S.getState();
+    const scene = state.scenes[placed.sceneId];
+    assert.equal(scene.frame.aspectRatio, '9:16', 'the model frame must be adapted to the active editor frame');
+    assert.equal(scene.frame.w, 1080);
+    assert.ok(scene.nodes[0].children[0].animations.length, 'node keyframes were lost during scene normalization');
+    const compound = state.tracks.flatMap(track => track.clips || []).find(clip => (clip.id === placed.compoundClipId || clip.clipId === placed.compoundClipId) && clip.isCompound);
+    assert.ok(compound?.isCompound, 'authored layers did not use the shared compound preview/export path');
+    assert.equal(compound.compoundLayers.length, 1);
+    assert.equal(compound.compoundLayers[0].effects[0].kind, 'glow', 'render-supported effects should survive scene placement');
+});
+
 await check('an empty brief is refused with something to act on, not a silent no-op', async () => {
     loadTracks(BASE_TRACKS);
     const engine = typeof MediaExecutionEngine === 'function' ? new MediaExecutionEngine() : MediaExecutionEngine;

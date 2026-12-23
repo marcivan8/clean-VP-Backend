@@ -2,6 +2,16 @@ import { mediaExecutionEngine } from './MediaExecutionEngine.js';
 import { ValidationService } from './ValidationService.js';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { isSilentNoop } from './editChangeCheck.js';
+import { reviewChangedTimelineCuts } from './timelineCutReview.js';
+
+const CUT_REVIEW_ACTIONS = new Set([
+    'silence_removal', 'remove_filler_words', 'remove_repeated_takes', 'cut_segment', 'cutSegment',
+    'cut_source_range', 'reorder_segment', 'reorderSegment', 'reorder_clips', 'organize_clips',
+    'long_form_edit', 'longFormEdit', 'create_video_from_assets', 'smart_cleanup',
+    'remove_repetition', 'removeRepetition', 'polish_short', 'repurpose_shorts', 'auto_reel',
+    'trim_clip', 'trimClip', 'split_clip', 'splitClip', 'remove_clip', 'removeClip', 'extract_short',
+    'apply_storyboard', 'storyboard_video',
+]);
 
 /** Shared post-compile path for every edit surface. */
 export async function executeVerifiedEdit(commands, plan, { signal = null, onProgress = null } = {}) {
@@ -41,5 +51,13 @@ export async function executeVerifiedEdit(commands, plan, { signal = null, onPro
             partialResult: true,
         };
     }
-    return { success: true, execution, validation, results: execution.results || [] };
+    // R201: take a bounded, read-only visual look at cuts introduced or moved
+    // by this edit. Review failures are advisory and must never invalidate a
+    // structurally valid edit or make Auto roll back the work.
+    const shouldReviewCuts = commands.some(command => CUT_REVIEW_ACTIONS.has(String(command?.action || command?.operation || '')));
+    const editReview = shouldReviewCuts
+        ? await reviewChangedTimelineCuts({ beforeTracks: before.tracks || [], signal })
+        : null;
+    const reviewedExecution = editReview ? { ...execution, editReview } : execution;
+    return { success: true, execution: reviewedExecution, validation, results: execution.results || [], ...(editReview ? { editReview } : {}) };
 }

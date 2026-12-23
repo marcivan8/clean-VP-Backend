@@ -91,6 +91,8 @@ const dir = code(read('../client/src/design-studio/components/DesignStudioAiDire
 ok(/const build = isBuildRequest\(textToRun\);[\s\S]{0,4000}?if \(!build\)/.test(dir), 'a full brief skips the local parser');
 ok(/applyDesignOperations\(layers, data\.operations/.test(dir) && /result\.applied === 0/.test(dir), 'the AI\'s answer goes through the gate, and "nothing changed" is said');
 ok(/catalog: buildComponentCatalog\(components\)/.test(dir) && /media: modelMedia\.map\(m => \(\{ id: m\.id, name: m\.name \}\)\)/.test(dir) && /format: \{ w: format\?\.w/.test(dir), 'the AI gets the library, the media ids and the real format size');
+ok(/if \(result\.applied > 0 && typeof capturePreview === 'function'\)/.test(dir), 'every successful AI build or edit reviews the rendered artboard');
+ok(/if \(d\.source === 'ai'\)[\s\S]{0,1800}\/api\/ai\/design-review/.test(page), 'an applied AI variation is reviewed from the actual artboard render');
 
 console.log('\n§4 server');
 const routes = read('../routes/aiRoutes.js');

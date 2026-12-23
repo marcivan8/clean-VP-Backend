@@ -27,6 +27,7 @@ import { buildAssetManifest } from './AssetManifest.js';
 import { planSourceMoments } from './SourceMomentPlanner.js';
 import { validateMotionExpression } from '../motion/MotionExpression.js';
 import { currentAutoRunId } from './autoRunContext.js';
+import { formatTimelineCutReview } from './timelineCutReview.js';
 
 /**
  * The footage effects the AI may put on a clip.
@@ -2715,10 +2716,11 @@ export class VideoEditorTools {
         return {
             success: verifiedEdit.success,
             message: verifiedEdit.success
-                ? `✓ Complete edit applied — ${plan.step_count} steps completed.`
+                ? `✓ Complete edit applied — ${plan.step_count} steps completed.${formatTimelineCutReview(verifiedEdit.editReview)}`
                 : `Complete edit failed verification: ${verifiedEdit.error || executionResult.error} — review the partial result before continuing.`,
             editPlan: plan,
             results: executionResult.results,
+            ...(verifiedEdit.editReview ? { editReview: verifiedEdit.editReview } : {}),
             ...(verifiedEdit.validation ? { validation: verifiedEdit.validation } : {}),
             ...(verifiedEdit.partialResult ? { partialResult: true } : {}),
         };

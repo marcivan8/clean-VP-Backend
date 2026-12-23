@@ -23,7 +23,7 @@ import {
 import { buildComponent } from '../motion/ComponentLibrary.js';
 import { clipsInGroup, computeGroupMoveUpdates, computeGroupDuplicateSpecs } from '../motion/ClipGrouping.js';
 // R94 — PHASE 1 + 6: a designed graphic is a scene, checked before it lands.
-import { sceneFromPlacements, flattenScene, normalizeScene } from '../motion/SceneSchema.js';
+import { sceneFromPlacements, flattenScene, normalizeScene, frameForAspect } from '../motion/SceneSchema.js';
 import { autoFixScene, safeZoneForAspect, describeIssues } from '../motion/SceneValidator.js';
 import { composeSceneFromBrief, subjectFromClips } from '../motion/SceneDirector.js';
 import { resolveCaptionArtDirection } from '../motion/CaptionArtDirector.js';
@@ -2822,6 +2822,37 @@ const useTimelineStore = create(
                 const st = get();
                 const aspectRatio = st.aspectRatio || '16:9';
                 const at = Math.max(0, Number.isFinite(Number(opts.start)) ? Number(opts.start) : st.currentTime);
+                // ROKA may return a fully authored SceneSchema composition.
+                // Normalize it into the editor's canonical model and route it
+                // through the same validator, flattening, history and renderer
+                // path as every hand-built scene. No parallel renderer or
+                // unvalidated timeline mutation is introduced.
+                const authored = opts.plan?.authoredScene;
+                if (authored && typeof authored === 'object') {
+                    let scene;
+                    try {
+                        scene = normalizeScene({ ...authored, frame: frameForAspect(aspectRatio) });
+                    } catch (err) {
+                        return { success: false, error: `The authored scene could not be normalized: ${err.message}` };
+                    }
+                    if (!scene || !Array.isArray(scene.nodes) || scene.nodes.length === 0) {
+                        return { success: false, error: 'The authored scene has no editable layers.' };
+                    }
+                    const placed = get()._placeScene(scene, { start: at, label: scene.name || 'ROKA scene', asCompound: !!opts.asCompound });
+                    if (!placed.success) return placed;
+                    const sceneNodes = listNodes(scene).map(({ node }) => node).filter(node => node.type !== 'group' && node.type !== 'composition');
+                    return {
+                        ...placed,
+                        plan: {
+                            tone: String(opts.plan?.tone || 'original'),
+                            pacing: 'authored',
+                            beats: sceneNodes.slice(0, 12).map(node => String(node.name || node.content || node.type || 'graphic').slice(0, 80)),
+                            rationale: Array.isArray(scene.meta?.rationale) ? scene.meta.rationale : (scene.meta?.rationale ? [String(scene.meta.rationale)] : []),
+                        },
+                        scenePlan: opts.plan,
+                        placeholders: [],
+                    };
+                }
                 const timelineVideos = (st.tracks || [])
                     .filter(t => t.type === 'video')
                     .flatMap(t => t.clips || []);

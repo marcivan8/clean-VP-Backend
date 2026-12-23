@@ -838,7 +838,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
     };
 
     // Direction swap handler (supports both static directions and AI-synthesized directions)
-    const applyDirection = (dir) => {
+    const applyDirection = async (dir) => {
         pushUndo();
         const d = typeof dir === 'string'
             ? (directions.find(item => item.id === dir) || DIRECTIONS.find(item => item.id === dir) || DIRECTIONS[0])
@@ -847,6 +847,37 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         if (d.layers && Array.isArray(d.layers)) {
             setLayers(d.layers);
             showToast(`Loaded ${d.title || d.name || 'Direction'}`);
+            if (d.source === 'ai') {
+                setVariationsNote('Reviewing the selected AI direction…');
+                try {
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    const preview = await captureDesignPreview();
+                    if (!preview) {
+                        setVariationsNote('Direction applied. Visual review could not capture the artboard.');
+                        return;
+                    }
+                    const response = await authFetch('/api/ai/design-review', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            preview,
+                            brief: briefText,
+                            format: currentFormat,
+                            designType: currentFormat?.id,
+                            layers: d.layers,
+                        }),
+                    });
+                    const review = await response.json().catch(() => null);
+                    if (response.ok && review?.success) {
+                        const firstFix = review.findings?.[0]?.fix;
+                        setVariationsNote(`Visual check ${review.score}/100.${firstFix ? ` ${firstFix}` : ' No material visual issues found.'}`);
+                    } else {
+                        setVariationsNote('Direction applied. The visual critic was unavailable.');
+                    }
+                } catch (error) {
+                    console.warn('[DesignStudio] selected AI variation review failed:', error.message);
+                    setVariationsNote('Direction applied. The visual critic was unavailable.');
+                }
+            }
             return;
         }
 

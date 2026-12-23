@@ -437,11 +437,13 @@ async function generateScenePlan({
     beats = [],
     tone = '',
     platform = '',
+    aspectRatio = '16:9',
     timeoutMs,
     signal,
     buildPrompt,
     cleanPlan,
     maxTokens = 0,
+    creativeScene = false,
 }) {
     const startTime = Date.now();
     const cleanBrief = String(brief || '').trim().slice(0, 600);
@@ -506,7 +508,12 @@ async function generateScenePlan({
     }
 
     const timeout = Number(timeoutMs) > 0 ? Number(timeoutMs) : (Number(process.env.MOTION_AI_TIMEOUT_MS) || DEFAULT_SCENE_TIMEOUT_MS);
-    const model = resolveModel('gpt-4o', targetCapability);
+    // A fully authored scene benefits from stronger spatial/composition
+    // reasoning. Keep the higher-cost model scoped to creative scene plans;
+    // all other motion and Brain requests retain their existing model route.
+    const model = creativeScene && effectiveProvider === 'openai'
+        ? (process.env.OPENAI_SCENE_DESIGN_MODEL || 'gpt-4o')
+        : resolveModel('gpt-4o', targetCapability);
 
     let rawOutput = null;
     let failureCategory = null;
@@ -528,6 +535,7 @@ async function generateScenePlan({
             beats: beatList,
             tone: tone ? String(tone).slice(0, 40) : '',
             platform: platform ? String(platform).slice(0, 40) : '',
+            aspectRatio: String(aspectRatio || '16:9').slice(0, 8),
         });
 
         const requestParams = {

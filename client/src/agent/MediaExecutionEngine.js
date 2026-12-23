@@ -1837,6 +1837,7 @@ export class MediaExecutionEngine {
                                     brief: generationBrief,
                                     transcript,
                                     timelineWords,
+                                    aspectRatio: st.aspectRatio || '16:9',
                                     timelineAnchored: true,
                                     editingStyle: autoStyle,
                                     autoCreative: true,
@@ -1847,7 +1848,8 @@ export class MediaExecutionEngine {
                             const scenePlan = response.ok ? (await response.json().catch(() => ({})))?.plan : null;
                             const hasOriginalScene = Array.isArray(scenePlan?.beats) && scenePlan.beats.some(beat =>
                                 (Array.isArray(beat.generatedArtwork) && beat.generatedArtwork.length > 0)
-                                || (Array.isArray(beat.generated3D?.objects) && beat.generated3D.objects.length > 0));
+                                || (Array.isArray(beat.generated3D?.objects) && beat.generated3D.objects.length > 0))
+                                || (Array.isArray(scenePlan?.authoredScene?.nodes) && scenePlan.authoredScene.nodes.length > 0);
                             if (hasOriginalScene) {
                                 const composed = this._callStore(store, 'designScene', generationBrief, {
                                     plan: scenePlan,
@@ -1855,20 +1857,26 @@ export class MediaExecutionEngine {
                                     duration: timelineEnd,
                                     wholeVideo: true,
                                     timelineAnchored: true,
-                                    asCompound: false,
+                                    asCompound: true,
                                 });
                                 if (composed?.success && Number(composed.clipCount) > 0) {
                                     const fresh = useTimelineStore.getState();
-                                    const clipIds = (fresh.tracks || []).flatMap(track => track.clips || [])
+                                    const placedClips = (fresh.tracks || []).flatMap(track => track.clips || [])
                                         .filter(clip => !clipsBefore.has(clip.id)
-                                            && (clip.template?.params?.generated || clip.vector?.generated))
-                                        .map(clip => clip.id);
-                                    const generatedCount = clipIds.length;
+                                            && (clip.isCompound || clip.template?.params?.generated || clip.vector?.generated));
+                                    const clipIds = placedClips.map(clip => clip.id);
+                                    const generatedCount = placedClips.reduce((count, clip) => count + (Array.isArray(clip.compoundLayers) ? clip.compoundLayers.length : 1), 0);
+                                    const review = composed.compoundClipId ? await reviewDesignedScene({
+                                        compoundClipId: composed.compoundClipId,
+                                        scenePlan,
+                                        tone: scenePlan.tone,
+                                        signal: job?.signal,
+                                    }) : { status: 'not_reviewed', reason: 'compound_clip_unavailable' };
                                     return {
                                         action,
                                         success: true,
-                                        message: `Auto placed ${generatedCount} original transcript-grounded vector/3D layer(s) across ${autoStyle} story moments. Interview and Podcast styles remain excluded from automatic graphics.`,
-                                        details: { clipIds, generatedCount, style: autoStyle, source: 'scene-plan' },
+                                        message: `Auto placed ${generatedCount} original transcript-grounded vector/3D layer(s) across ${autoStyle} story moments.${review.status === 'reviewed' ? ` Rendered visual review completed${review.applied?.length ? ` with ${review.applied.length} safe fix(es)` : ''}.` : ''} Interview and Podcast styles remain excluded from automatic graphics.`,
+                                        details: { clipIds, generatedCount, style: autoStyle, source: 'scene-plan', visualReview: review },
                                     };
                                 }
                             }
@@ -2081,6 +2089,7 @@ export class MediaExecutionEngine {
                             skillGuidance: String(args.skillGuidance || '').slice(0, 4000),
                             transcript,
                             timelineWords: timelineWords.length ? timelineWords : undefined,
+                            aspectRatio: st.aspectRatio || '16:9',
                             timelineAnchored: wholeVideo && timelineWords.length > 0,
                             editingStyle: st.editingStyle || null,
                             ...(args.autoCreative === true ? { autoCreative: true } : {}),
@@ -2100,17 +2109,18 @@ export class MediaExecutionEngine {
                 }
 
                 if (wholeVideo && timelineWords.length) {
+                    const hasAuthoredScene = Array.isArray(plan?.authoredScene?.nodes) && plan.authoredScene.nodes.length > 0;
                     const anchoredBeats = Array.isArray(plan?.beats)
                         ? plan.beats.filter(beat => Number.isFinite(Number(beat.timelineStart)) && Number.isFinite(Number(beat.timelineEnd)))
                         : [];
-                    if (anchoredBeats.length < (args.autoCreative === true ? 1 : 2)) {
+                    if (!hasAuthoredScene && anchoredBeats.length < (args.autoCreative === true ? 1 : 2)) {
                         if (args.autoCreative === true) {
                             return { action, success: false, message: 'ROKA could not build a transcript-timed creative direction for this edit, so the timeline was left unchanged.' };
                         }
                         plan = buildTranscriptMotionFallback(timelineWords, referenceStyle);
                         usedAiPlan = false;
                     }
-                    if (!plan || !Array.isArray(plan.beats) || plan.beats.length < (args.autoCreative === true ? 1 : 2)) {
+                    if (!plan || (!hasAuthoredScene && (!Array.isArray(plan.beats) || plan.beats.length < (args.autoCreative === true ? 1 : 2)))) {
                         return { action, success: false, message: 'I could not find enough timed speech to build a multi-beat motion sequence, so I left the timeline unchanged.' };
                     }
                 }

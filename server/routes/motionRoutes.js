@@ -338,7 +338,7 @@ function sceneSfxCatalogFor(text, level = 'full', limit = 20) {
     }));
 }
 
-function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, referenceStyle = null, brandKit = null, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {}, sfxCatalog = [], timelineAnchored = false, autoCreative = false, editingStyle = '' }) {
+function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, tone, platform, aspectRatio = '16:9', referenceStyle = null, brandKit = null, techniques = [], useVibedStandards = false, visualCatalog = {}, graphicCatalog = {}, graphicParamCatalog = {}, sfxCatalog = [], timelineAnchored = false, autoCreative = false, editingStyle = '' }) {
     // R103 — the shortlist retrieved from the knowledge base for THIS brief.
     // Absent (an older caller, or nothing scored) means the block is simply
     // not in the prompt and the model free-forms verbs exactly as before.
@@ -409,6 +409,8 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         ] : []),
         ...(autoCreative ? [
             `ROKA AUTONOMOUS CREATIVE DIRECTION (style: ${editingStyle || 'talking_head'}): build the visual language from this video's ideas, not from a fixed style recipe or a repeated stock layout. Decide which spoken moments benefit from graphics, how many scenes the story needs, and how each one should look and move. Use original editable generatedArtwork or generated3D when a custom illustration, object, comparison, process, place, or metaphor will clarify the words; use catalog components only when they genuinely fit. Vary composition, palette, typography, per-layer shadow/glow, animation, and camera choreography according to each concept. Do not force a graphic on every line. Ground all factual claims and labels in the transcript or brief, and omit anything speculative.`,
+            'You may author the complete editable composition directly as "authoredScene" using the editor SceneSchema. Prefer that when a concept needs coordinated layers, groups, masks, effects, vector paths, custom keyframes, or a 3D scene. The scene must fit the supplied frame and duration, use seconds for timing and percent x/y transforms, and contain only editor-supported scene nodes and effects. Build scenes from native editable text/shape/group/composition nodes; use shape.vector for vector art and template.kind="3d-scene" with a bounded editable scene payload for 3D. Do not return code, expressions, URLs, external assets, or unsupported AE-only concepts.',
+            'A valid authoredScene has {"schemaVersion":1,"name":"...","frame":{"aspectRatio":"16:9","w":1920,"h":1080},"duration":8,"nodes":[{"id":"...","type":"group|composition|text|shape|image|sticker","name":"...","start":0,"duration":3,"transform":{"x":50,"y":50,"scale":1,"rotation":0,"opacity":1},"size":{"w":600,"h":240},"style":{"fontFamily":"Inter","fontSize":64,"fontWeight":700,"color":"#FFFFFF","fill":"#7C3AED","stroke":"#FFFFFF","strokeWidth":2},"content":"...","vector":{"kind":"path","pathData":"M ...","fill":"#7C3AED"},"template":{"kind":"3d-scene","params":{"scene":{"objects":[]}}},"effects":[{"kind":"glow","params":{"color":"#7C3AED","intensity":0.5,"radius":12}}],"animations":[{"startTime":0,"duration":0.6,"keyframes":[{"time":0,"properties":{"opacity":0,"scale":0.9},"easing":"easeOutCubic"},{"time":0.6,"properties":{"opacity":1,"scale":1},"easing":"easeOutCubic"}]}],"children":[]}],"meta":{"rationale":"..."}}. Omit irrelevant fields. Keep each composition readable and purposeful, with stable unique IDs, groups only where parts move together, and no more than 64 total nodes or 8 nesting levels.',
             ...(referenceStyle
                 ? ['Interview and Podcast use reference-guided visuals only when a reference is attached: reproduce the evidenced graphic roles and composition from the reference, adapt words and speakers to source footage, and do not invent extra decorative graphics.']
                 : ['Interview and Podcast automatic visual generation remains disabled. Preserve clean Interview/Podcast footage and their existing speaker-card rules. A direct, explicit user request for a specific graphic is handled separately.']),
@@ -467,6 +469,7 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         skillGuidance ? `ACTIVE EDITING SKILLS (guidance only; explicit user requests and source evidence take priority):\n${String(skillGuidance).slice(0, 4000)}` : '',
         craftSkill,
         platform ? `It will be posted on ${platform}.` : '',
+        `Author any full scene for the editor frame aspect ratio ${aspectRatio}.`,
         transcript ? `What is said in the video (use it for the facts, do not quote it at length):\n"""${transcript}"""` : 'There is no transcript, so work from the brief alone.',
         '',
         `Pick ONE tone from: ${TONE_KEYS.join(', ')}.`,
@@ -525,7 +528,7 @@ function buildScenePlanPrompt({ brief, skillGuidance = '', transcript, beats, to
         ...standardsLines,
         '',
         'Reply as JSON only:',
-        '{"tone":"...","background":{"kind":"gradient-wash","color":"#00E5FF","color2":"#8A2BE2","opacity":0.16},"beats":[{"kind":"intro","text":"...","evidence":"exact words from the transcript","visual":{"component":"TitleSequence","preset":"cinematic"},"direction":"The title resolves from a dim outline into a clean hero lockup"},{"kind":"point","text":"...","evidence":"exact words from the transcript","kicker":"01","generatedArtwork":[{"id":"car-body","groupId":"car","kind":"path","x":120,"y":160,"w":760,"h":680,"pathData":"M 220 680 C 280 180 720 180 780 680 Z","fill":"#7C3AED","motion":{"preset":"draw"}}],"illustrationGroups":[{"id":"car","name":"Car assembly","motionPath":{"points":[[20,60],[80,40]],"duration":2.4}}],"generated3D":{"cameraMove":{"kind":"orbit-left","intensity":0.12},"objects":[{"type":"sphere","color":"#7C3AED","position":{"x":0,"y":0,"z":0}}]}},{"kind":"cta","text":"...","motion":{"enter":"slam-in","emphasis":"punch","energy":0.8}}]}',
+        '{"tone":"...","authoredScene":{"schemaVersion":1,"name":"...","frame":{"aspectRatio":"16:9","w":1920,"h":1080},"duration":8,"nodes":[{"id":"group-1","type":"group","name":"...","start":0,"duration":8,"transform":{"x":0,"y":0,"scale":1,"rotation":0,"opacity":1},"animations":[],"children":[{"id":"shape-1","type":"shape","name":"...","start":0,"duration":3,"transform":{"x":50,"y":50,"scale":1,"rotation":0,"opacity":1},"size":{"w":600,"h":240},"vector":{"kind":"path","pathData":"M ...","fill":"#7C3AED"},"animations":[{"startTime":0,"duration":0.6,"keyframes":[{"time":0,"properties":{"opacity":0,"scale":0.9}},{"time":0.6,"properties":{"opacity":1,"scale":1}}]}]}]}]},"beats":[{"kind":"point","text":"...","evidence":"exact words from transcript","direction":"..."}]}',
     ].filter(Boolean).join('\n');
 }
 
@@ -1282,6 +1285,45 @@ function cleanBeat(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}
     };
 }
 
+/** Preserve a bounded, JSON-only SceneSchema document for client-side schema
+ * normalization and SceneValidator preflight. Unknown fields are harmlessly
+ * normalized away by SceneSchema; the byte/node/depth limits here keep model
+ * output finite before it crosses the API boundary. */
+function cleanAuthoredScene(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    let json;
+    try { json = JSON.stringify(raw); } catch { return null; }
+    if (!json || json.length > 300_000) return null;
+    let scene;
+    try { scene = JSON.parse(json); } catch { return null; }
+    if (!Array.isArray(scene.nodes) || scene.nodes.length === 0) return null;
+    let nodeCount = 0;
+    let invalid = false;
+    const stripExternalReferences = value => {
+        if (Array.isArray(value)) { value.forEach(stripExternalReferences); return; }
+        if (!value || typeof value !== 'object') return;
+        for (const [key, nested] of Object.entries(value)) {
+            if (/(?:url|uri)$/i.test(key) || key.toLowerCase() === 'src') delete value[key];
+            else stripExternalReferences(nested);
+        }
+    };
+    stripExternalReferences(scene);
+    const visit = (nodes, depth = 1) => {
+        if (depth > 8 || !Array.isArray(nodes)) { invalid = true; return; }
+        for (const node of nodes) {
+            if (!node || typeof node !== 'object' || Array.isArray(node)) { invalid = true; continue; }
+            nodeCount += 1;
+            if (nodeCount > 64) { invalid = true; return; }
+            if (Array.isArray(node.children)) visit(node.children, depth + 1);
+        }
+    };
+    visit(scene.nodes);
+    if (invalid) return null;
+    scene.name = String(scene.name || 'ROKA Motion Scene').slice(0, 100);
+    scene.duration = Math.max(0, Math.min(24 * 60 * 60, Number(scene.duration) || 0));
+    return scene;
+}
+
 function cleanScenePlan(raw, visualCatalog = {}, transcript = '', graphicCatalog = {}, templateDefaults = {}, evidenceSource = transcript, timelineWords = [], sfxCatalog = []) {
     if (!raw || typeof raw !== 'object') return null;
     const title = cleanLine(raw.title, { maxWords: 7, maxChars: 70 });
@@ -1307,10 +1349,11 @@ function cleanScenePlan(raw, visualCatalog = {}, transcript = '', graphicCatalog
     const cadence = cleanCadence(raw.cadence);
     const camera = cleanCamera(raw.camera);
     const atmosphere = cleanAtmosphere(raw.atmosphere);
+    const authoredScene = cleanAuthoredScene(raw.authoredScene);
 
     // A single word is a label, not a title; two words is the floor.
     const usableTitle = title.split(' ').length >= 2 ? title : '';
-    if (!usableTitle && points.length === 0 && !cta && !stat && beats.length === 0) return null;
+    if (!usableTitle && points.length === 0 && !cta && !stat && beats.length === 0 && !authoredScene) return null;
     return {
         title: usableTitle,
         points,
@@ -1324,6 +1367,7 @@ function cleanScenePlan(raw, visualCatalog = {}, transcript = '', graphicCatalog
         ...(cadence ? { cadence } : {}),
         ...(camera ? { camera } : {}),
         ...(atmosphere ? { atmosphere } : {}),
+        ...(authoredScene ? { authoredScene } : {}),
     };
 }
 
@@ -1495,6 +1539,7 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
 
     const cleanTone = tone ? String(tone).slice(0, 40) : '';
     const cleanPlatform = platform ? String(platform).slice(0, 40) : '';
+    const aspectRatio = ['9:16', '1:1', '4:3', '4:5', '21:9', '16:9'].includes(req.body?.aspectRatio) ? req.body.aspectRatio : '16:9';
     // Pro short finish supplies a bounded budget because it has a local
     // transcript/technique fallback. Leave enough time for Gemini to finish
     // its structured response; clamp client input so it cannot extend this.
@@ -1522,6 +1567,7 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
         techniques = shortlistForPlan(retrievalQuery, {
             tone: cleanTone,
             platform: cleanPlatform,
+            aspectRatio,
             coverBeatKinds: beatList.length > 0 ? beatList : undefined,
             limit: 8,
         });
@@ -1575,10 +1621,12 @@ router.post('/scene-plan', authenticateUser, async (req, res) => {
             beats: beatList,
             tone: cleanTone,
             platform: cleanPlatform,
+            aspectRatio,
             timeoutMs: sceneTimeoutMs,
             // Original artwork and 3D meshes are long answers; at the default
             // budget the JSON is cut off and the whole plan is lost.
-            maxTokens: autoCreative ? 6000 : 3500,
+            maxTokens: autoCreative ? 9000 : 3500,
+            creativeScene: autoCreative,
             buildPrompt: (args) => buildScenePlanPrompt({ ...args, skillGuidance, referenceStyle: cleanReferenceStyle, brandKit: cleanBrandKit, techniques, visualCatalog, graphicCatalog, graphicParamCatalog, sfxCatalog, useVibedStandards: true, timelineAnchored, autoCreative, editingStyle }),
             cleanPlan: (raw) => cleanScenePlan(raw, visualCatalog, cleanTranscript, graphicCatalog, templateDefaults, `${cleanTranscript}\n${cleanBrief}`, timelineWords, sfxCatalog),
         });
@@ -1724,6 +1772,15 @@ router.post('/scene-review', authenticateUser, async (req, res) => {
             y: Number.isFinite(Number(item?.y)) ? Number(item.y) : undefined,
             duration: Number.isFinite(Number(item?.duration)) ? Number(item.duration) : undefined,
         })),
+        cutBoundaries: (Array.isArray(scene?.cutBoundaries) ? scene.cutBoundaries : []).slice(0, 2).map(item => ({
+            id: String(item?.id || '').slice(0, 120),
+            time: boundedSceneNumber(item?.time, 0, 24 * 60 * 60),
+            beforeClip: String(item?.beforeClip || '').slice(0, 80),
+            afterClip: String(item?.afterClip || '').slice(0, 80),
+            sameSource: item?.sameSource === true,
+            transcriptBefore: String(item?.transcriptBefore || '').slice(0, 180),
+            transcriptAfter: String(item?.transcriptAfter || '').slice(0, 180),
+        })),
     };
     if (!isAIConfigured({ provider: 'openai' })) {
         return res.status(503).json({ error: 'Scene review needs an OpenAI API key.' });
@@ -1739,7 +1796,7 @@ router.post('/scene-review', authenticateUser, async (req, res) => {
             messages: [{
                 role: 'user',
                 content: [
-                    { type: 'text', text: `Act as a senior motion-design art director reviewing a rendered scene. Scene intent and editable layers: ${JSON.stringify(safeScene)}. ${reviewMode === 'motion' ? 'Each image is a beat-specific motion strip, ordered by beat number. Its three labeled columns show enter, hold, and exit. Compare phases within each strip for timing, continuity, readable holds, and purposeful transitions.' : 'These are representative frames sampled from the opening, body, and closing of the full edit, not consecutive pieces of one title. Use their time labels and storyCoverage to judge progression and long stretches without supporting visuals.'} ${safeScene.referenceStyle ? 'Use referenceStyle as a bounded style target: compare visible palette, typography hierarchy, placement, motion cues and transition grammar. Adapt the reference to the source content; do not request copied wording or exact artwork. Distinguish a visible mismatch from an unobservable detail.' : ''} ${buildMotionCriticSkill({ scene: safeScene, reviewMode })} Review whether each graphic supports its spoken beat, avoids visible faces, remains readable over the footage, and uses a purposeful visual rhythm. Flag face obstruction, unreadable type, repetitive cards, and long unsupported stretches when the sampled frames or storyCoverage support that finding. Report only concrete issues visible in these frames or measurable coverage gaps; do not invent issues. For each issue propose a fix. When a safe, precise one-layer change is apparent, include an edit using only an existing layer id and one or more of: transform.x/transform.y (0-100), style.fontSize (8-400), or duration (0.2-12 seconds) for a non-group layer. Do not change content or invent copy. Return JSON: {"score":0-100,"summary":"one sentence","findings":[{"severity":"high|medium|low","beat":1,"issue":"specific visible issue","fix":"specific change to make","edit":{"nodeId":"existing layer id","transform":{"x":50,"y":50},"style":{"fontSize":48},"duration":3.5}}]}. Limit findings to 5. If it looks good, return an empty findings list.` },
+                    { type: 'text', text: `Act as a senior video editor reviewing rendered timeline footage. Scene intent and edit details: ${JSON.stringify(safeScene)}. ${reviewMode === 'timeline_edit' ? 'Each boundary has four labeled frames: two before and two after the cut. Review the visual continuity, whether a cut interrupts a gesture or expression, whether the two shots are an intentional switch or a jarring accidental jump, and whether the nearby transcript suggests a sentence or reaction was cut off. Do not infer motion from one frame alone; compare the labeled sequence. Avoid penalizing intentional interview jump cuts or cuts between different sources. Return only concrete issues visible in the supplied frames or strongly supported by transcript context. The review is advisory: never ask for automatic timing or transition changes, since the source range and intent may not be recoverable from stills.' : reviewMode === 'motion' ? 'Each image is a beat-specific motion strip, ordered by beat number. Its three labeled columns show enter, hold, and exit. Compare phases within each strip for timing, continuity, readable holds, and purposeful transitions.' : 'These are representative frames sampled from the opening, body, and closing of the full edit, not consecutive pieces of one title. Use their time labels and storyCoverage to judge progression and long stretches without supporting visuals.'} ${safeScene.referenceStyle ? 'Use referenceStyle as a bounded style target: compare visible palette, typography hierarchy, placement, motion cues and transition grammar. Adapt the reference to the source content; do not request copied wording or exact artwork. Distinguish a visible mismatch from an unobservable detail.' : ''} ${reviewMode === 'timeline_edit' ? 'Return JSON: {"score":0-100,"summary":"one sentence","findings":[{"severity":"high|medium|low","boundaryId":"exact supplied id","issue":"specific visible cut problem","fix":"concrete manual adjustment suggestion"}]}. Limit findings to 5. Return an empty findings list if the sampled cuts look coherent.' : `${buildMotionCriticSkill({ scene: safeScene, reviewMode })} Review whether each graphic supports its spoken beat, avoids visible faces, remains readable over the footage, and uses a purposeful visual rhythm. Flag face obstruction, unreadable type, repetitive cards, and long unsupported stretches when the sampled frames or storyCoverage support that finding. Report only concrete issues visible in these frames or measurable coverage gaps; do not invent issues. For each issue propose a fix. When a safe, precise one-layer change is apparent, include an edit using only an existing layer id and one or more of: transform.x/transform.y (0-100), style.fontSize (8-400), or duration (0.2-12 seconds) for a non-group layer. Do not change content or invent copy. Return JSON: {"score":0-100,"summary":"one sentence","findings":[{"severity":"high|medium|low","beat":1,"issue":"specific visible issue","fix":"specific change to make","edit":{"nodeId":"existing layer id","transform":{"x":50,"y":50},"style":{"fontSize":48},"duration":3.5}}]}. Limit findings to 5. If it looks good, return an empty findings list.`}` },
                     ...safeFrames.flatMap(frame => [
                         { type: 'text', text: `Beat ${frame.beat} · ${frame.label || 'Scene beat'} · ${frame.time.toFixed(2)}s` },
                         { type: 'image_url', image_url: { url: frame.image, detail: 'high' } },
@@ -1775,6 +1832,8 @@ router.post('/scene-review', authenticateUser, async (req, res) => {
             return ({
             severity: ['high', 'medium', 'low'].includes(item?.severity) ? item.severity : 'low',
             beat: Math.max(1, Math.min(12, Number(item?.beat) || 1)),
+            ...(reviewMode === 'timeline_edit' && safeScene.cutBoundaries.some(boundary => boundary.id === String(item?.boundaryId || ''))
+                ? { boundaryId: String(item.boundaryId) } : {}),
             issue: String(item?.issue || '').trim().slice(0, 240),
             fix: String(item?.fix || '').trim().slice(0, 300),
             ...(edit ? { edit } : {}),

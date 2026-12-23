@@ -4,6 +4,7 @@ import { IntentParser } from './IntentParser.js';
 import { EditPlanner } from './EditPlanner.js';
 import { CommandCompiler } from './CommandCompiler.js';
 import { executeVerifiedEdit } from './executeVerifiedEdit.js';
+import { formatTimelineCutReview } from './timelineCutReview.js';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { AgentFeedbackService } from './AgentFeedbackService.js';
 import useJobStore from '../store/useJobStore.js';
@@ -477,6 +478,8 @@ export class EditJobManager {
             validationResult
         );
 
+        const cutReviewNote = formatTimelineCutReview(verifiedEdit.editReview);
+
         store.setJobResult(jobId, { validation: validationResult, feedback });
         console.log(`[EditJobManager] Job ${jobId} completed successfully`);
 
@@ -484,12 +487,13 @@ export class EditJobManager {
             success: true,
             jobId,
             operation: intentResult.operation,   // ← WorkflowController needs this to emit per-op UI
-            message: feedback.message,
+            message: `${feedback.message || ''}${cutReviewNote}`,
             // R92: the plan's reasons become the "why" of the edit recap.
             reasons: (planResult.plan?.steps || []).map(st => st?.reason).filter(Boolean),
             suggestions: feedback.suggestions,
             details: executionResult.results,
             validation: validationResult,
+            ...(verifiedEdit.editReview ? { editReview: verifiedEdit.editReview } : {}),
             preExecutionBrief, // UI can surface this before the next prompt if needed
         };
     }

@@ -342,7 +342,10 @@ export default function DesignStudioAiDirector({
                 result.applied += 1;
             }
             let qualityNote = '';
-            if (build && typeof capturePreview === 'function') {
+            // Review the actual canvas after every successful AI design change,
+            // including edits to an existing composition. A visual defect can
+            // be introduced by a small edit just as easily as by a new build.
+            if (result.applied > 0 && typeof capturePreview === 'function') {
                 setStatusMessage({ type: 'info', text: 'Reviewing the rendered design...' });
                 if (typeof setLayers === 'function') setLayers(result.layers);
                 if (typeof setSelectedLayerIds === 'function') setSelectedLayerIds([]);
