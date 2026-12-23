@@ -54,7 +54,7 @@ export default function PropertiesInspector({
     const [activeTab, setActiveTab] = useState('design'); // 'design' | 'settings' | 'surfaces'
     const [copiedProps, setCopiedProps] = useState(null);
     const [backgroundRemovalIntensityDraft, setBackgroundRemovalIntensityDraft] = useState(null);
-    const backgroundRemovalIntensity = backgroundRemovalIntensityDraft?.layerId === primaryLayer?.id
+    const backgroundRemovalIntensity = backgroundRemovalIntensityDraft && backgroundRemovalIntensityDraft.layerId === primaryLayer?.id
         ? backgroundRemovalIntensityDraft.value
         : Number(primaryLayer?.backgroundRemovalIntensity ?? 55);
 

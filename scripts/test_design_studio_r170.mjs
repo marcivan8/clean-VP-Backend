@@ -95,6 +95,8 @@ ok(/if \(result\.applied > 0 && typeof capturePreview === 'function'\)/.test(dir
 ok(/if \(d\.source === 'ai'\)[\s\S]{0,1800}\/api\/ai\/design-review/.test(page), 'an applied AI variation is reviewed from the actual artboard render');
 ok(/return surface\(<DesignStudioLoading message="Checking your Design Studio access/.test(page) && /return <DesignStudioLoading message="Loading your design/.test(page), 'access and project loads show a visible status instead of a blank page');
 ok(/project open failed:[\s\S]{0,220}status: 'error'/.test(page), 'an unexpected project-load rejection exits the loading state with recovery actions');
+const inspector = code(read('../client/src/design-studio/components/PropertiesInspector.jsx'));
+ok(/backgroundRemovalIntensityDraft && backgroundRemovalIntensityDraft\.layerId === primaryLayer\?\.id/.test(inspector), 'cutout intensity does not dereference a missing draft when no layer is selected');
 
 console.log('\n§4 server');
 const routes = read('../routes/aiRoutes.js');
