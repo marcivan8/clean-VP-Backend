@@ -22,7 +22,7 @@ import { isReferenceAsset } from '../utils/assetRoles.js';
 const STEP_LABEL = {
     captions: 'captions', transcript: 'transcript', short: 'best moment kept', vertical: 'vertical 9:16', request: 'your request', montage: 'visual montage', storyboard: 'motion storyboard', creative: 'ROKA creative direction', speaker_cards: 'speaker introduction cards', motion: 'semantic motion and sound', grade: 'color grade',
     silences: 'silences removed', fillers: 'filler words removed', audio: 'audio levelled',
-    multicam: 'virtual camera angles',
+    multicam: 'virtual camera angles', speaker_analysis: 'speaker detection',
     broll: 'b-roll placed',
     // Steps the policy adds because the playbook needed them first.
     prerequisite: 'groundwork',
@@ -53,6 +53,10 @@ function detectedSpeakerCount(state) {
     for (const word of state?.captions || []) addSpeaker(word?.speaker);
     for (const words of Object.values(state?.transcripts || {})) {
         for (const word of Array.isArray(words) ? words : []) addSpeaker(word?.speaker);
+    }
+    for (const diarization of Object.values(state?.diarizationByAsset || {})) {
+        for (const speaker of Array.isArray(diarization?.speakers) ? diarization.speakers : []) addSpeaker(speaker);
+        for (const word of Array.isArray(diarization?.words) ? diarization.words : []) addSpeaker(word?.speaker);
     }
     return speakers.size;
 }

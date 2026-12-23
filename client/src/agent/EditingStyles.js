@@ -289,9 +289,15 @@ export function buildAutopilotSteps(styleId, request, facts = {}) {
     // Virtual multicam is useful for single-camera interviews and podcasts
     // when at least two speakers are present. If diarization has not run yet,
     // let the operation determine that and safely no-op for a solo recording.
+    // Auto plans against the timeline before a Media Bin source montage is
+    // built, so an explicit read-only speaker pass is needed here: capability
+    // planning cannot see clips that a later montage step will create.
     if (['interview', 'podcast'].includes(style.id)
         && facts.hasVideoSource
         && facts.speakerCount !== 1) {
+        if (facts.speakerCount === 0) {
+            steps.push({ key: 'speaker_analysis', prompt: 'Detect who is speaking (no timeline changes)' });
+        }
         steps.push({ key: 'multicam', prompt: `Apply virtual multicam to this ${style.id}` });
     }
     // Auto keeps the editing stages explicit, then gives the creative pass to

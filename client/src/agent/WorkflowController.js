@@ -109,9 +109,10 @@ function getOperationMeta(operation) {
  * 4. Results are added to AI logs for display
  */
 
-// Must exceed JobStateMachine's execution deadline plus planning overhead.
-// Silence + filler on a 12-min video takes ~5 min combined; 15 min gives ample margin.
-const PROCESSING_TIMEOUT_MS = 15 * 60 * 1000;
+// The state machine and execution engine bound individual work. This outer
+// watchdog must leave room for several per-file cleanup analyses plus the
+// remaining Auto stages on a long interview or podcast.
+const PROCESSING_TIMEOUT_MS = 65 * 60 * 1000;
 
 function promptText(value) {
     if (typeof value === 'string') return value.trim();
@@ -666,7 +667,7 @@ const workflowMachine = createMachine({
                         countMetric('ai.command.timeout', { phase: 'prompt' });
                         stopAutopilot(); // R91: no further Auto steps after the UI said it stopped.
                         trackEvent('ai_edit_timeout', { phase: 'prompt', timeout_ms: PROCESSING_TIMEOUT_MS });
-                        console.error('[Workflow] Processing timed out after 15 minutes');
+                        console.error('[Workflow] Processing timed out after 65 minutes');
                         useAIStore.getState().setIsAnalyzing(false);
                         useAIStore.getState().addLog({
                             id: 'timeout-' + Date.now(),

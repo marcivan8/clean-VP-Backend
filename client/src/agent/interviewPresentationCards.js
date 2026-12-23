@@ -74,8 +74,25 @@ export function placeInterviewPresentationCards(store) {
     const state = store?.getState?.();
     if (!state?.addTemplateClip) return { placed: 0, skipped: 'timeline unavailable' };
     const videoClips = (state.tracks || []).filter(track => track.type === 'video').flatMap(track => track.clips || []);
+    // `detect_speakers` and virtual multicam cache source-time turns per asset;
+    // they do not necessarily populate the older project-wide speakerMap.
+    // Merge those verified turns so the card planner can match speakers to
+    // virtual-camera clips after either path has run.
+    const speakerMap = Object.fromEntries(Object.entries(state.speakerMap || {}).map(([id, info]) => [id, { ...(info || {}), words: [...(info?.words || [])] }]));
+    for (const diarization of Object.values(state.diarizationByAsset || {})) {
+        const words = Array.isArray(diarization?.words) ? diarization.words : [];
+        const ids = new Set([
+            ...(Array.isArray(diarization?.speakers) ? diarization.speakers : []),
+            ...words.map(word => word?.speaker).filter(Boolean),
+        ]);
+        for (const id of ids) {
+            const entry = speakerMap[id] || (speakerMap[id] = { words: [] });
+            const matching = words.filter(word => word?.speaker === id);
+            entry.words = [...(entry.words || []), ...matching];
+        }
+    }
     const plan = planInterviewPresentationCards({
-        speakerMap: state.speakerMap || {},
+        speakerMap,
         captions: state.captions || [],
         videoClips,
         duration: Number(state.duration) || 0,

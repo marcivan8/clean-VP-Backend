@@ -201,9 +201,10 @@ const TIMEOUTS = {
     STORE_ACTION:  5000,
     API_CALL:      360000,  // 6 min for the initial API request/response
     FILLER_ANALYSIS: 10 * 60 * 1000,
-    // Match JobStateMachine's 13-minute execution ceiling. The 10-minute
-    // filler poll is only one part of a multi-step cleanup; pause and frame
-    // refinement must still have time to apply and verify the resulting edit.
+    // Keep an execution deadline per filler-analysis request. A stitched
+    // interview can contain several source files, each of which is analyzed
+    // serially by the worker; a fixed 13-minute total deadline cancelled the
+    // whole cleanup while later source files were still being processed.
     FILLER_EXECUTION: 13 * 60 * 1000,
     FFMPEG_JOB:    300000,
     VERIFICATION:  10000
@@ -507,11 +508,13 @@ export class MediaExecutionEngine {
         // usual five-minute local edit budget on interview-length footage.
         // Keep the execution deadline beyond its poll budget so it can return
         // a result or a specific poll timeout instead of being aborted.
-        const includesFillerAnalysis = (commands || []).some(command =>
+        const fillerAnalysisCount = (commands || []).filter(command =>
             command?.action === 'fillerDetect' || command?.endpoint === '/api/audio/filler/detect'
-        );
+        ).length;
         const job   = new ExecutionJob(jobId, commands, {
-            timeout: includesFillerAnalysis ? TIMEOUTS.FILLER_EXECUTION : TIMEOUTS.FFMPEG_JOB,
+            timeout: fillerAnalysisCount > 0
+                ? Math.max(TIMEOUTS.FFMPEG_JOB, fillerAnalysisCount * TIMEOUTS.FILLER_EXECUTION)
+                : TIMEOUTS.FFMPEG_JOB,
             onProgress: (data) => onProgress?.(data.progress)
         });
         if (signal) signal.addEventListener('abort', () => job.cancel());
@@ -2669,6 +2672,30 @@ export class MediaExecutionEngine {
             }
 
             case 'speaker_intro_cards': {
+                // Cards use speaker-attributed turns, not ordinary ASR
+                // captions. A multicam run can have this data in the per-asset
+                // cache without copying it into the legacy project-wide map.
+                // Resolve any missing cache entries here so a skipped or
+                // already-applied multicam step does not make cards fail just
+                // because speakerMap is empty.
+                const cardState = useTimelineStore.getState();
+                const cardAssetIds = [...new Set((cardState.tracks || [])
+                    .filter(track => track.type === 'video')
+                    .flatMap(track => track.clips || [])
+                    .filter(clip => clip.type === 'video' && clip.assetId)
+                    .map(clip => clip.assetId))];
+                for (const assetId of cardAssetIds) {
+                    if (job?.signal?.aborted) throw new Error('Speaker card generation cancelled');
+                    if (useTimelineStore.getState().diarizationByAsset?.[assetId]?.words?.length) continue;
+                    try {
+                        await this._getDiarizationForAsset(assetId, {
+                            isPrimary: assetId === cardAssetIds[0],
+                            signal: job?.signal ?? null,
+                        });
+                    } catch (error) {
+                        console.warn(`[speaker_intro_cards] speaker turns unavailable for asset ${assetId}:`, error.message);
+                    }
+                }
                 const result = await import('./interviewPresentationCards.js').then(({ placeInterviewPresentationCards }) =>
                     placeInterviewPresentationCards(useTimelineStore));
                 const placed = Number(result?.placed) || 0;

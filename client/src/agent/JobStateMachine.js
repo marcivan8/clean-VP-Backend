@@ -14,9 +14,10 @@ import { JOB_STATES } from '../store/useJobStore.js';
  *                                         ↘ TIMEOUT
  */
 
-// Leave room for server-side filler analysis, whose poll budget is ten minutes.
-// MediaExecutionEngine reports its own earlier deadline with a specific error.
-const EXECUTION_TIMEOUT_MS = 13 * 60 * 1000;
+// Long-form cleanup may analyze several source files serially. Each filler
+// analysis has its own bounded worker poll in MediaExecutionEngine, so this is
+// a final runaway-job guard rather than the normal edit deadline.
+const EXECUTION_TIMEOUT_MS = 60 * 60 * 1000;
 
 /**
  * Create the job state machine definition
