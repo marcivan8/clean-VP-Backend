@@ -129,9 +129,23 @@ export default function DesignStudioPage({ overlay = false, onClose = null } = {
     const surface = (content) => overlay
         ? <div data-design-studio-overlay="true" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#F1F5F9' }}>{content}</div>
         : content;
-    if (loading) return surface(<div style={{ minHeight: '100vh', background: 'var(--bg)' }} aria-busy="true" />);
+    if (loading) return surface(<DesignStudioLoading message="Checking your Design Studio access…" />);
     if (plan !== 'pro' && !trialActive) return surface(<ProFeatureLock feature="designStudio" required="pro" />);
     return surface(<DesignProjectGate overlay={overlay} onClose={onClose} />);
+}
+
+function DesignStudioLoading({ message = 'Opening Design Studio…' }) {
+    return (
+        <div role="status" aria-live="polite" aria-busy="true" style={{
+            minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
+            padding: 24, background: '#F1F5F9', color: '#334155', fontFamily: 'var(--f-sans, Geist, sans-serif)',
+        }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '16px 20px', borderRadius: 14, background: '#FFFFFF', border: '1px solid #DCE5EC', boxShadow: '0 12px 32px rgba(15, 23, 42, .08)' }}>
+                <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: '#0B9DB2', boxShadow: '0 0 0 5px rgba(11, 157, 178, .12)' }} />
+                <span style={{ fontSize: 14, fontWeight: 600 }}>{message}</span>
+            </div>
+        </div>
+    );
 }
 
 /**
@@ -157,6 +171,7 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
         let cancelled = false;
         const done = (next) => { if (!cancelled) setState(next); };
         (async () => {
+          try {
             if (!projectId) { done({ status: 'new' }); return; }
             if (!isCloudId(projectId)) {
                 // Made before designs were saved in the account: move it there.
@@ -182,6 +197,10 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
             try { localStorage.setItem(`vp_design_studio_${projectId}`, JSON.stringify(loaded.design)); }
             catch { /* quota: the editor then starts from defaults and the account copy is kept */ }
             done({ status: 'ready', name: loaded.name });
+          } catch (error) {
+            console.error('[DesignStudio] project open failed:', error?.message || error);
+            done({ status: 'error', message: 'Design Studio could not open this project. Check your connection and try again.' });
+          }
         })();
         return () => { cancelled = true; };
     }, [projectId, navigate, location.state]);
@@ -201,7 +220,7 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
             </div>
         );
     }
-    return <div style={{ minHeight: '100vh', background: 'var(--bg)' }} aria-busy="true" />;
+    return <DesignStudioLoading message="Loading your design…" />;
 }
 
 /** "Name your design" — shown whenever the studio is opened without a design. */
