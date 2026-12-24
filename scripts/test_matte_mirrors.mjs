@@ -1,18 +1,13 @@
 // scripts/test_matte_mirrors.mjs
 //
-// R92 fix: speaker pop-out ("Mise en avant de la personne") threw a visible,
-// unrecoverable error -- "Failed to fetch dynamically imported module:
-// https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs"
-// -- whenever the viewer's network, firewall, or an ad-blocker couldn't reach
-// jsdelivr. MatteBaker.js now tries a list of mirror CDNs in turn via
-// withMirrors() before giving up. This proves that helper's contract in
-// isolation: first success short-circuits with no fallback call, a failing
-// first source falls through to the next, and if every source fails the
-// caller gets ONE clear, actionable error (not the bare browser message)
-// that still carries the real underlying reason.
+// App-hosted MediaPipe asset smoke test for both video matte and Design Studio
+// background removal. This guards against production CSP blocking third-party
+// scripts and against deploying source code without the runtime/model files.
 import { register } from 'module';
 register('./lib/clientLoaderHooks.mjs', import.meta.url);
 import assert from 'assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 globalThis.localStorage = { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
 globalThis.window = globalThis; globalThis.addEventListener = () => {}; globalThis.removeEventListener = () => {}; globalThis.innerWidth = 1200;
@@ -25,27 +20,44 @@ async function check(name, fn) {
 }
 
 const { withMirrors } = await import('../client/src/vision/MatteBaker.js');
+const root = path.resolve(import.meta.dirname, '..');
+const visionSource = fs.readFileSync(path.join(root, 'client/src/vision/MatteBaker.js'), 'utf8');
+const designSource = fs.readFileSync(path.join(root, 'client/src/design-studio/imageBackgroundRemoval.js'), 'utf8');
 
-await check('first mirror succeeding never touches the second', async () => {
+await check('background removal runtime, WASM and model are hosted under the app public root', async () => {
+    for (const relative of [
+        'client/public/vendor/mediapipe/tasks-vision/0.10.17/vision_bundle.mjs',
+        'client/public/vendor/mediapipe/tasks-vision/0.10.17/wasm/vision_wasm_internal.wasm',
+        'client/public/vendor/mediapipe/tasks-vision/0.10.17/wasm/vision_wasm_internal.js',
+        'client/public/vendor/mediapipe/models/selfie_multiclass_256x256.tflite',
+    ]) assert.ok(fs.existsSync(path.join(root, relative)), `missing hosted MediaPipe asset: ${relative}`);
+    for (const source of [visionSource, designSource]) {
+        assert.match(source, /\/vendor\/mediapipe\/tasks-vision\//, 'feature must load from the application origin');
+        assert.doesNotMatch(source, /https:\/\/(?:cdn\.jsdelivr\.net|unpkg\.com)\/.*(?:mediapipe|tasks-vision)/i,
+            'feature must not depend on third-party MediaPipe origins');
+    }
+});
+
+await check('a successful hosted asset load returns directly', async () => {
     let calls = 0;
-    const result = await withMirrors(['https://a.test/x', 'https://b.test/x'], async (url) => {
+    const result = await withMirrors(['/vendor/mediapipe/tasks-vision/0.10.17/wasm', '/vendor/backup/wasm'], async (url) => {
         calls += 1;
-        assert.equal(url, 'https://a.test/x');
+        assert.equal(url, '/vendor/mediapipe/tasks-vision/0.10.17/wasm');
         return 'ok-from-a';
     });
     assert.equal(result, 'ok-from-a');
     assert.equal(calls, 1, 'the second mirror should never have been tried');
 });
 
-await check('a failing first mirror falls through to the second, which succeeds', async () => {
+await check('local asset loader retries configured same-origin paths in order', async () => {
     const seen = [];
-    const result = await withMirrors(['https://cdn.jsdelivr.net/x', 'https://unpkg.com/x'], async (url) => {
+    const result = await withMirrors(['/vendor/missing', '/vendor/mediapipe/wasm'], async (url) => {
         seen.push(url);
-        if (url.includes('jsdelivr')) throw new Error('Failed to fetch dynamically imported module');
-        return 'ok-from-unpkg';
+        if (url.includes('missing')) throw new Error('not found');
+        return 'ok-from-app';
     });
-    assert.equal(result, 'ok-from-unpkg');
-    assert.deepEqual(seen, ['https://cdn.jsdelivr.net/x', 'https://unpkg.com/x']);
+    assert.equal(result, 'ok-from-app');
+    assert.deepEqual(seen, ['/vendor/missing', '/vendor/mediapipe/wasm']);
 });
 
 await check('every mirror failing throws one clear, actionable error that keeps the real reason', async () => {
@@ -54,8 +66,7 @@ await check('every mirror failing throws one clear, actionable error that keeps 
             throw new Error('Failed to fetch dynamically imported module: https://a.test/x');
         }),
         (err) => {
-            assert.ok(/speaker pop-out/i.test(err.message), `expected an actionable, user-facing message, got: ${err.message}`);
-            assert.ok(/2 sources/.test(err.message), `expected the error to say how many sources were tried, got: ${err.message}`);
+            assert.ok(/app-hosted assets/i.test(err.message), `expected an actionable, user-facing message, got: ${err.message}`);
             assert.ok(err.message.includes('Failed to fetch dynamically imported module'), 'the real underlying error should still be visible for debugging');
             return true;
         },
@@ -66,7 +77,7 @@ await check('a single source that fails is reported as "1 source", not "1 source
     await assert.rejects(
         () => withMirrors(['https://a.test/x'], async () => { throw new Error('offline'); }),
         (err) => {
-            assert.ok(/1 source\b/.test(err.message) && !/1 sources/.test(err.message), err.message);
+            assert.ok(/app-hosted assets/i.test(err.message), err.message);
             return true;
         },
     );

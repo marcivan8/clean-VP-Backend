@@ -44,6 +44,7 @@ const log = console.log;
 console.log = () => {}; console.warn = () => {}; console.info = () => {}; console.error = () => {};
 
 const P = await import('../client/src/agent/EditPolicy.js');
+const { getNextActions } = await import('../client/src/agent/SuggestionEngine.js');
 const { COMMAND_PHRASE } = await import('../client/src/agent/commandPhrases.generated.js');
 const { STYLE_POLICY } = await import('../client/src/agent/stylePolicy.generated.js');
 
@@ -135,7 +136,7 @@ check('nothing is inserted when the project already has what it needs', () => {
 // ── 2. Already-done work is dropped ──────────────────────────────────────────
 section('2. Work already done is dropped, with a reason');
 
-check('a re-run of the same playbook keeps only what is outstanding', () => {
+check('a re-run trusts live caption coverage but rechecks cleanup against the current timeline', () => {
     const r = P.decide({
         goals: ['silence_removal', 'remove_filler_words', 'auto_captions', 'rhythm_zoom'],
         state: project({
@@ -143,16 +144,19 @@ check('a re-run of the same playbook keeps only what is outstanding', () => {
             ops: ['silence_removal', 'remove_filler_words', 'auto_captions'],
         }),
     });
-    assert.deepEqual(ids(r), ['rhythm_zoom'], `got [${ids(r)}]`);
-    assert.equal(r.skipped.length, 3);
-    assert.ok(r.skipped.every(s => /already done/i.test(s.reason)));
+    assert.deepEqual(ids(r), ['silence_removal', 'remove_filler_words', 'rhythm_zoom'], `got [${ids(r)}]`);
+    assert.equal(r.skipped.length, 1, 'only the captions with live coverage are skipped');
+    assert.equal(r.skipped[0].id, 'auto_captions');
 });
 
-check('a legacy/compound operation name counts as satisfying the command', () => {
-    // The ledger records `compound_clean_dynamic`, not `silence_removal`.
+check('cleanup history never substitutes for checking the live timeline', () => {
     const sit = P.situationOf(project({ transcript: true, ops: ['compound_clean_dynamic'] }));
-    assert.equal(P.isSatisfied('silence_removal', sit), true);
-    assert.equal(P.isSatisfied('rhythm_zoom', sit), true);
+    assert.equal(P.isSatisfied('silence_removal', sit), false);
+    assert.equal(P.isSatisfied('remove_repetition', sit), false);
+    assert.equal(P.isSatisfied('rhythm_zoom', sit), false,
+        'the live timeline has no zoom keyframes, so old history cannot satisfy it');
+    const zoomed = P.situationOf(project({ transcript: true, rhythm: true, ops: ['compound_clean_dynamic'] }));
+    assert.equal(P.isSatisfied('rhythm_zoom', zoomed), true, 'current timeline keyframes are authoritative');
 });
 
 check('split_by_speaker is satisfied by its legacy `split_speakers` operation', () => {
@@ -170,8 +174,25 @@ check('coverage, not a boolean, decides partial effects', () => {
 check('captions need BOTH a transcript and placed caption clips', () => {
     const wordsOnly = P.situationOf(project({ transcript: true }));
     assert.equal(P.isSatisfied('auto_captions', wordsOnly), false);
+    const captionsUndone = P.situationOf(project({ transcript: true, captionClips: false, ops: ['auto_captions'] }));
+    assert.equal(P.isSatisfied('auto_captions', captionsUndone), false,
+        'stale edit history must not make Auto skip captions that are absent from the live timeline');
     const both = P.situationOf(project({ transcript: true, captionClips: true }));
     assert.equal(P.isSatisfied('auto_captions', both), true);
+});
+
+check('finished repetition suggestions disappear and return after undo', () => {
+    const suggestion = { label: 'Remove repeated takes', prompt: 'Remove repeated takes' };
+    const afterEdit = getNextActions({
+        state: project({ transcript: true, ops: ['remove_repetition'] }),
+        brainSuggestions: [suggestion], judgeVerdicts: null, limit: 10,
+    });
+    assert.ok(!afterEdit.some(action => action.prompt === suggestion.prompt), 'completed work is filtered from Brain suggestions');
+    const afterUndo = getNextActions({
+        state: project({ transcript: true }),
+        brainSuggestions: [suggestion], judgeVerdicts: null, limit: 10,
+    });
+    assert.ok(afterUndo.some(action => action.prompt === suggestion.prompt), 'undo restores the suggestion when the work is missing again');
 });
 
 check('skipSatisfied:false keeps the work anyway', () => {
@@ -389,9 +410,9 @@ check('…and nothing is inserted once a transcript exists', () => {
     assert.equal(r.inserted.length, 0);
 });
 
-check('a completed long_form_edit is recognised as done', () => {
+check('a long_form_edit history entry does not skip the live cleanup check', () => {
     const sit = P.situationOf(project({ transcript: true, ops: ['long_form_edit'] }));
-    assert.equal(P.isSatisfied('long_form_edit', sit), true);
+    assert.equal(P.isSatisfied('long_form_edit', sit), false);
 });
 
 check('the real talking-head playbook comes out captions-first, order intact', () => {
@@ -444,8 +465,7 @@ check('an ineligible command sinks below every runnable one', () => {
 check('an already-done command sinks too', () => {
     const scored = P.scoreOf('silence_removal', P.situationOf(
         project({ transcript: true, ops: ['silence_removal'] })));
-    assert.equal(scored.satisfied, true);
-    assert.ok(scored.score < 0, `score ${scored.score}`);
+    assert.equal(scored.satisfied, false, 'cleanup history is never authoritative for Auto');
 });
 
 check('an off-style command ranks below a neutral one', () => {
@@ -535,7 +555,16 @@ const runCapture = async (o = {}) => {
     const prompts = [];
     const res = await runAutopilot('edit it', {
         styleId: o.style || 'talking_head',
-        run: async (prompt) => { prompts.push(prompt); return { success: true, message: 'ok' }; },
+        run: async (prompt) => {
+            prompts.push(prompt);
+            const state = Store.getState();
+            const clips = state.tracks?.[0]?.clips || [];
+            if (clips.length) Store.setState({ tracks: state.tracks.map((track, index) => index ? track : {
+                ...track, clips: track.clips.map((clip, clipIndex) => clipIndex ? clip : { ...clip, colorGrade: { testRun: prompts.length } }),
+            }) });
+            else Store.setState({ duration: (Number(state.duration) || 0) + prompts.length });
+            return { success: true, message: 'ok' };
+        },
     });
     return { prompts, res };
 };
@@ -567,14 +596,14 @@ await (async () => {
 })();
 
 await (async () => {
-    const name = 'Auto does not redo work the ledger shows is already applied';
+    const name = 'Auto rechecks cleanup against the live timeline even when history says it ran';
     try {
         const { prompts } = await runCapture({
             style: 'vlog', transcript: true, captionClips: true,
             ops: ['silence_removal', 'enhance_audio', 'auto_captions'],
         });
-        assert.ok(!prompts.some(p => /^Remove silences$/i.test(p)),
-            `silence removal was re-run: ${JSON.stringify(prompts)}`);
+        assert.ok(prompts.some(p => /^Remove silences$/i.test(p)),
+            `silence removal was not rechecked: ${JSON.stringify(prompts)}`);
         assert.ok(!prompts.some(p => /^Enhance the audio$/i.test(p)),
             `audio enhance was re-run: ${JSON.stringify(prompts)}`);
         passed++; log(`  ✓ ${name}`);
@@ -582,7 +611,7 @@ await (async () => {
 })();
 
 await (async () => {
-    const name = 'an all-already-done playbook reports a no-op, not a failure';
+    const name = 'Auto rejects successful tool responses when the timeline did not change';
     try {
         setStore({
             style: 'vlog', transcript: true, captionClips: true,
@@ -592,12 +621,8 @@ await (async () => {
             styleId: 'vlog',
             run: async () => ({ success: true, message: 'ok' }),
         });
-        // Either it genuinely had nothing left (success + "already applied"),
-        // or it still found work. Both are fine; claiming failure is not.
-        if (/could not apply anything/i.test(res.message)) {
-            assert.fail(`reported failure for an already-complete project: ${res.message}`);
-        }
-        assert.equal(res.success, true, res.message);
+        assert.equal(res.success, false, res.message);
+        assert.match(res.message, /could not apply anything|No measurable change/);
         passed++; log(`  ✓ ${name}`);
     } catch (e) { failed++; log(`  ✗ ${name}`); log(`      ${e.message}`); }
 })();
@@ -621,8 +646,8 @@ await (async () => {
             new URL('../client/src/agent/StyleAutopilot.js', import.meta.url), 'utf8');
         assert.ok(/catch \(err\) \{[\s\S]{0,400}steps = originalSteps;/.test(src),
             'StyleAutopilot must restore the original playbook on a planning error');
-        assert.ok(/if \(steps\.length === 0\) steps = originalSteps;/.test(src),
-            'an empty refinement must fall back to the playbook');
+        assert.ok(!/if \(steps\.length === 0\) steps = originalSteps;/.test(src),
+            'an empty refinement must remain empty when the live timeline already satisfies the plan');
         assert.ok(/respectStyle: false/.test(src),
             'Auto must not let the policy veto a playbook step on style grounds');
         passed++; log(`  ✓ ${name}`);

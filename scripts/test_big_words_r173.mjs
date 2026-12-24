@@ -48,9 +48,9 @@ try { store = (await import('../client/src/store/useTimelineStore.js')).default;
 if (store) {
     const seed = () => {
         store.getState().loadProject({
-            tracks: [{ id: 't1', type: 'text', order: -1, clips: [
-                { id: 'c1', type: 'text', start: 0, duration: 2, content: 'I made 5000 euros in one week' },
-                { id: 'c2', type: 'text', start: 2, duration: 2, content: 'keep this one', emphasis: { indices: [0], source: 'user' } },
+            tracks: [{ id: 't1', type: 'text', name: 'Captions', order: -1, clips: [
+                { id: 'caption-c1', isCaption: true, type: 'text', start: 0, duration: 2, content: 'I made 5000 euros in one week' },
+                { id: 'caption-c2', isCaption: true, type: 'text', start: 2, duration: 2, content: 'keep this one', emphasis: { indices: [0], source: 'user' } },
             ] }],
             duration: 4,
         });
@@ -99,6 +99,12 @@ ok(Math.abs(items[3].x - (items[2].x + items[2].boxW + 0.25 * 40 * 1.7)) < 0.01,
 ok(lines[0].maxSize === 1.7, 'the line knows its tallest word');
 const narrow = R.layoutLines(fakeCtx, tokens, looks, 40, 280, 'margin', fontFor);
 ok(narrow.length > 1, 'the wider word can wrap the line, as it does in the preview');
+const longFontFor = (s) => `${80 * s}px "X"`;
+fakeCtx.font = longFontFor(1);
+const longWord = R.layoutLines(fakeCtx, ['PLANNED'], [{ size: 1, boxed: false }], 80, 240, 'margin', longFontFor);
+ok(longWord.length === 1 && longWord[0].items[0].size < 1
+    && longWord[0].items[0].boxW + longWord[0].items[0].gap <= 240.5,
+    'a single long word such as PLANNED is scaled to stay inside the caption safe width');
 ok(R.wordLook(2, { shown: 4, active: -1 }, { emphasis: { indices: [2], style: { mode: 'size', size: 1.7 } } }, '#FFFFFF').size === 1.7
     && R.wordLook(1, { shown: 4, active: -1 }, { emphasis: { indices: [2], style: { mode: 'size', size: 1.7 } } }, '#FFFFFF').size === 1, 'only the key word is enlarged');
 ok(R.wordLook(2, { shown: 4, active: -1 }, { emphasis: { indices: [2], style: { mode: 'size', size: 9 } } }, '#FFFFFF').size === 3, 'a size is clamped to 3, like the preview');

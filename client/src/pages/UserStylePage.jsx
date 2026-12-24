@@ -24,25 +24,10 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { authFetch } from '../utils/authFetch.js';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Check, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Check, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { cacheActiveEditingSkills } from '../agent/EditingSkills.js';
+import WorkspaceNavigation from '../components/WorkspaceNavigation.jsx';
 import './workspace-pages.css';
-
-// Same "back to projects" control as the Planner, on every state of the page.
-function BackToProjects() {
-    const navigate = useNavigate();
-    const { t } = useTranslation('dashboard');
-    return (
-        <button
-            type="button"
-            onClick={() => navigate('/dashboard')}
-            className="style-back-link"
-            style={{ background: 'transparent', border: 'none', color: 'var(--fg-2, #b4b4c4)', fontSize: 13, padding: '4px 0', marginBottom: 12, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'inherit' }}
-        >
-            <ArrowLeft size={14} /> {t('planner.back', 'Projects')}
-        </button>
-    );
-}
 
 // ── Design tokens ─────────────────────────────────────────────────────────────
 
@@ -52,7 +37,7 @@ const S = {
         background: 'var(--bg, #09090d)',
         color:      'var(--fg, #f0f0f5)',
         fontFamily: 'var(--f-sans, Geist, system-ui, sans-serif)',
-        padding:    '36px 24px 80px',
+        padding:    '82px 24px 80px',
         boxSizing:  'border-box',
     },
     inner: {
@@ -217,6 +202,7 @@ function workflowLabel(cmd) {
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function UserStylePage() {
+    const { t } = useTranslation('dashboard');
     const [profile,   setProfile]   = useState(null);
     const [loading,   setLoading]   = useState(true);
     const [error,     setError]     = useState(null);
@@ -402,7 +388,7 @@ export default function UserStylePage() {
             <div className="vibed-style-page" style={S.page}>
                 <div style={S.inner}>
                     <div style={S.accentBar} />
-                    <BackToProjects />
+                    <WorkspaceNavigation active="/style" />
                     <div style={{ ...S.emptyState, paddingTop: 60 }}>Loading your style data…</div>
                 </div>
             </div>
@@ -414,8 +400,8 @@ export default function UserStylePage() {
             <div className="vibed-style-page" style={S.page}>
                 <div style={S.inner}>
                     <div style={S.accentBar} />
-                    <BackToProjects />
-                    <h1 style={S.heading}>Your Style</h1>
+                    <WorkspaceNavigation active="/style" />
+                    <h1 style={S.heading}>{t('yourStyle', 'ROKA’s memory')}</h1>
                     <div style={S.emptyState}>
                         Your style data has been deleted.<br />
                         Vibed will start learning your preferences again from your next edit.
@@ -432,12 +418,12 @@ export default function UserStylePage() {
             <div style={S.inner}>
                 {/* Top accent bar */}
                 <div style={S.accentBar} />
-                    <BackToProjects />
+                    <WorkspaceNavigation active="/style" />
 
                 <header className="style-hero">
                     <div>
                         <div className="style-eyebrow">YOUR CREATIVE PROFILE</div>
-                        <h1 style={S.heading}>Your Style</h1>
+                        <h1 style={S.heading}>{t('yourStyle', 'ROKA’s memory')}</h1>
                         <p style={S.subheading}>
                             Vibed learns your editing preferences over time and uses them to give
                             you better suggestions. Here's what it knows about you.

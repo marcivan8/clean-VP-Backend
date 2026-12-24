@@ -52,6 +52,8 @@ import { LEGACY_PACK_MOTION, packWantsKeywords, pickKeywords } from '../motion/C
 import { retimeWordsForText, splitCaption, mergeCaptions, shiftWords as shiftCaptionWords, findDeletedWords } from '../motion/captionEdits.js';
 import { contentEndOf, visualEndOf } from '../timeline/contentEnd.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
+import { clearRokaUndoCheckpoint, loadRokaUndoCheckpoint } from '../agent/rokaUndoCheckpoint.js';
+import { captionEntries, isCaptionClip } from '../timeline/captionTrack.js';
 
 // Same breakpoint as hooks/useDeviceType.js (isMobile = width < 768). Used by
 // deleteClipWithMagnet: the main-track magnet is always on for mobile.
@@ -176,6 +178,9 @@ function editableUploadPath(value, assets = []) {
 }
 
 const _preRestoredUploadPath = editableUploadPath(_preRestoredProject?.uploadedFilePath, _preRestoredProject?.assets || []);
+const _preRestoredRokaCheckpoint = loadRokaUndoCheckpoint(
+    (typeof localStorage !== 'undefined' && localStorage.getItem('vp_project_id')) || 'local',
+);
 
 /**
  * R94: the scenes still referenced by a clip. A graphic that was undone or
@@ -250,6 +255,7 @@ const useTimelineStore = create(
         });
 
         const legacyTracks = timelineManager.toLegacyTracks();
+        const initialContentEnd = contentEndOf(legacyTracks, 0);
 
         return {
             // ==============================================================
@@ -260,7 +266,7 @@ const useTimelineStore = create(
 
             // Playback
             currentTime: 0,
-            duration: _preRestoredProject?.duration || timelineManager.getState().metadata?.duration || 60,
+            duration: initialContentEnd,
             isPlaying: false,
 
             // Timeline view
@@ -312,7 +318,10 @@ const useTimelineStore = create(
 
             // History. Exposed on the store so the UI can derive the
             // undo/redo disabled state without reaching into the manager.
-            past: [],
+            // A ROKA pre-run checkpoint is restored into the same stack the
+            // toolbar Undo already uses, so reload does not strand recovery in
+            // a separate versions store.
+            past: _preRestoredRokaCheckpoint ? [_preRestoredRokaCheckpoint] : [],
             future: [],
 
             // Clipboard
@@ -897,11 +906,13 @@ const useTimelineStore = create(
                 const hasStyle = Object.keys(styleOnly).length > 0;
                 const hasEmphasis = emphasis !== undefined;
 
-                const textTracks = (state.tracks || []).filter(t => t.type === 'text');
-                if (textTracks.length === 0) return 0;
+                const textTracks = (state.tracks || []).filter(t => t.type === 'text' || /captions?|subtitles?/i.test(String(t.name || '')));
+                const captionClips = textTracks.flatMap(track => (track.clips || [])
+                    .filter(clip => isCaptionClip(clip, track)).map(clip => ({ track, clip })));
+                if (captionClips.length === 0) return 0;
 
                 const ownerTrack = clipId
-                    ? textTracks.find(t => t.clips.some(c => c.id === clipId))
+                    ? textTracks.find(t => t.clips.some(c => c.id === clipId && isCaptionClip(c, t)))
                     : null;
 
                 if (!skipHistory) get()._saveHistory();
@@ -915,16 +926,14 @@ const useTimelineStore = create(
                         // and "global" has to mean global.
                         // R173: same key-word seeding as applyCaptionStyleToAll.
                         const seedKeywords = packWantsKeywords(styleOnly.captionStyle?.packId);
-                        for (const track of textTracks) {
-                            for (const clip of (track.clips || [])) {
-                                let fields = styleOnly;
-                                if (seedKeywords && !(clip.emphasis?.indices?.length > 0)) {
-                                    const { indices } = pickKeywords(String(clip.content || clip.name || ''));
-                                    if (indices.length > 0) fields = { ...styleOnly, emphasis: { indices, source: 'auto' } };
-                                }
-                                get().updateClip(track.id, clip.id, fields, { skipHistory: true });
-                                updated++;
+                        for (const { track, clip } of captionClips) {
+                            let fields = styleOnly;
+                            if (seedKeywords && !(clip.emphasis?.indices?.length > 0)) {
+                                const { indices } = pickKeywords(String(clip.content || clip.name || ''));
+                                if (indices.length > 0) fields = { ...styleOnly, emphasis: { indices, source: 'auto' } };
                             }
+                            get().updateClip(track.id, clip.id, fields, { skipHistory: true });
+                            updated++;
                         }
                     } else if (clipId && ownerTrack) {
                         get().updateClip(ownerTrack.id, clipId, styleOnly, { skipHistory: true });
@@ -1150,6 +1159,28 @@ const useTimelineStore = create(
                     [speakerId]: { ...(state.speakerMap[speakerId] || {}), role, label },
                 }
             })),
+            // Only names saved through this explicit user-facing identity path
+            // are eligible for generated on-video speaker cards. Diarization
+            // labels and AI role guesses must never be treated as names.
+            setSpeakerIdentity: (speakerId, { name, jobTitle = '', role = null } = {}) => {
+                const confirmedName = String(name || '').trim();
+                if (!speakerId || !confirmedName) return false;
+                set(state => ({
+                    speakerMap: {
+                        ...state.speakerMap,
+                        [speakerId]: {
+                            ...(state.speakerMap[speakerId] || {}),
+                            name: confirmedName,
+                            confirmedName,
+                            nameConfirmed: true,
+                            identitySource: 'user',
+                            ...(String(jobTitle || '').trim() ? { jobTitle: String(jobTitle).trim(), jobTitleConfirmed: true } : {}),
+                            ...(role ? { role } : {}),
+                        },
+                    },
+                }));
+                return true;
+            },
 
             /**
              * Move a clip to the front of its track (position 0).
@@ -1271,6 +1302,12 @@ const useTimelineStore = create(
                 const clipUpdates = {};
                 if (updates.name !== undefined) clipUpdates.name = updates.name;
                 if (updates.label !== undefined) clipUpdates.label = updates.label;
+                // A processed source can override the media URL for one
+                // placement. Legacy timeline clips read `url` from the
+                // clip entity's sourceUrl, so passing only `url` used to be a
+                // silent no-op that reported audio processing as successful.
+                if (updates.sourceUrl !== undefined) clipUpdates.sourceUrl = updates.sourceUrl;
+                else if (updates.url !== undefined) clipUpdates.sourceUrl = updates.url;
                 if (updates.grading !== undefined) clipUpdates.grading = updates.grading;
                 if (updates.filter !== undefined) clipUpdates.filter = updates.filter;
                 if (updates.filterIntensity !== undefined) clipUpdates.filterIntensity = updates.filterIntensity;
@@ -1772,10 +1809,10 @@ const useTimelineStore = create(
 
             /** Style every caption / text clip (all text tracks). @returns {boolean} */
             applyCaptionStyleToAll: (fields) => {
-                const textClips = get().tracks.filter(t => t.type === 'text').flatMap(t => t.clips || []);
-                if (textClips.length === 0 || !fields) return false;
+                const entries = captionEntries(get().tracks);
+                if (entries.length === 0 || !fields) return false;
                 const placements = timelineManager.getState().entities.placements;
-                const entityIds = [...new Set(textClips.map(c => placements[c.id]?.clipId).filter(Boolean))];
+                const entityIds = [...new Set(entries.map(({ clip }) => placements[clip.id]?.clipId).filter(Boolean))];
                 // R173: a pack whose look IS the key words ('big-words') renders
                 // as plain text without them, so captions that have none get
                 // the rule pick (free, instant), in the same undo step. Words
@@ -1803,6 +1840,33 @@ const useTimelineStore = create(
                 }
                 set({ tracks: timelineManager.toLegacyTracks() });
                 return true;
+            },
+
+            /** Apply only explicit color/position fields to every caption as one undoable edit. */
+            applyCaptionTrackFormat: (format = {}) => {
+                const entries = captionEntries(get().tracks);
+                const updates = {};
+                if (typeof format.color === 'string' && /^#[\da-f]{3,8}$/i.test(format.color)) updates.color = format.color;
+                const position = String(format.position || '').toLowerCase();
+                if (position === 'top') Object.assign(updates, { position: 'top', x: 50, y: 12 });
+                else if (position === 'center') Object.assign(updates, { position: 'center', x: 50, y: 50 });
+                else if (position === 'bottom') Object.assign(updates, { position: 'bottom', x: 50, y: 85 });
+                if (!entries.length || !Object.keys(updates).length) return { updated: 0 };
+                const placements = timelineManager.getState().entities.placements;
+                const entityIds = [...new Set(entries.map(({ clip }) => placements[clip.id]?.clipId).filter(Boolean))];
+                if (!entityIds.length) return { updated: 0 };
+                get()._saveHistory();
+                timelineManager.beginTransaction();
+                try {
+                    entityIds.forEach(id => timelineManager.dispatch(TimelineActions.updateClip(id, updates)));
+                    timelineManager.commitTransaction('Format Caption Track');
+                } catch (error) {
+                    timelineManager.rollbackTransaction();
+                    set(s => ({ past: s.past.slice(0, -1) }));
+                    return { updated: 0, error: error.message };
+                }
+                set({ tracks: timelineManager.toLegacyTracks() });
+                return { updated: entityIds.length };
             },
 
             /** Apply translated caption text as one undoable timeline edit. */
@@ -4091,6 +4155,12 @@ const useTimelineStore = create(
 
             _saveHistory: () => {
                 const state = get();
+                // Once a manual edit starts, the durable ROKA checkpoint is
+                // no longer the next Undo step. Keep session history intact,
+                // but don't let a reload jump over those newer edits.
+                if (!(state._historyGroupDepth > 0)) {
+                    clearRokaUndoCheckpoint(state.projectId || 'local');
+                }
                 const snapshot = {
                     _timelineState: timelineManager.getState(),
                     currentTime: state.currentTime,
@@ -4128,7 +4198,7 @@ const useTimelineStore = create(
             _historyGroupBase: null,
             _historyGroupPast: null,
             _historyGroupStack: [],
-            beginHistoryGroup: () => {
+            beginHistoryGroup: (options = {}) => {
                 const st = get();
                 const snapshot = {
                     _timelineState: timelineManager.getState(),
@@ -4140,6 +4210,10 @@ const useTimelineStore = create(
                     editHistory: [...(st.editHistory || [])],
                     _extraState: { captions: st.captions, duration: st.duration },
                 };
+                if (options?.durableCheckpointProjectId) {
+                    snapshot._rokaDurableCheckpoint = true;
+                    snapshot._rokaCheckpointProjectId = options.durableCheckpointProjectId;
+                }
                 const stack = [...(st._historyGroupStack || []), { snapshot, past: st.past }];
                 set({
                     _historyGroupDepth: stack.length,
@@ -4225,6 +4299,9 @@ const useTimelineStore = create(
 
                 const previous = state.past[state.past.length - 1];
                 const newPast = state.past.slice(0, -1);
+                if (previous?._rokaDurableCheckpoint) {
+                    clearRokaUndoCheckpoint(previous._rokaCheckpointProjectId || state.projectId || 'local');
+                }
 
                 // Save current for redo
                 const currentSnapshot = {
@@ -4431,9 +4508,14 @@ const useTimelineStore = create(
                 if (projectData.tracks) {
                     timelineManager.fromLegacyTracks(projectData.tracks);
                 }
+                const loadedTracks = timelineManager.toLegacyTracks();
+                const loadedContentEnd = contentEndOf(loadedTracks, 0);
                 const updates = {
-                    tracks: timelineManager.toLegacyTracks(),
-                    duration: projectData.duration || 60,
+                    tracks: loadedTracks,
+                    // Track placements are the source of truth. Persisted
+                    // duration can be stale after a short clip was first added
+                    // to the old 60-second blank-project default.
+                    duration: loadedContentEnd,
                     aspectRatio: projectData.aspectRatio || '16:9',
                     zoomLevel: projectData.zoomLevel || 10,
                     pacingSegments: projectData.pacingSegments || [],

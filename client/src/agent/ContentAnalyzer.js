@@ -10,6 +10,7 @@
 import { authFetch } from '../utils/authFetch.js';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { describeAiFailure } from '../lib/aiRequestError.js';
+import { getProjectTimelineWords } from '../brain/projectTranscript.js';
 
 export const SEGMENT_TYPES = {
     HOOK: 'hook',
@@ -62,6 +63,31 @@ export function applyStyleToAnalysis(result, styleId) {
 }
 
 export class ContentAnalyzer {
+    /** Analyze the verified transcript on the assembled timeline, for moments
+     * that must be cited or extracted in timeline time rather than source time.
+     * This deliberately bypasses the regular source-time analysis cache. */
+    static async analyzeTimeline(options = {}) {
+        const { platform = null, targetDuration = null, signal = null } = options;
+        const state = useTimelineStore.getState();
+        const context = this._buildContext(state);
+        if (context.clipCount === 0) return this._errorResult('No clips found on the timeline. Please import a video first.');
+
+        const words = getProjectTimelineWords(state);
+        if (!words.length) return this._errorResult('A verified transcript mapped to the timeline is required to find accurate highlight times.');
+
+        const transcript = this._buildTranscriptPayload({ captions: words });
+        const result = await this._callBackend({
+            transcript,
+            clips: context.clips,
+            duration: context.duration,
+            platform,
+            targetDuration,
+            signal,
+        });
+        if (!result?.success) return result;
+        return applyStyleToAnalysis({ ...result, timelineMapped: true }, state.editingStyle);
+    }
+
     /**
      * Main entry point: Analyze video content for long-form editing.
      */

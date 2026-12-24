@@ -47,6 +47,7 @@ import InteractiveVectorCanvas from '../design-studio/components/InteractiveVect
 import PropertiesInspector from '../design-studio/components/PropertiesInspector.jsx';
 import LayersAndAssetsPanel from '../design-studio/components/LayersAndAssetsPanel.jsx';
 import DesignStudioAiDirector from '../design-studio/components/DesignStudioAiDirector.jsx';
+import WorkspaceNavigation from '../components/WorkspaceNavigation.jsx';
 import { executeBooleanOperation, generateRoundedRectPath } from '../design-studio/vectorMath.js';
 import { distributeSmartSelection } from '../design-studio/autoLayout.js';
 import { removeBackgroundFromImage } from '../design-studio/imageBackgroundRemoval.js';
@@ -367,6 +368,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
 
     // Creative Directions State
     const [directions, setDirections] = useState(DIRECTIONS);
+    const [rokaChatExpanded, setRokaChatExpanded] = useState(Boolean(rokaPrompt));
 
     // Context Menu State (Figma-class canvas right-click menu)
     const [contextMenu, setContextMenu] = useState(null); // { x: number, y: number, layerId: string|null }
@@ -2080,6 +2082,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         <div style={{
             height: '100vh',
             width: '100vw',
+            boxSizing: 'border-box',
+            paddingTop: 62,
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
@@ -2088,6 +2092,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             fontFamily: 'var(--f-sans, "Geist", -apple-system, sans-serif)',
             position: 'relative',
         }}>
+            <WorkspaceNavigation active="/design" />
             {/* Hidden export canvas */}
             <canvas ref={exportCanvasRef} style={{ display: 'none' }} />
 
@@ -2483,9 +2488,12 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                     minWidth: 0,
                     position: 'relative',
                     overflow: 'hidden',
+                    boxSizing: 'border-box',
+                    paddingRight: rokaChatExpanded ? 'min(460px, 38vw)' : 0,
+                    transition: 'padding-right 180ms ease',
                     borderLeft: '1px solid #E2E8F0',
                     borderRight: '1px solid #E2E8F0',
-                }}>
+                }} className={`ds-center-stage${rokaChatExpanded ? ' is-chat-expanded' : ''}`}>
                     {/* Top Canvas Toolbar */}
                     <CanvasToolbar
                         activeTool={activeTool}
@@ -2589,6 +2597,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                         onAddMediaAsset={(asset) => setStudioMediaAssets(prev => prev.some(item => item.id === asset.id) ? prev : [...prev, asset])}
                         capturePreview={captureDesignPreview}
                         customComponents={customComponents}
+                        onExpandedChange={setRokaChatExpanded}
                     />
 
                     {/* Slide-Up Creative Directions Variations Tray */}

@@ -2,15 +2,11 @@
  * shortPicker.js (R91): the strongest passage of a longer talk, for the Reel
  * style ("short social cut and repurposing"). Pure, no imports.
  *
- * R106 — the windows it is asked for are now a minute and up, not 15-60 s.
- * This module did not change: it takes min/max/target per slot and always
- * did, so the move happened entirely in who decides those numbers
- * (agent/shortLength.js). Worth knowing when reading the scoring below:
- * `target` is now content-derived and can be anywhere from 60 s to about
- * 165 s, so the closeness-to-target term matters more than it used to.
+ * Windows are 15–60 seconds by default and end only at transcript sentence
+ * punctuation. The picker never falls back to a pause or arbitrary word cut.
  *
  * Works on timeline-time words (store.captions). A window always starts and
- * ends on a sentence boundary (a pause or end punctuation), so the short
+ * ends on a sentence boundary (end punctuation), so the short
  * never opens or closes mid-sentence. Score:
  *   - reveal / punchline / emphasis moments inside it (from the server's
  *     TimelineEventDetector), more when one lands in the first 3 s (the hook);
@@ -86,7 +82,6 @@ const HOOK_S = 3;
  * no way to say "this video supports one short".
  */
 export const MIN_WINDOW_SCORE = 3.5;
-const SENTENCE_GAP_S = 0.7;
 const HOOK_OPENERS = /^(how|why|what|here'?s|the secret|the truth|the reason|stop|never|nobody|this is|you need|if you|comment|pourquoi|voici|le secret|la v[eé]rit[eé]|arr[eê]te|personne|si tu|tu dois)/i;
 const CONNECTORS = /^(and|so|but|because|then|also|et|donc|mais|parce|alors|puis|aussi)\b/i;
 
@@ -251,6 +246,7 @@ export function shortWindowPool(words, opts = {}) {
                 const dur = end - start;
                 if (dur > max) break;
                 if (dur < min) continue;
+                if (!sentences[j].complete) continue;
                 const { score, hookEvent } = scoreWindow({
                     start, end, dur, nWords, opener, events,
                     // Must match the path this pool is feeding, or the pool
@@ -343,7 +339,7 @@ function scoreWindow({ start, end, dur, nWords, opener, events, lengthTerm }) {
     return { score, hookEvent };
 }
 
-/** Split timeline words into sentences or natural speech clauses. */
+/** Split timeline words into punctuation-closed sentences plus a partial tail. */
 export function splitSentences(words) {
     const ws = (Array.isArray(words) ? words : [])
         .filter(w => Number.isFinite(Number(w?.start)) && Number.isFinite(Number(w?.end)) && wordText(w))
@@ -353,21 +349,14 @@ export function splitSentences(words) {
     let cur = [];
     for (let i = 0; i < ws.length; i++) {
         cur.push(ws[i]);
-        const next = ws[i + 1];
-        const endsSentence = /[.!?…]["»)]?$/.test(ws[i].t);
-        const pause = next ? next.start - ws[i].end : Infinity;
-        const curDur = ws[i].end - cur[0].start;
+        const endsSentence = /[.!?…]["'”’»)]?$/.test(ws[i].t);
 
-        // Split on standard punctuation, or on natural clause pauses if the segment is long
-        const commaClause = curDur > 6 && /[,;:]["»)]?$/.test(ws[i].t) && pause > 0.25;
-        const maxClause = curDur > 12 && pause > 0.3;
-        const hardCap = curDur > 18;
-
-        if (!next || endsSentence || pause > SENTENCE_GAP_S || commaClause || maxClause || hardCap) {
-            out.push({ start: cur[0].start, end: cur[cur.length - 1].end, words: cur, text: cur.map(w => w.t).join(' ') });
+        if (endsSentence) {
+            out.push({ start: cur[0].start, end: cur[cur.length - 1].end, words: cur, text: cur.map(w => w.t).join(' '), complete: true });
             cur = [];
         }
     }
+    if (cur.length) out.push({ start: cur[0].start, end: cur[cur.length - 1].end, words: cur, text: cur.map(w => w.t).join(' '), complete: false });
     return out;
 }
 
@@ -406,6 +395,7 @@ export function findBestShortWindow(words, opts = {}) {
             const dur = end - start;
             if (dur > max) break;
             if (dur < min) continue;
+            if (!sentences[j].complete) continue;
             const { score, hookEvent } = scoreWindow({
                 start, end, dur, nWords, opener, events,
                 lengthTerm: dur / target,   // prefer using the length available
@@ -515,6 +505,7 @@ function bestWindowAvoiding(words, opts, allowed) {
             const dur = end - start;
             if (dur > max) break;
             if (dur < min) continue;
+            if (!sentences[j].complete) continue;
             if (!allowed({ start, end })) continue;
             const { score, hookEvent } = scoreWindow({
                 start, end, dur, nWords, opener, events,
@@ -525,29 +516,6 @@ function bestWindowAvoiding(words, opts, allowed) {
             const blended = score + delta;
             if (!best || blended > best.score + 1e-9) {
                 best = { start, end, score: blended, baseScore: score, judge: confidence, hookEvent, text: opener };
-            }
-        }
-    }
-
-    // 2. Fallback: if sentence combinations yielded nothing, slide across words
-    if (!best && Array.isArray(words) && words.length >= 5) {
-        const ws = words.filter(w => Number.isFinite(Number(w?.start)) && Number.isFinite(Number(w?.end)));
-        for (let i = 0; i < ws.length; i += 3) {
-            const start = Number(ws[i].start);
-            for (let j = i + 4; j < ws.length; j += 2) {
-                const end = Number(ws[j].end);
-                const dur = end - start;
-                if (dur > max) break;
-                if (dur < min) continue;
-                if (!allowed({ start, end })) continue;
-                const score = 1.0 + (1 - Math.min(1, Math.abs(dur - target) / target));
-                const text = ws.slice(i, i + 8).map(wordText).join(' ');
-                if (!best || score > best.score + 1e-9) {
-                    // No judge here on purpose: these windows are not
-                    // sentence-aligned, so they were never pooled and no
-                    // verdict can exist for them.
-                    best = { start, end, score, baseScore: score, judge: null, hookEvent: null, text };
-                }
             }
         }
     }

@@ -187,13 +187,17 @@ await check('local chat suggestions follow the selected French platform language
 
 await check('French locale is sent through both AI request paths and enforced server-side', () => {
     const parser = read('../client/src/agent/IntentParser.js');
+    const planner = read('../client/src/agent/EditPlanner.js');
     const brainHook = read('../client/src/hooks/useBrain.js');
     const controller = read('../controllers/aiAgentController.js');
     const brain = read('../server/brain/EditorialBrain.js');
     const routes = read('../server/routes/brainRoutes.js');
     assert.match(parser, /responseLanguage: uiLanguage\(\)/);
+    assert.match(planner, /responseLanguage: uiLanguage\(\)/);
     assert.match(brainHook, /responseLanguage: uiLanguage\(\)/);
     assert.match(controller, /LANGUE DE RÉPONSE[\s\S]*Le français choisi dans les paramètres/);
+    assert.match(controller, /languageInstruction = String\(responseLanguage/);
+    assert.match(controller, /Write every user-facing plan field/);
     assert.match(brain, /responseLanguage[\s\S]*Write every user-facing response field/);
     assert.equal((routes.match(/responseLanguage: \/\^fr/g) || []).length, 2);
 });

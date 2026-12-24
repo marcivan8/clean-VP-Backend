@@ -68,6 +68,7 @@ export const RESOURCES = Object.freeze({
     BLUR_ZONE:        'blurZone',         // at least one clip carries a zone blur
     BRAND_KIT:        'brandKit',         // a brand kit is stored on the project
     HISTORY:          'history',          // there is something to undo
+    AUDIO_TRACK:      'audioTrack',       // a separate audio track exists to synchronize
 });
 
 const R = RESOURCES;
@@ -95,6 +96,8 @@ export const CAPABILITIES = Object.freeze({
     edit_multicam_interview: { requires: [R.CLIPS, R.TRANSCRIPT], prefers: [R.DIARIZATION] },
     extract_short:       { requires: [R.CLIPS, R.TRANSCRIPT] },
     speaker_intro_cards: { requires: [R.CLIPS, R.TRANSCRIPT] },
+    interview_layout:    { requires: [R.CLIPS, R.TRANSCRIPT] },
+    set_speaker_identity: { requires: [R.TRANSCRIPT] },
     repurpose_shorts:    { requires: [R.CLIPS, R.TRANSCRIPT] },
     sync_cutaways:       { requires: [R.CLIPS, R.TRANSCRIPT], prefers: [R.ASSETS, R.SCENE_ANALYSIS] },
 
@@ -139,6 +142,7 @@ export const CAPABILITIES = Object.freeze({
     // is what unlocks every transcript-gated cleanup and cutting command.
     auto_captions:       { requires: [R.CLIPS], provides: [R.TRANSCRIPT, R.CAPTION_CLIPS] },
     translate_captions:  { requires: [R.CAPTION_CLIPS] },
+    clear_captions:      { requires: [R.CAPTION_CLIPS] },
     emphasize_keywords:  { requires: [R.CAPTION_CLIPS], provides: [R.KEYWORD_EMPHASIS] },
     clear_keywords:      { requires: [R.KEYWORD_EMPHASIS] },
     add_text_overlay:    { requires: [R.CLIPS] },
@@ -155,7 +159,7 @@ export const CAPABILITIES = Object.freeze({
     polish_short:        { requires: [R.CLIPS], prefers: [R.TRANSCRIPT, R.CAPTION_CLIPS] },
 
     // ── Audio ────────────────────────────────────────────────────────────────
-    align_audio_waveform: { requires: [R.CLIPS] },
+    align_audio_waveform: { requires: [R.CLIPS, R.AUDIO_TRACK] },
     normalize_audio: { requires: [R.CLIPS] },
     denoise_audio:   { requires: [R.CLIPS] },
     enhance_audio:   { requires: [R.CLIPS] },
@@ -317,6 +321,7 @@ export function deriveResources(state, facts = null) {
     const tracks = Array.isArray(s.tracks) ? s.tracks : [];
     const videoClips = tracks.filter(t => t.type === 'video').flatMap(t => t.clips || []);
     const textClips  = tracks.filter(t => t.type === 'text').flatMap(t => t.clips || []);
+    const audioClips = tracks.filter(t => t.type === 'audio').flatMap(t => t.clips || []);
     const assets     = Array.isArray(s.assets) ? s.assets : [];
 
     const have = new Set();
@@ -324,6 +329,7 @@ export function deriveResources(state, facts = null) {
     // Prefer the caller's facts where they overlap; fall back to the store.
     const clipCount = Number.isFinite(facts?.clipCount) ? facts.clipCount : videoClips.length;
     if (clipCount > 0) have.add(R.CLIPS);
+    if (audioClips.length > 0) have.add(R.AUDIO_TRACK);
 
     const usableAssets = assets.filter(a => ['video', 'image'].includes(a?.type));
     if (usableAssets.length > 0) have.add(R.ASSETS);
@@ -346,7 +352,7 @@ export function deriveResources(state, facts = null) {
     if (diarized) have.add(R.DIARIZATION);
 
     if (Object.keys(s.sceneAnalysisByAsset || {}).length > 0) have.add(R.SCENE_ANALYSIS);
-    if ((Array.isArray(s.selectedClipIds) ? s.selectedClipIds : []).length > 0) have.add(R.SELECTION);
+    if ((Array.isArray(s.selectedClipIds) ? s.selectedClipIds : []).length > 0 || s.activeClipId) have.add(R.SELECTION);
 
     // A grade is either project-wide (projectLUTId) or per-clip (clip.grading)
     // — clearLUT clears the second, so both count as "a grade is applied".

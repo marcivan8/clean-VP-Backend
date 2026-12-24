@@ -1,13 +1,24 @@
 /**
  * Plan and place the small, editable introductions used by Interview Auto.
- * Diarization supplies roles, not real-world names or job titles; the card
- * therefore uses the known role label and keeps both text fields editable.
+ * Diarization supplies speaker IDs and may estimate conversational roles; it
+ * never verifies a real-world name. A card is only planned after a user has
+ * explicitly confirmed a speaker name in the project speaker map.
  */
 
 const finite = value => Number.isFinite(Number(value)) ? Number(value) : null;
+const isPlaceholderName = value => {
+    const name = String(value || '').trim();
+    return !name
+        || /^\[.*\]$/.test(name)
+        || /^speaker[_ -]?\d+$/i.test(name)
+        || /^(interviewer|host|presenter|guest|interviewee|unknown)$/i.test(name)
+        || /name of (the )?(person|speaker)|speaker'?s name/i.test(name);
+};
 
 function roleTitle(info) {
-    const explicit = String(info?.jobTitle || info?.occupation || info?.title || '').trim();
+    const explicit = info?.jobTitleConfirmed === true && info?.identitySource === 'user'
+        ? String(info?.jobTitle || '').trim()
+        : '';
     if (explicit) return explicit;
     const role = String(info?.role || '').toLowerCase();
     if (role.includes('interview') || role.includes('host') || role.includes('presenter')) return 'Host';
@@ -36,7 +47,7 @@ export function planInterviewPresentationCards({ speakerMap = {}, captions = [],
         })();
 
     const planned = [];
-    for (const [index, speaker] of speakers.entries()) {
+    for (const speaker of speakers) {
         const times = speaker.words.map(word => finite(word?.start)).filter(time => time !== null);
         if (!times.length) continue;
         const firstWord = Math.min(...times);
@@ -54,18 +65,12 @@ export function planInterviewPresentationCards({ speakerMap = {}, captions = [],
         if (start === null || start < 0 || (duration > 0 && start >= duration)) continue;
 
         const title = roleTitle(speaker.info);
-        const metadataName = String(speaker.info?.name || speaker.info?.fullName || '').trim();
-        const label = String(speaker.info?.label || '').trim();
+        const metadataName = speaker.info?.nameConfirmed === true && speaker.info?.identitySource === 'user'
+            ? String(speaker.info?.confirmedName || speaker.info?.name || '').trim()
+            : '';
+        if (isPlaceholderName(metadataName)) continue;
         const role = String(speaker.info?.role || '').toLowerCase();
-        const fallbackName = role.includes('interview') || role.includes('host') || /^(interviewer|host|presenter)$/i.test(label)
-            ? 'Interviewer'
-            : role.includes('guest') || role.includes('interviewee') || /^(guest|interviewee)$/i.test(label)
-                ? 'Guest'
-                : `Speaker ${index + 1}`;
-        const name = metadataName || (label && !/^speaker[_ -]?\d+$/i.test(label) && !/^(interviewer|host|presenter|guest|interviewee)$/i.test(label)
-            ? label
-            : fallbackName);
-        planned.push({ speakerId: speaker.id, name, role: title, start, duration: Math.min(4.5, finite(closeUp.duration) || 0) });
+        planned.push({ speakerId: speaker.id, name: metadataName, role: title, start, duration: Math.min(4.5, finite(closeUp.duration) || 0) });
     }
     return planned.sort((a, b) => a.start - b.start);
 }
@@ -97,7 +102,7 @@ export function placeInterviewPresentationCards(store) {
         videoClips,
         duration: Number(state.duration) || 0,
     });
-    if (!plan.length) return { placed: 0, skipped: 'speaker names/turns are not available yet' };
+    if (!plan.length) return { placed: 0, skipped: 'speaker turns are available, but no speaker names have been confirmed. Ask the user to confirm each name before adding cards.' };
 
     const existing = (state.tracks || []).filter(track => track.type === 'overlay')
         .flatMap(track => track.clips || [])

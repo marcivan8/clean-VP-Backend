@@ -28,6 +28,8 @@ import { planSourceMoments } from './SourceMomentPlanner.js';
 import { validateMotionExpression } from '../motion/MotionExpression.js';
 import { currentAutoRunId } from './autoRunContext.js';
 import { formatTimelineCutReview } from './timelineCutReview.js';
+import { getMainVideoTrackId } from '../timeline/rippleDelete.js';
+import { buildTimelineHighlightClipPayload, findClipForTimelineRange, formatTimelineTime } from './timelineHighlight.js';
 
 /**
  * The footage effects the AI may put on a clip.
@@ -2146,7 +2148,7 @@ export class VideoEditorTools {
         return { success: true, message: `Set aspect ratio to ${ratio}` };
     }
 
-    colorGradeClip({ clipId = null, trackId = null, preset = null, adjustments = null, target = 'selected' } = {}) {
+    colorGradeClip({ clipId = null, trackId = null, preset = null, adjustments = null, target = 'selected', markManual = true } = {}) {
         try {
             const state = this.store;
             const presetGrades = {
@@ -2208,7 +2210,8 @@ export class VideoEditorTools {
             state.saveToHistory?.();
             for (const { track, clip } of targets) {
                 const grading = mergeColorGrade(clip.grading || {}, normalized);
-                grading._manuallyAdjusted = true;
+                if (markManual) grading._manuallyAdjusted = true;
+                else delete grading._manuallyAdjusted;
                 state.updateClip(track.id, clip.id, { grading }, { skipHistory: true });
             }
             const fields = Object.keys(normalized).filter(key => key !== '_manuallyAdjusted').join(', ');
@@ -2342,11 +2345,10 @@ export class VideoEditorTools {
                 max_results: maxResults = 5,
             } = args;
 
-            let analysis = ContentAnalyzer.getCachedAnalysis();
-            if (!analysis?.success || !analysis.segments?.length) {
-                console.log('[VideoEditorTools] No cached analysis. Running ContentAnalyzer first...');
-                analysis = await ContentAnalyzer.analyze();
-            }
+            // Cached ContentAnalyzer results use source time and may represent
+            // only the last analyzed asset. Re-analyze verified, per-asset words
+            // after mapping them onto the assembled main-track timeline.
+            const analysis = await ContentAnalyzer.analyzeTimeline();
 
             if (!analysis?.success || !analysis.segments?.length) {
                 return {
@@ -2357,9 +2359,9 @@ export class VideoEditorTools {
             }
 
             const state = this.store;
-            const videoTracks = state.tracks.filter(t => t.type === 'video');
-            const allClips = [];
-            videoTracks.forEach(t => allClips.push(...t.clips));
+            const mainTrackId = getMainVideoTrackId(state.tracks || []);
+            const mainTrack = (state.tracks || []).find(track => track.id === mainTrackId);
+            const allClips = (mainTrack?.clips || []).filter(clip => !clip?.isChapter && clip?.type !== 'marker');
 
             if (allClips.length === 0) {
                 return { success: false, message: 'No video clips found to extract moments from.', moments: [] };
@@ -2372,8 +2374,7 @@ export class VideoEditorTools {
                     return dur >= minDuration && dur <= maxDuration
                         && (seg.importance_score ?? 0) >= minImportance;
                 })
-                .sort((a, b) => (b.importance_score ?? 0) - (a.importance_score ?? 0))
-                .slice(0, maxResults);
+                .sort((a, b) => (b.importance_score ?? 0) - (a.importance_score ?? 0));
 
             if (candidates.length === 0) {
                 return {
@@ -2383,32 +2384,25 @@ export class VideoEditorTools {
                 };
             }
 
-            // Each segment's start/end are source-file timestamps. Find which
-            // base clip covers each one via source-time (offset), matching the
-            // convention ZoomAnalyzer already relies on for post-silence-removal
-            // timelines — clip.start (timeline position) is not reliable here.
-            // Shared with findHook via findCoveringClipBySourceTime/
-            // buildHighlightClipPayload (module-level, above this class) so
-            // both "best moments" and "find the best part" phrasing produce
-            // the identical real timeline edit.
+            // ContentAnalyzer.analyzeTimeline emits timeline-time ranges. Only
+            // extract a candidate when one actual main-track clip contains the
+            // full range; never attach an unmatched moment to the first clip.
             let highlightsTrackId = null;
             const moments = [];
 
-            for (let i = 0; i < candidates.length; i++) {
-                const seg = candidates[i];
-                const baseClip = findCoveringClipBySourceTime(allClips, seg.start) || allClips[0];
+            for (const seg of candidates) {
+                if (moments.length >= maxResults) break;
+                const baseClip = findClipForTimelineRange(allClips, seg.start, seg.end);
                 if (!baseClip) continue;
 
-                if (!highlightsTrackId) {
-                    highlightsTrackId = state.addTrack('video');
-                }
-
-                const label = `${Math.floor(seg.start / 60)}m${String(Math.floor(seg.start % 60)).padStart(2, '0')}s`;
-
-                state.addClip(highlightsTrackId, buildHighlightClipPayload(
+                const label = formatTimelineTime(seg.start);
+                const payload = buildTimelineHighlightClipPayload(
                     baseClip, seg.start, seg.end,
-                    `Highlight ${i + 1} (${label}) — ${seg.topic || seg.type || 'moment'}`
-                ));
+                    `Highlight (${label}) — ${seg.topic || seg.type || 'moment'}`
+                );
+                if (!payload) continue;
+                if (!highlightsTrackId) highlightsTrackId = state.addTrack('video');
+                state.addClip(highlightsTrackId, payload);
 
                 moments.push({
                     start: seg.start,
@@ -2417,6 +2411,7 @@ export class VideoEditorTools {
                     importance: seg.importance_score ?? null,
                     topic: seg.topic || null,
                     reason: seg.is_cta ? 'cta' : seg.is_question ? 'question' : (seg.type || 'value'),
+                    clipId: payload.id,
                 });
             }
 
@@ -2430,7 +2425,7 @@ export class VideoEditorTools {
 
             return {
                 success: true,
-                message: `✓ Extracted ${moments.length} quotable moment(s) onto a new Highlights track — ready to trim, export, or repurpose individually.`,
+                message: `Extracted ${moments.length} quotable moment(s) onto a new Highlights track: ${moments.map(moment => `[${formatTimelineTime(moment.start)}]${moment.topic ? ` ${moment.topic}` : ''}`).join('; ')}. Select a timecode to jump to it.`,
                 moments,
             };
         } catch (error) {
@@ -3827,33 +3822,15 @@ export class VideoEditorTools {
      */
     cutSegment({ start, end }) {
         const store = this.store;
-        const videoTrack = store.tracks.find(t => t.type === 'video');
-        if (!videoTrack) return { success: false, message: 'No video track found' };
-
-        const overlapping = videoTrack.clips.filter(c =>
-            c.start < end && (c.start + c.duration) > start
-        );
-
-        overlapping.forEach(clip => {
-            const clipEnd = clip.start + clip.duration;
-
-            if (clip.start >= start && clipEnd <= end) {
-                store.removeClip(videoTrack.id, clip.id);
-            } else if (clip.start < start && clipEnd > end) {
-                store.splitClip(videoTrack.id, clip.id, start);
-                const newTracks = useTimelineStore.getState().tracks;
-                const newTrack = newTracks.find(t => t.id === videoTrack.id);
-                const middleClip = newTrack?.clips.find(c => c.start >= start && (c.start + c.duration) <= end + 0.5);
-                if (middleClip) store.removeClip(videoTrack.id, middleClip.id);
-            } else if (clip.start < start) {
-                store.updateClip(videoTrack.id, clip.id, { duration: start - clip.start });
-            } else {
-                const newStart = end;
-                store.updateClip(videoTrack.id, clip.id, { start: newStart, duration: clipEnd - newStart });
-            }
-        });
-
-        return { success: true, message: `Cut segment ${start.toFixed(1)}s–${end.toFixed(1)}s` };
+        if (!Number.isFinite(Number(start)) || !Number.isFinite(Number(end)) || Number(end) <= Number(start)) {
+            return { success: false, message: 'The cut range must have a valid start before its end.' };
+        }
+        if (!store.tracks?.some(track => track.type === 'video')) return { success: false, message: 'No video track found' };
+        if (typeof store.cutTimelineRange !== 'function') return { success: false, message: 'Timeline range cutting is unavailable; nothing was changed.' };
+        const changed = store.cutTimelineRange(Number(start), Number(end));
+        return changed
+            ? { success: true, message: `Cut ${Number(start).toFixed(1)}s–${Number(end).toFixed(1)}s and rippled the timeline.` }
+            : { success: false, message: `No timeline media overlaps ${Number(start).toFixed(1)}s–${Number(end).toFixed(1)}s; nothing was changed.` };
     }
 
     // ── Asset Engine Implementations ───────────────────────────────────────────

@@ -46,6 +46,14 @@ for (const [prompt, expected] of [
 ]) assert.equal(cues.sfxQueryFromText(prompt), expected);
 
 assert.deepEqual(cues.mergeSfxCues([{ t: 1, kind: 'digital_reveal' }, { t: 2, kind: 'riser' }]).map(c => c.kind), ['digital_reveal', 'riser']);
+assert.equal(cues.sfxKindForEvent('TOPIC_CHANGE'), 'topic_change', 'semantic topic boundaries map to a sound cue');
+const chapterCues = cues.collectChapterSfxCues([{ id: 'chapters', type: 'video', name: 'Chapters', clips: [
+    { id: 'intro', type: 'marker', isChapter: true, start: 0, duration: 20 },
+    { id: 'chapter-1', type: 'marker', isChapter: true, start: 20, duration: 30, label: 'Chapter 1' },
+    { id: 'outro', type: 'marker', isChapter: true, start: 50, duration: 5 },
+] }]);
+assert.deepEqual(chapterCues.map(cue => cue.t), [19.78, 49.78], 'SFX are placed at topic boundaries, excluding the opening marker');
+assert.ok(chapterCues.every(cue => cue.kind === 'topic_change' && cue.recommendedVolume <= 0.35), 'topic-change cues stay subtle beneath speech');
 const auto = cues.collectSfxCues([{ type: 'video', clips: [
     { id: 'f', start: 0, duration: 3, transition: { type: 'flash' } },
     { id: 'g', start: 4, duration: 3, transition: { type: 'glitch' } },

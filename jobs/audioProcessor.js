@@ -122,7 +122,7 @@ function applyPaddingToSegments(segments, padding, totalDuration) {
 // Sends the full word-timestamp list to GPT-4o and gets back a list of ranges
 // to cut, with per-range confidence scores (0–1). Cuts with confidence >= 0.8
 // are applied; lower-confidence cuts are silently skipped (conservative).
-async function gptSemanticFillerAnalysis(words, openai, language = 'en') {
+async function gptSemanticFillerAnalysis(words, openai, language = 'auto', requestedFillers = []) {
     // Build a compact representation: index, start, end, word
     const wordList = words.map((w, i) => ({
         i,
@@ -138,7 +138,7 @@ async function gptSemanticFillerAnalysis(words, openai, language = 'en') {
     // recording's disfluencies went uncut far more often than an English one's.
     const languageNote = language && language !== 'en' && language !== 'auto'
         ? `\n\nThe speaker is talking in language code "${language}". Judge fillers and false starts in THAT language, not English -- for example, in French: "euh", "heu", "ben", "hein", "bah", "quoi" (as a verbal tic, not a question word), "genre", "voilà" (as a filler, not a conclusion), "en fait", "du coup", "tu vois", "tu sais", "disons" are the equivalents of "um", "uh", "you know", "like", "kind of". Apply the same CUT/KEEP judgment in that language.`
-        : '';
+        : '\n\nDetect the spoken language from the transcript and judge filler words in that language. Do not treat a word as filler merely because it resembles an English filler.';
 
     const prompt = `You are an expert video editor. Below is a word-level transcript with timestamps.
 
@@ -163,6 +163,7 @@ DO NOT CUT:
 - Intentional callbacks or repetition for emphasis
 - Anything you are not confident about (confidence < 0.75)
 - Never cut mid-sentence unless it is a clear false start
+${requestedFillers.length ? `- The user specifically asked to remove these terms only when they function as fillers: ${requestedFillers.join(', ')}. Keep every use that carries meaning (for example, causal "du coup" or corrective "en fait").` : ''}
 
 Words (JSON array with index i, start s, end e, word w):
 ${JSON.stringify(wordList)}
@@ -300,9 +301,7 @@ function invertCutsToSegments(cutSpans, totalDuration) {
     return active;
 }
 
-async function detectFillerWords(inputPath, language = 'en', tempDir = null, preExistingTranscript = null, paddingMs = 100) {
-    const PADDING = paddingMs / 1000;
-
+async function detectFillerWords(inputPath, language = 'auto', tempDir = null, preExistingTranscript = null, requestedFillers = []) {
     let tempAudio = null;
     let words;
     let totalDuration;
@@ -344,7 +343,7 @@ async function detectFillerWords(inputPath, language = 'en', tempDir = null, pre
         let usedGPT = false;
         try {
             const openai = getOpenAI();
-            const gptCuts = await gptSemanticFillerAnalysis(words, openai, language);
+            const gptCuts = await gptSemanticFillerAnalysis(words, openai, language, requestedFillers);
             if (gptCuts !== null) {
                 cutSpans  = gptCuts;
                 usedGPT   = true;
@@ -361,7 +360,9 @@ async function detectFillerWords(inputPath, language = 'en', tempDir = null, pre
         }
 
         const activeSegments = invertCutsToSegments(cutSpans, totalDuration);
-        const paddedSegments = applyPaddingToSegments(activeSegments, PADDING, totalDuration);
+        // Filler spans are word-grounded edits. Padding the retained ranges can
+        // trim a neighboring spoken word, so only silence removal uses padding.
+        const paddedSegments = applyPaddingToSegments(activeSegments, 0, totalDuration);
 
         return {
             fillerCount:      cutSpans.length,
@@ -567,7 +568,7 @@ module.exports = async function processAudioJob(job) {
 
         case 'filler-detect': {
             console.log(`[Job ${job.id}] 🔤 Filler detection: ${inputPath}`);
-            const result = await detectFillerWords(inputPath, language || 'en', tempDir, job.data.transcript || null);
+            const result = await detectFillerWords(inputPath, language || 'auto', tempDir, job.data.transcript || null, job.data.requestedFillers || []);
             await job.updateProgress(100);
             return result;
         }

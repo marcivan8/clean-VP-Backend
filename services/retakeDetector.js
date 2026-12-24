@@ -225,6 +225,16 @@ function groupsToCuts(words, rawGroups, duration) {
         const span = words[clean[clean.length - 1].to].end - words[clean[0].from].start;
         if (span > MAX_GROUP_SPAN_SEC) { rejected.push({ summary: g?.summary, why: 'group spans too long' }); continue; }
 
+        // Contrastive alternatives are a rhetorical structure, not a retake.
+        // In particular, French "soit X, soit Y" often repeats the same opening
+        // while deliberately contrasting two different outcomes.
+        const groupTokens = tokens.slice(clean[0].from, clean[clean.length - 1].to + 1);
+        const hasPair = (token) => groupTokens.filter(item => item === token).length >= 2;
+        if (hasPair('soit') || hasPair('ni') || hasPair('either') || hasPair('whether')) {
+            rejected.push({ summary: g?.summary, why: 'contrastive alternatives are intentional speech' });
+            continue;
+        }
+
         const groupCuts = [];
         clean.forEach((a, n) => {
             if (a === kept) return;

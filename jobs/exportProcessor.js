@@ -23,6 +23,8 @@ const { spawnSync, spawn } = require('child_process');
 ffmpeg.setFfprobePath(ffprobeInstaller.path);
 const path = require('path');
 const fs = require('fs');
+const { Transform } = require('stream');
+const { pipeline } = require('stream/promises');
 const axios = require('axios');
 const storageConfig = require('../config/storage');
 // Shared with routes/waveformRoutes.js: one definition of where the bundled
@@ -988,7 +990,7 @@ async function revideoWorkerHealthy() {
     }
 }
 
-async function renderViaRevideoWorker({ baseVideoUrl, tracks, duration, aspectRatio, fps, backendUrl, audioWaveformsByAsset, outputPath }) {
+async function renderViaRevideoWorker({ baseVideoUrl, tracks, duration, aspectRatio, fps, backendUrl, audioWaveformsByAsset, outputPath, jobId }) {
     const workerUrl    = process.env.RENDER_WORKER_URL;
     const workerSecret = process.env.WORKER_SECRET;
     if (!workerUrl) throw new Error('RENDER_WORKER_URL is not configured');
@@ -1004,7 +1006,7 @@ async function renderViaRevideoWorker({ baseVideoUrl, tracks, duration, aspectRa
                 'Content-Type': 'application/json',
                 ...(workerSecret ? { Authorization: workerSecret } : {}),
             },
-            body: JSON.stringify({ baseVideoUrl, tracks, duration, aspectRatio, fps, backendUrl, audioWaveformsByAsset }),
+            body: JSON.stringify({ baseVideoUrl, tracks, duration, aspectRatio, fps, backendUrl, audioWaveformsByAsset, jobId }),
             signal: controller.signal,
         });
 
@@ -3456,7 +3458,7 @@ module.exports = async function processExportJob(job) {
         return null;
     };
 
-    const fetchClipSource = async (clip, localPath) => {
+    const fetchClipSourceUncached = async (clip, localPath) => {
         let c = clip;
         if (clip.assetId && assetMap[clip.assetId] && !(isServerUsableUrl(clip.sourceUrl) || isServerUsableUrl(clip.url) || isServerUsableUrl(clip.proxyUrl))) {
             const asset = assetMap[clip.assetId];
@@ -3584,6 +3586,14 @@ module.exports = async function processExportJob(job) {
         console.warn(`[ExportJob] Cannot resolve source for clip "${clip.name}" — skipping`);
         return null;
     };
+
+    // A timeline may contain dozens of edits to one uploaded source. The
+    // previous loop downloaded that same 365 MB object once for every clip.
+    // Cache the resolved local source by its immutable URL/asset identity;
+    // trimming and offsets happen later in the segment render, so sharing the
+    // downloaded file is safe for both video and audio tracks.
+    const { createSourceFetchCache } = require('../services/sourceFetchCache');
+    const fetchClipSource = createSourceFetchCache(fetchClipSourceUncached);
 
     // ── Collect & sort clips ───────────────────────────────────────────────
     const baseEffectSamples = new Map((settings.compositionPlan?.base?.effectsByClip || [])
@@ -4817,6 +4827,7 @@ module.exports = async function processExportJob(job) {
                 backendUrl,
                 audioWaveformsByAsset: timeline.audioWaveformsByAsset || {},
                 outputPath: revideoOutPath,
+                jobId: job.id,
             });
 
             finalVideoPath = revideoOutPath;
@@ -5657,10 +5668,30 @@ module.exports = async function processExportJob(job) {
         const projectFolder = /^[0-9a-f-]{8,64}$/i.test(String(settings.projectId || '')) ? `${settings.projectId}/` : '';
         const gcsDestPath = `exports/${userId}/${projectFolder}${filename}`;
         try {
-            await gcsBucket.upload(deliveredPath, {
-                destination: gcsDestPath,
-                metadata: { contentType: ['webm', 'transparent-webm'].includes(requestedFormat) ? 'video/webm' : requestedFormat === 'transparent-mov' ? 'video/quicktime' : ['png-sequence', 'transparent-png-sequence'].includes(requestedFormat) ? 'application/zip' : 'video/mp4' },
+            const contentType = ['webm', 'transparent-webm'].includes(requestedFormat) ? 'video/webm' : requestedFormat === 'transparent-mov' ? 'video/quicktime' : ['png-sequence', 'transparent-png-sequence'].includes(requestedFormat) ? 'application/zip' : 'video/mp4';
+            const totalBytes = Math.max(1, deliveredStats?.size || 0);
+            let uploadedBytes = 0;
+            let lastProgress = 90;
+            const pendingProgressUpdates = [];
+            const progressTransform = new Transform({
+                transform(chunk, _encoding, callback) {
+                    uploadedBytes += chunk.length;
+                    const measured = 90 + Math.min(9, Math.floor((uploadedBytes / totalBytes) * 9));
+                    if (measured > lastProgress) {
+                        lastProgress = measured;
+                        pendingProgressUpdates.push(job.updateProgress(measured).catch(progressError => {
+                            console.warn(`[ExportJob ${job.id}] progress update failed: ${progressError.message}`);
+                        }));
+                    }
+                    callback(null, chunk);
+                },
             });
+            await pipeline(
+                fs.createReadStream(deliveredPath),
+                progressTransform,
+                gcsBucket.file(gcsDestPath).createWriteStream({ metadata: { contentType } }),
+            );
+            await Promise.all(pendingProgressUpdates);
             // Remove local file after successful GCS upload
             fs.unlinkSync(deliveredPath);
             resultUrl = `/api/proxy/gcs-media/${gcsDestPath}`;

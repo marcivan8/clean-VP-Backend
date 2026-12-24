@@ -9,6 +9,7 @@ import useEditStepsStore from '../../store/useEditStepsStore.js';
 import { parseAgentCommand } from '../../services/autoEditService';
 import classNames from 'classnames';
 import { workflowController } from '../../agent/WorkflowController.js';
+import { isNewTaskWhileClarifying } from '../../agent/clarificationRouting.js';
 import { useBrain } from '../../hooks/useBrain.js';
 import RokaMark from './RokaMark.jsx';
 // R61 — motion behaviour for this card's caption style packs. See
@@ -23,6 +24,38 @@ import { withAssistantMedia } from './assistantDocuments.js';
 import AgentRunPresence from './AgentRunPresence.jsx';
 import RokaWorkJournal from './RokaWorkJournal.jsx';
 import { getProject, listProjects, updateProject } from '../../lib/projectsApi.js';
+import { splitTimecodeText } from './timecodeLinks.js';
+import { EventBus, EVENT_TYPES } from '../../agent/EventBus.js';
+
+const RokaPlanApprovalCard = ({ approval, onAnswer }) => {
+    const { t } = useTranslation('editor');
+    const [selected, setSelected] = useState(() => (approval.planSteps || []).map(step => step.id));
+    const estimated = approval.estimatedDuration || { lowerMinutes: 1, upperMinutes: 2 };
+    return (
+        <section className="roka-action-card animate-in fade-in slide-in-from-bottom-2 duration-300" style={{ padding: 14, marginBottom: 10 }} aria-label="ROKA edit plan approval">
+            <header style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 9 }}>
+                <RokaMark size={17} />
+                <strong style={{ fontSize: 13 }}>{t('approvalDialog.planTitle')}</strong>
+                <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--fg-3)', textAlign: 'right' }}>
+                    {t('approvalDialog.estimatedRangeMinutes', { min: estimated.lowerMinutes, max: estimated.upperMinutes })}
+                </span>
+            </header>
+            <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--fg-2)', lineHeight: 1.45 }}>{t('approvalDialog.planIntro')}</p>
+            <div style={{ display: 'grid', gap: 6, marginBottom: 12 }}>
+                {approval.planSteps.map(step => (
+                    <label key={step.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '7px 8px', borderRadius: 9, background: 'rgba(255,255,255,0.04)', fontSize: 12, lineHeight: 1.4 }}>
+                        <input type="checkbox" checked={selected.includes(step.id)} onChange={event => setSelected(current => event.target.checked ? [...current, step.id] : current.filter(id => id !== step.id))} style={{ marginTop: 2, accentColor: 'var(--accent)' }} />
+                        <span><b>{step.number}. {step.label}</b>{step.detail ? ` — ${step.detail}` : ''}</span>
+                    </label>
+                ))}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="vl-action-primary" disabled={!selected.length} onClick={() => onAnswer(true, selected)} style={{ flex: 1, minHeight: 38, opacity: selected.length ? 1 : .5 }}>{t('approvalDialog.applySelected')}</button>
+                <button type="button" className="vl-action-secondary" onClick={() => onAnswer(false)} style={{ minHeight: 38, padding: '0 12px' }}>{t('approvalDialog.notNow')}</button>
+            </div>
+        </section>
+    );
+};
 
 const SUGGESTION_COMMANDS = Object.freeze({
     apply_lut: 'apply a LUT for a cinematic look',
@@ -72,17 +105,36 @@ const UserMessageItem = ({ log }) => {
     );
 };
 
-const AssistantLogItem = ({ log }) => (
-    <div className="roka-chat-message animate-in fade-in slide-in-from-bottom-2 duration-300">
-        <div className="roka-chat-message__head">
-            <RokaMark size={18} />
-            <span>ROKA</span>
+const AssistantLogItem = ({ log }) => {
+    const timecodeParts = splitTimecodeText(log.message);
+    return (
+        <div className="roka-chat-message animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="roka-chat-message__head">
+                <RokaMark size={18} />
+                <span>ROKA</span>
+            </div>
+            <p className="whitespace-pre-wrap">
+                {timecodeParts.map((part, index) => {
+                    if (part.type !== 'timecode') return <React.Fragment key={index}>{part.value}</React.Fragment>;
+                    const duration = Number(useTimelineStore.getState().duration) || 0;
+                    if (duration > 0 && part.seconds > duration) return <React.Fragment key={index}>{part.value}</React.Fragment>;
+                    return <button
+                        key={`${part.seconds}-${index}`}
+                        type="button"
+                        className="roka-timecode-link"
+                        title={`Jump to ${part.value}`}
+                        aria-label={`Jump to ${part.value}`}
+                        onClick={() => {
+                            const store = useTimelineStore.getState();
+                            store.setIsPlaying(false);
+                            store.seek(part.seconds);
+                        }}
+                    >{part.value}</button>;
+                })}
+            </p>
         </div>
-        <p className="whitespace-pre-wrap">
-            {log.message}
-        </p>
-    </div>
-);
+    );
+};
 
 const TaskCompletionCard = ({ log }) => {
     const { t } = useTranslation('editor');
@@ -174,9 +226,9 @@ const TaskCompletionCard = ({ log }) => {
                         </div>
                     );
                 })()}
-                {log.data?.details && log.data.details.length > 0 && (
+                {log.data?.details?.some(step => step?.action || step?.result?.message || step?.error) && (
                     <ul className="mb-3 space-y-1">
-                        {log.data.details.map((step, i) => (
+                        {log.data.details.filter(step => step?.action || step?.result?.message || step?.error).map((step, i) => (
                             <li key={i} className="flex items-start gap-2"
                                 style={{ fontFamily: 'var(--f-mono)', fontSize: 11, color: 'var(--fg-2)' }}>
                                 <span style={{ color: step.status === 'success' ? '#34d399' : '#f87171' }}>
@@ -208,11 +260,13 @@ const TaskCompletionCard = ({ log }) => {
 };
 
 const CommandSuggestionsCard = ({ log, onChoose, onDismiss }) => {
+    const { t } = useTranslation('editor');
     const items = Array.isArray(log.commandSuggestions) ? log.commandSuggestions : [];
+    const cleanupProposal = String(log.id || '').startsWith('upload-cleanup-proposal-');
     return (
-        <section className="roka-command-suggestions animate-in fade-in slide-in-from-bottom-2 duration-300" aria-label="ROKA command suggestions">
+        <section className="roka-command-suggestions animate-in fade-in slide-in-from-bottom-2 duration-300" aria-label={cleanupProposal ? t('assistant.cleanupProposal', 'Cleanup proposal') : 'ROKA command suggestions'}>
             <header className="roka-command-suggestions__header">
-                <span>ROKA <i /> SUGGESTED COMMANDS</span>
+                <span>ROKA <i /> {cleanupProposal ? t('assistant.cleanupProposal', 'CLEANUP PROPOSAL') : 'SUGGESTED COMMANDS'}</span>
                 <button type="button" onClick={() => onDismiss(log)} aria-label="Dismiss suggestions" title="Dismiss suggestions">
                     <X size={15} />
                 </button>
@@ -230,7 +284,7 @@ const CommandSuggestionsCard = ({ log, onChoose, onDismiss }) => {
                                 {detail && <small>{detail}</small>}
                             </div>
                             <button type="button" onClick={() => onChoose(log, { command, label })} aria-label={`Run ${label}`}>
-                                Run <ArrowRight size={14} />
+                                {cleanupProposal ? t('assistant.apply', 'Apply') : t('assistant.run', 'Run')} <ArrowRight size={14} />
                             </button>
                         </div>
                     );
@@ -478,9 +532,9 @@ const LogItem = ({ log, onChooseSuggestion, onDismissSuggestion }) => {
                                 "{log.data.thought}"
                             </div>
                         )}
-                        {Array.isArray(log.data.details) && log.data.details.length > 0 && (
+                        {Array.isArray(log.data.details) && log.data.details.some(active => active?.action || active?.result?.message || active?.error) && (
                             <ul className="space-y-1">
-                                {log.data.details.map((active, i) => (
+                                {log.data.details.filter(active => active?.action || active?.result?.message || active?.error).map((active, i) => (
                                     <li key={i} className="flex items-start gap-2" style={{ fontSize: 11 }}>
                                         <span style={{ color: active.status === 'success' ? '#34d399' : '#f87171' }}>
                                             {active.status === 'success' ? '✓' : '✗'}
@@ -917,6 +971,24 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
     const editStepsRevision = useEditStepsStore(state => `${state.jobId || ''}:${state.steps.length}:${state.steps[state.steps.length - 1]?.state || ''}`);
     const [referenceDocuments, setReferenceDocuments] = useState([]);
     const [referenceMedia, setReferenceMedia] = useState([]);
+    const [planApprovals, setPlanApprovals] = useState([]);
+
+    useEffect(() => {
+        const remove = (payload) => setPlanApprovals(current => current.filter(item => item.jobId !== payload?.jobId));
+        const offRequired = EventBus.on(EVENT_TYPES.APPROVAL_REQUIRED, payload => {
+            if (!Array.isArray(payload?.planSteps) || !payload.jobId) return;
+            setPlanApprovals(current => current.some(item => item.jobId === payload.jobId) ? current : [...current, payload]);
+        });
+        const offGranted = EventBus.on(EVENT_TYPES.APPROVAL_GRANTED, remove);
+        const offDenied = EventBus.on(EVENT_TYPES.APPROVAL_DENIED, remove);
+        const offCancelled = EventBus.on(EVENT_TYPES.JOB_CANCELLED, remove);
+        return () => { offRequired?.(); offGranted?.(); offDenied?.(); offCancelled?.(); };
+    }, []);
+
+    const answerPlanApproval = useCallback((approval, granted, selectedStepIds) => {
+        if (granted) EventBus.emit(EVENT_TYPES.APPROVAL_GRANTED, { jobId: approval.jobId, selectedStepIds, approvedAt: Date.now() });
+        else EventBus.emit(EVENT_TYPES.APPROVAL_DENIED, { jobId: approval.jobId, reason: 'User chose not now', deniedAt: Date.now() });
+    }, []);
 
     useEffect(() => { setReferenceDocuments([]); setReferenceMedia([]); }, [projectId]);
 
@@ -1198,7 +1270,7 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
         // This prevents the "please clarify → please clarify" loop where each
         // follow-up was starting a new job instead of resolving the pending one.
         const wfState = workflowController.getState();
-        if (wfState === 'clarifying') {
+        if (wfState === 'clarifying' && !isNewTaskWhileClarifying(command)) {
             workflowController.submitClarification({ answer: command });
             return;
         }
@@ -1379,6 +1451,8 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
                 )}
 
                 {visibleFeedItems.map(item => <LogItem key={item.id} log={item} onChooseSuggestion={handleChooseCommandSuggestion} onDismissSuggestion={handleDismissCommandSuggestion} />)}
+
+                {planApprovals.map(approval => <RokaPlanApprovalCard key={approval.jobId} approval={approval} onAnswer={(granted, selected) => answerPlanApproval(approval, granted, selected)} />)}
 
                 <RokaWorkJournal logs={logs} active={isAnalyzing} onCancel={cancelRun} />
 

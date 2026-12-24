@@ -166,10 +166,12 @@ section('3 · buildChapterMarkerPayloads — the previously-dead CHAPTER_START p
 
 section('4 · Static wiring — findHook, identifyQuotableMoments, analyzeStructure actually call the helpers');
 {
-    check('identifyQuotableMoments calls findCoveringClipBySourceTime(allClips, seg.start)',
-        /findCoveringClipBySourceTime\(allClips,\s*seg\.start\)/.test(vetSrcRaw));
-    check('identifyQuotableMoments calls buildHighlightClipPayload(...) to build the clip it adds',
-        /state\.addClip\(highlightsTrackId,\s*buildHighlightClipPayload\(/.test(vetSrcRaw));
+    // Highlights are now cut by timeline range (timelineHighlight.js), because
+    // analysis segments are already in timeline time after earlier cuts.
+    check('identifyQuotableMoments calls findClipForTimelineRange(allClips, seg.start, seg.end)',
+        /findClipForTimelineRange\(allClips,\s*seg\.start,\s*seg\.end\)/.test(vetSrcRaw));
+    check('identifyQuotableMoments calls buildTimelineHighlightClipPayload(...) to build the clip it adds',
+        /buildTimelineHighlightClipPayload\(/.test(vetSrcRaw) && /state\.addClip\(highlightsTrackId,\s*payload\)/.test(vetSrcRaw));
 
     check('findHook now scans video tracks for a base clip (real edit, not just a seek)',
         /async findHook\(\)[\s\S]{0,2000}videoTracks = state\.tracks\.filter\(t => t\.type === 'video'\)/.test(vetSrcRaw));

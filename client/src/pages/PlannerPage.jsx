@@ -29,6 +29,7 @@ import useDeviceType from '../hooks/useDeviceType';
 import ProFeatureLock from '../components/ProFeatureLock.jsx';
 import PerformanceDashboard from '../components/planner/PerformanceDashboard.jsx';
 import RokaMark from '../components/Assistant/RokaMark.jsx';
+import WorkspaceNavigation from '../components/WorkspaceNavigation.jsx';
 import { groupPlannerAttentionRuns, plannerAttentionSummary } from '../lib/plannerAttention.js';
 import './workspace-pages.css';
 import {
@@ -357,12 +358,10 @@ export default function PlannerPage() {
                 }}
             />
         )}
-        <div className="vibed-planner-page" style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--fg)', fontFamily: 'var(--f-sans)', padding: isMobile ? '20px 16px 64px' : '36px 24px 80px', boxSizing: 'border-box' }}>
+        <div className="vibed-planner-page" style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--fg)', fontFamily: 'var(--f-sans)', padding: isMobile ? '62px 16px 64px' : '82px 24px 80px', boxSizing: 'border-box' }}>
+            <WorkspaceNavigation active="/planner" />
             <div style={{ maxWidth: 1240, margin: '0 auto' }}>
                 <div style={{ height: 1, background: 'linear-gradient(90deg, var(--accent), var(--violet), transparent)', marginBottom: 22, borderRadius: 1 }} />
-                <button type="button" onClick={() => navigate('/dashboard')} style={{ ...ghostBtn, minHeight: 34, border: 'none', padding: '0 4px', marginBottom: 10, color: 'var(--fg-3)', fontSize: 12 }}>
-                    <ArrowLeft size={14} /> {t('planner.back', 'Projects')} <span style={{ opacity: .5 }}>/</span> {t('planner.title', 'Planner')}
-                </button>
 
                 <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', marginBottom: 22 }}>
                     <div>
@@ -372,6 +371,9 @@ export default function PlannerPage() {
                         </h1>
                         <p style={{ margin: '8px 0 0', fontSize: 14, color: 'var(--fg-3)' }}>
                             {t('planner.subtitle', 'Every scheduled and published post, across all your projects.')}
+                        </p>
+                        <p style={{ margin: '8px 0 0', color: 'var(--fg-2)', fontSize: 12, lineHeight: 1.5 }}>
+                            {t('planner.tiktokNote', 'TikTok can be selected as a calendar filter, but direct publishing is not connected. Export your video and upload it in TikTok.')}
                         </p>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

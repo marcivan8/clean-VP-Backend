@@ -57,7 +57,7 @@
   z-index: 60;
   display: flex;
   flex-direction: column;
-  width: min(440px, calc(100% - 40px));
+  width: min(440px, calc(38vw - 20px), calc(100% - 40px));
   max-height: min(680px, calc(100% - 72px));
   overflow: hidden;
   color: var(--roka-ink);
@@ -311,6 +311,7 @@
 @keyframes ds-roka-chat-enter { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 
 @media (max-width: 640px) {
+  .ds-center-stage.is-chat-expanded { padding-right: 0 !important; }
   .ds-roka-launcher { right: 14px; bottom: 14px; min-height: 48px; padding: 0 16px; }
   .ds-roka-chat { right: 10px; bottom: 10px; width: calc(100% - 20px); max-height: calc(100% - 20px); border-radius: 20px; }
   .ds-roka-chat__header { min-height: 66px; padding: 10px 13px; }

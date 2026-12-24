@@ -1,4 +1,4 @@
-import { buildRecap, timelineFacts } from './EditRecap.js'; // R92 round B
+import { buildRecap, timelineFacts, hasMeasuredTimelineChange } from './EditRecap.js'; // R92 round B
 import { createJobActor, mapStateToJobState, isTerminalState } from './JobStateMachine.js';
 import { IntentParser } from './IntentParser.js';
 import { EditPlanner } from './EditPlanner.js';
@@ -13,17 +13,34 @@ import { editSessionMemory } from './EditSessionMemory.js';
 import useAIStore from '../store/useAIStore.js';
 import { EventBus, EVENT_TYPES } from './EventBus.js';
 import { shouldPlanFirst, timelineLength } from './planFirst.js';
+import { uiLanguage } from '../utils/uiLanguage.js';
+import { estimatePlanDuration, presentPlanSteps, selectPlanSteps } from './planApproval.js';
 
 // Same breakpoint as hooks/useDeviceType.js (mobile < 768px).
 const isMobileViewport = () =>
     typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 768;
 
-const logStep = (message) => useAIStore.getState().addLog({
+const logStep = (message) => {
+    const text = String(message || '');
+    const french = uiLanguage() === 'fr';
+    const count = text.match(/(\d+)/)?.[1];
+    const operations = text.match(/Executing (\d+) operation\(s\)/i);
+    const localized = french ? (
+        /Planning edits/i.test(text) ? 'Préparation du montage…'
+            : /Auto mode: applying without asking/i.test(text) ? 'Mode automatique : application du montage…'
+                : /Waiting for your approval/i.test(text) ? 'En attente de votre approbation…'
+                    : /Approved — starting execution/i.test(text) ? 'Approuvé : démarrage du montage…'
+                        : /Plan ready/i.test(text) ? `Plan prêt : ${count || 0} étape(s) à appliquer`
+                            : operations ? `Application de ${operations[1]} opération(s)…`
+                                : /Verifying edits/i.test(text) ? 'Vérification du montage…' : text
+    ) : text;
+    useAIStore.getState().addLog({
     id: `step-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
     type: 'step',
-    message,
+    message: localized,
     timestamp: new Date().toLocaleTimeString()
-});
+    });
+};
 
 /**
  * EditJobManager — Fixed + Enhanced Version
@@ -313,11 +330,10 @@ export class EditJobManager {
 
         // ── Approval gate ─────────────────────────────────────────────────────
         // If the plan is marked requiresApproval, pause and wait for the user to
-        // confirm before executing. The ApprovalDialog component in IDELayout
-        // listens for APPROVAL_REQUIRED on the EventBus and shows Approve/Cancel.
-        // Mobile also pauses before edits that REMOVE content (planFirst.js),
-        // so the user sees what Roka will do and taps Apply. On mobile the
-        // MobileRokaApproval sheet answers this event instead of ApprovalDialog.
+        // confirm before executing. ROKA plan approvals are rendered once, as
+        // an inline checklist in ReasoningPanel, on both desktop and mobile.
+        // Legacy approvals without a plan still use ApprovalDialog / the mobile
+        // sheet, so the video remains visible while an edit plan is reviewed.
         const planFirst = !planResult.plan?.requiresApproval
             && shouldPlanFirst(intentResult.operation, isMobileViewport());
         // R91: Auto mode already chose to run the whole playbook (one undo).
@@ -329,32 +345,31 @@ export class EditJobManager {
             logStep('Waiting for your approval…');
             useAIStore.getState().setIsAnalyzing(false); // stop spinner while waiting
 
-            const stepLines = (planResult.plan.steps || [])
-                .map(s => s.reason || s.action)
-                .filter(Boolean)
-                .map(l => `• ${l}`)
-                .join('\n');
+            const approvalSteps = presentPlanSteps(planResult.plan.steps || [], uiLanguage());
+            const stepLines = approvalSteps.map(s => `• ${s.label}${s.detail ? ` — ${s.detail}` : ''}`).join('\n');
 
             EventBus.emit(EVENT_TYPES.APPROVAL_REQUIRED, {
                 jobId,
                 kind: planFirst ? 'plan_first' : 'plan_approval',
                 operation: intentResult.operation || null,
                 currentLength: timelineLength(useTimelineStore.getState().tracks),
+                estimatedDuration: estimatePlanDuration(planResult.plan.steps || [], timelineLength(useTimelineStore.getState().tracks)),
                 title: 'Approve AI Edit Plan',
                 description: planResult.plan.approvalMessage ||
                     `The AI wants to make ${planResult.plan.step_count} edit(s) to your timeline.`,
+                ...(approvalSteps.length ? { planSteps: approvalSteps } : {}),
                 actions: stepLines || null,
                 reasons: ['These changes will modify your timeline. You can undo afterwards.'],
             });
 
-            const approved = await new Promise((resolve) => {
+            const approvalDecision = await new Promise((resolve) => {
                 const done = (value) => {
                     unsubGrant(); unsubDeny();
                     abortController.signal.removeEventListener('abort', onAbort);
                     resolve(value);
                 };
-                const unsubGrant = EventBus.on(EVENT_TYPES.APPROVAL_GRANTED, ({ jobId: id }) => {
-                    if (id === jobId) done(true);
+                const unsubGrant = EventBus.on(EVENT_TYPES.APPROVAL_GRANTED, (payload) => {
+                    if (payload?.jobId === jobId) done(payload);
                 });
                 const unsubDeny = EventBus.on(EVENT_TYPES.APPROVAL_DENIED, ({ jobId: id }) => {
                     if (id === jobId) done(false);
@@ -366,13 +381,24 @@ export class EditJobManager {
 
             useAIStore.getState().setIsAnalyzing(true); // resume spinner after decision
 
-            if (!approved) {
+            if (!approvalDecision) {
                 return {
                     success: false,
                     jobId,
                     operation: 'chat',
                     message: 'Edit plan cancelled. Let me know if you want a different approach.',
                 };
+            }
+
+            // A user can remove individual actions from the approval plan. Compile
+            // and execute only the checked steps; never silently restore omitted ones.
+            if (Array.isArray(approvalDecision.selectedStepIds)) {
+                const selectedPlan = selectPlanSteps(planResult.plan, approvalDecision.selectedStepIds);
+                if (!selectedPlan.steps.length) {
+                    return { success: false, jobId, operation: 'chat', message: 'No edit steps were selected.' };
+                }
+                planResult = { ...planResult, plan: selectedPlan };
+                actor.send({ type: 'PLAN_GENERATED', plan: selectedPlan });
             }
 
             logStep('Approved — starting execution…');
@@ -418,6 +444,7 @@ export class EditJobManager {
         actor.send({ type: 'COMMANDS_COMPILED', commands: compileResult.commands });
 
         // ── Execute Commands ──────────────────────────────────────────────────
+        const preExecutionFacts = timelineFacts(useTimelineStore.getState());
         logStep(`Executing ${compileResult.commands.length} operation(s)…`);
         console.log(`[EditJobManager] Executing ${compileResult.commands.length} commands...`);
         const verifiedEdit = await executeVerifiedEdit(
@@ -462,6 +489,26 @@ export class EditJobManager {
                 details: executionResult.results,
                 validation: validationResult,
                 partialResult: true,
+            };
+        }
+
+        // R11: a successful command result is not proof that the project
+        // changed. Fail closed when an edit left every measured timeline item
+        // untouched, so the UI cannot announce success for a no-op.
+        const postExecutionFacts = timelineFacts(useTimelineStore.getState());
+        if (!hasMeasuredTimelineChange(preExecutionFacts, postExecutionFacts)) {
+            const message = uiLanguage() === 'fr'
+                ? 'Aucun changement détecté dans le montage. La timeline est restée inchangée.'
+                : 'No change made. The timeline was left unchanged.';
+            actor.send({ type: 'ERROR', error: message });
+            return {
+                success: false,
+                noChange: true,
+                jobId,
+                operation: intentResult.operation,
+                message,
+                details: executionResult.results,
+                validation: validationResult,
             };
         }
 

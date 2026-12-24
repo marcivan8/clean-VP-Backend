@@ -261,15 +261,13 @@ check('findBestShortWindow still returns a weak window (it cuts on request)', ()
     assert.ok(w.score < P.MIN_WINDOW_SCORE, `score ${w.score} should be under the floor for this fixture`);
 });
 
-check('the handler discloses a weak pick and missing moment detection', () => {
+check('the single-short action delegates quality decisions to the shared shorts pipeline', () => {
     const src = readFileSync(new URL('../client/src/agent/MediaExecutionEngine.js', import.meta.url), 'utf8');
-    // R159 made this the WORSE of the two scores (the heuristic's own and the
-    // judge-blended one), so a passage doubted by either is disclosed and
-    // neither can hide the other.
-    assert.ok(/weakScore < MIN_WINDOW_SCORE/.test(src), 'extract_short must compare against the floor');
-    assert.ok(/const weakScore = Math\.min\(/.test(src), 'the weaker of the two scores must decide');
-    assert.ok(/best available passage rather than a clear highlight/.test(src));
-    assert.ok(/Moment detection (timed out|was unavailable)/.test(src));
+    const start = src.indexOf("case 'extract_short'");
+    const end = src.indexOf("case 'speaker_intro_cards'", start);
+    const body = src.slice(start, end);
+    assert.ok(/action: 'repurpose_shorts'/.test(body), 'single short does not share the quality-screened picker');
+    assert.ok(/mainTimelineChanged: false/.test(body), 'single short does not declare its non-destructive contract');
 });
 
 check('repurpose_shorts discloses skipped slots and missing detection', () => {
@@ -348,10 +346,13 @@ section('6. The mechanics that already worked still do');
 
 check('a window still starts and ends on a sentence boundary', () => {
     const w = P.findBestShortWindow(ONE_GOOD_MOMENT.words, { events: [], target: 60, min: 15, max: 60 });
+    assert.ok(w, 'no complete sentence window was found');
     const starts = new Set(ONE_GOOD_MOMENT.words.map(x => x.start));
     const ends = new Set(ONE_GOOD_MOMENT.words.map(x => x.end));
     assert.ok(starts.has(w.start), 'start is on a word boundary');
     assert.ok(ends.has(w.end), 'end is on a word boundary');
+    const finalWord = ONE_GOOD_MOMENT.words.find(x => x.end === w.end)?.word || '';
+    assert.match(finalWord, /[.!?…]["'”’»)]?$/, `window ended without sentence punctuation: ${finalWord}`);
 });
 
 check('a connector opener is still penalised', () => {

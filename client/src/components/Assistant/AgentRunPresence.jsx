@@ -7,7 +7,8 @@ import useAIStore from '../../store/useAIStore';
 import useAgentRunStore from '../../store/useAgentRunStore';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore';
 import { STATUS } from '../../agent/runs/runState.js';
-import { getResumableJob } from '../../agent/longFormJobMemory.js';
+import { clearResumableJob, getResumableJob } from '../../agent/longFormJobMemory.js';
+import { loadRokaUndoCheckpoint } from '../../agent/rokaUndoCheckpoint.js';
 import RokaMark from './RokaMark.jsx';
 
 const STATUS_COPY = Object.freeze({
@@ -41,6 +42,7 @@ export default function AgentRunPresence() {
     const navigate = useNavigate();
     const location = useLocation();
     const projectId = useTimelineStore(state => state.projectId);
+    const latestHistorySnapshot = useTimelineStore(state => state.past.at(-1) || null);
     const run = useAgentRunStore(state => state.run);
     const saved = useAgentRunStore(state => state.saved);
     const outcome = useProjectOutcomeRunStore(state => state.run);
@@ -60,6 +62,13 @@ export default function AgentRunPresence() {
     const projectTaskActive = projectTask && !['done', 'stopped', 'failed'].includes(projectTask.status);
     const hasResumableEdit = !!(projectTask && ['blocked', 'interrupted'].includes(projectTask.status)
         && projectTask.stage !== 'clarification' && getResumableJob(projectId));
+    const hasPartialEdit = !!(projectTask && ['blocked', 'interrupted'].includes(projectTask.status)
+        && projectTask.result?.partialResult === true);
+    const persistedPartialCheckpoint = hasPartialEdit ? loadRokaUndoCheckpoint(projectId) : null;
+    const canRestorePartialEdit = hasPartialEdit
+        && !!persistedPartialCheckpoint
+        && latestHistorySnapshot?._rokaDurableCheckpoint === true
+        && String(latestHistorySnapshot?._rokaCheckpointProjectId || '') === String(projectId || 'local');
     const activePlatformStep = projectTask?.executionPlan?.steps?.find(step => ['running', 'blocked'].includes(step.status))
         || projectTask?.executionPlan?.steps?.find(step => step.status === 'queued');
     const stageLabels = { understand: 'Understanding your request', plan: 'Planning the work', approval: 'Waiting for your approval', apply: 'Applying project changes', verify: 'Checking the result', complete: 'Task complete', clarification: 'Needs your input', blocked: 'Needs attention', queued: 'Starting' };
@@ -107,6 +116,39 @@ export default function AgentRunPresence() {
         } else navigate(`/editor/${targetProjectId}`);
     };
     const openProjectTask = () => openSavedTask(projectTask, activePlatformStep);
+    const resolvePartialEdit = async (resolution) => {
+        if (!projectTask || !hasPartialEdit) return;
+        if (resolution === 'resume') {
+            try {
+                const { workflowController } = await import('../../agent/WorkflowController.js');
+                await workflowController.resumeBlockedProjectOutcome();
+            } catch (error) {
+                console.error('[AgentRunPresence] could not resume partial edit:', error);
+            }
+            return;
+        }
+        if (resolution === 'restore') {
+            const state = useTimelineStore.getState();
+            const latest = state.past?.at(-1);
+            if (latest?._rokaDurableCheckpoint !== true
+                || String(latest?._rokaCheckpointProjectId || '') !== String(projectId || 'local')
+                || !loadRokaUndoCheckpoint(projectId)) return;
+            state.undo();
+        }
+        clearResumableJob(projectId);
+        await useProjectOutcomeRunStore.getState().update({
+            status: 'done', stage: 'complete', progress: 100, currentActivity: null,
+            stopReason: null, retrySafe: false,
+            result: {
+                ...(projectTask.result || {}),
+                partialResult: false,
+                resolution,
+                message: resolution === 'restore'
+                    ? 'The partial ROKA edit was restored to the version from before it started.'
+                    : 'Kept the completed ROKA steps. The unfinished steps were cleared.',
+            },
+        });
+    };
 
     return (
         <>
@@ -133,7 +175,11 @@ export default function AgentRunPresence() {
                 {projectTask.stopReason && <p className="mt-1 text-xs text-amber-300">{projectTask.stopReason}</p>}
                 {projectTask.executionPlan?.steps?.length > 0 && activePlatformStep && <button type="button" onClick={openProjectTask} className="vl-action-secondary mt-2 rounded-full px-3 py-1 text-[11px]">{activePlatformStep.status === 'blocked' && activePlatformStep.retrySafe !== true ? 'Review in editor' : 'Open current step'} <ArrowRight className="ml-1 inline h-3 w-3" /></button>}
                 {projectTaskActive && <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full transition-all" style={{ width: `${Math.max(4, Math.min(100, projectTask.progress || 4))}%`, background: 'rgba(255,255,255,0.78)' }} /></div>}
-                {hasResumableEdit && <button type="button" onClick={() => { import('../../agent/WorkflowController.js').then(({ workflowController }) => workflowController.resumeBlockedProjectOutcome()).catch(error => console.error('[AgentRunPresence] resume failed:', error)); }} className="vl-action-secondary mt-2 rounded-full px-3 py-1 text-[11px]">{t('agentRun.continueRemainingSteps', 'Continue remaining steps')}</button>}
+                {hasPartialEdit && <div className="mt-2 flex flex-wrap gap-2" aria-label="Resolve partial ROKA edit">
+                    <button type="button" data-testid="roka-partial-keep" onClick={() => resolvePartialEdit('keep')} className="vl-action-secondary rounded-full px-3 py-1 text-[11px]">Keep completed steps</button>
+                    {hasResumableEdit && <button type="button" data-testid="roka-partial-resume" onClick={() => resolvePartialEdit('resume')} className="vl-action-secondary rounded-full px-3 py-1 text-[11px]">{t('agentRun.continueRemainingSteps', 'Continue remaining steps')}</button>}
+                    {canRestorePartialEdit && <button type="button" data-testid="roka-partial-restore" onClick={() => resolvePartialEdit('restore')} className="vl-action-secondary rounded-full px-3 py-1 text-[11px]">Restore previous edit</button>}
+                </div>}
                 {['blocked', 'interrupted'].includes(projectTask.status) && projectTask.retrySafe && <button type="button" onClick={() => { import('../../agent/WorkflowController.js').then(({ workflowController }) => workflowController.processUserPrompt(projectTask.goal.request, { resumeProjectOutcomeId: projectTask.id })).catch(error => console.error('[AgentRunPresence] retry failed:', error)); }} className="vl-action-secondary mt-2 rounded-full px-3 py-1 text-[11px]">Resume saved request</button>}
                 {projectTask.status === 'interrupted' && !hasResumableEdit && <p className="mt-1 text-[11px] text-muted-foreground">Review the timeline first. Then tell ROKA what should happen next.</p>}
                 {projectTask.status === 'blocked' && !projectTask.retrySafe && !hasResumableEdit && <p className="mt-1 text-[11px] text-muted-foreground">Check the timeline before continuing so changes are not duplicated.</p>}

@@ -29,10 +29,10 @@ export const PLATFORM_PROFILES = Object.freeze({
         // different thing from `length` above. `length` is the attention-span
         // guidance for a clip someone is cutting by hand; this is the window
         // the shorts picker is allowed to choose from, and it starts at a
-        // minute because a shorter cut rarely has room to make a point.
+        // 15–60 seconds; sentence-aligned endings are enforced by the picker.
         // Under the 3600 s upload limit by a wide margin; the ceiling leaves
         // room for the Pro Finish hook title and CTA outro on top.
-        shortForm: { min: 60, max: 165 },
+        shortForm: { min: 15, max: 60 },
         hookSeconds: 1.5,
         avgShotSeconds: [1.2, 2.5],
         // Fractions of the frame to keep text out of.
@@ -55,7 +55,7 @@ export const PLATFORM_PROFILES = Object.freeze({
         length: { min: 10, ideal: [15, 30], max: 90 },
         // Upload limit is 180 s; the ceiling stays under it so the finish
         // has room and a boosted Reel is not rejected on length.
-        shortForm: { min: 60, max: 150 },
+        shortForm: { min: 15, max: 60 },
         hookSeconds: 2,
         avgShotSeconds: [1.5, 3],
         safeZone: { top: 0.14, bottom: 0.32, left: 0.06, right: 0.14 },
@@ -80,7 +80,7 @@ export const PLATFORM_PROFILES = Object.freeze({
         length: { min: 15, ideal: [30, 50], max: 60 },
         // Shorts accepts 180 s now, not the old 60 s; `length.max` above is
         // still the attention-span figure, this is the upload reality.
-        shortForm: { min: 60, max: 165 },
+        shortForm: { min: 15, max: 60 },
         hookSeconds: 1,
         avgShotSeconds: [1.5, 3.5],
         safeZone: { top: 0.12, bottom: 0.28, left: 0.06, right: 0.14 },
@@ -122,7 +122,7 @@ export function platformsFromText(text) {
 }
 
 /** Hard ceiling on shorts per request -- generous, but still a count a person can review. */
-export const MAX_SHORT_COUNT = 20;
+export const MAX_SHORT_COUNT = 10;
 
 /**
  * How many shorts a request explicitly asks for. Returns:
@@ -136,13 +136,19 @@ export const MAX_SHORT_COUNT = 20;
  *     autoShortCount below).
  */
 export function shortCountFromText(text) {
+    const requested = requestedShortCountFromText(text);
+    return requested == null ? null : Math.max(1, Math.min(MAX_SHORT_COUNT, requested));
+}
+
+/** Preserve an explicit count before the product cap so the UI can explain it. */
+export function requestedShortCountFromText(text) {
     const s = String(text || '').toLowerCase();
     const words = {
         one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
         un: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, sept: 7, huit: 8, neuf: 9, dix: 10,
     };
-    const m = s.match(/\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|un|deux|trois|quatre|cinq|sept|huit|neuf|dix)\s+(?:short|clip|reel|tiktok|video|vid|extrait)/);
-    if (m) return Math.max(1, Math.min(MAX_SHORT_COUNT, Number(m[1]) || words[m[1]] || 3));
+    const m = s.match(/\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|un|deux|trois|quatre|cinq|sept|huit|neuf|dix)\s+(?:short|clip|reel|tiktok|video|vid|extrait)/);
+    if (m) return Math.max(1, Number(m[1]) || words[m[1]] || 3);
     if (/\b(as many(?: shorts| as possible)?|every (?:short|clip|moment)|as much variety|more variety|max(?:imum)? variety|lots of shorts?|tons of shorts?|all the shorts|plein de shorts|un max de shorts)\b/.test(s)) return MAX_SHORT_COUNT;
     return null;
 }
@@ -202,4 +208,4 @@ export function platformContext(id) {
     return { id: p.id, label: p.label, idealSeconds: p.length.ideal, maxSeconds: p.length.max, hookSeconds: p.hookSeconds, guidance: p.guidance };
 }
 
-export default { PLATFORM_IDS, PLATFORM_PROFILES, MAX_SHORT_COUNT, getPlatformProfile, platformsFromText, shortCountFromText, autoShortCount, assignPlatforms, profileNotes, platformContext };
+export default { PLATFORM_IDS, PLATFORM_PROFILES, MAX_SHORT_COUNT, getPlatformProfile, platformsFromText, shortCountFromText, requestedShortCountFromText, autoShortCount, assignPlatforms, profileNotes, platformContext };

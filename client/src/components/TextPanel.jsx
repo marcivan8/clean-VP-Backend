@@ -43,8 +43,8 @@ const CAPTION_LANGUAGES = [
 const S = {
     label:   { fontFamily: 'var(--f-mono)', fontSize: 9, color: 'var(--fg-4)', textTransform: 'uppercase', letterSpacing: '0.08em' },
     section: { borderTop: '0.5px solid var(--line-soft)', paddingTop: 12, marginTop: 12 },
-    input:   { background: 'rgba(255,255,255,0.05)', border: '0.5px solid var(--line)', borderRadius: 6, padding: '5px 8px', color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 12, width: '100%', outline: 'none' },
-    select:  { background: 'rgba(255,255,255,0.05)', border: '0.5px solid var(--line)', borderRadius: 6, padding: '5px 8px', color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 12, width: '100%', outline: 'none' },
+    input:   { boxSizing: 'border-box', minWidth: 0, background: '#171a22', border: '1px solid var(--line)', borderRadius: 6, padding: '7px 9px', color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 12, width: '100%', maxWidth: '100%', outline: 'none' },
+    select:  { boxSizing: 'border-box', minWidth: 0, background: '#171a22', border: '1px solid var(--line)', borderRadius: 6, padding: '7px 9px', color: 'var(--fg)', fontFamily: 'var(--f-sans)', fontSize: 12, width: '100%', maxWidth: '100%', outline: 'none' },
     row:     { display: 'flex', gap: 8 },
     pill:    (active) => ({
         padding: '3px 10px', borderRadius: 999, fontSize: 10, fontFamily: 'var(--f-mono)',

@@ -1,0 +1,125 @@
+import { normalizeColorGradeAdjustments } from './colorGradeUtils.js';
+import { MAX_COLOR_GRADE_SAMPLES, selectColorGradeSamples } from './colorGradeSampling.js';
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function closestGradeSample(target, samples) {
+    const sameAsset = samples.filter(sample => target.clip.assetId && sample.clip.assetId === target.clip.assetId);
+    const pool = sameAsset.length ? sameAsset : samples;
+    const sourceTime = Number(target.clip.offset || 0) + Number(target.clip.duration || 0) / 2;
+    return pool.reduce((best, sample) => {
+        const sampleTime = Number(sample.clip.offset || 0) + Number(sample.clip.duration || 0) / 2;
+        const distance = sameAsset.length ? Math.abs(sourceTime - sampleTime) : Math.abs(Number(target.clip.start || 0) - Number(sample.clip.start || 0));
+        return !best || distance < best.distance ? { item: sample, distance } : best;
+    }, null)?.item || samples[0];
+}
+
+async function settleGradePreview(surface) {
+    await new Promise(resolve => {
+        const raf = window.requestAnimationFrame || (callback => setTimeout(callback, 16));
+        raf(() => raf(resolve));
+    });
+    const videos = Array.from(surface?.querySelectorAll('video') || [])
+        .filter(video => video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+    if (!videos.length) { await wait(100); return; }
+    await Promise.race([
+        Promise.all(videos.map(video => new Promise(resolve => {
+            if (typeof video.requestVideoFrameCallback === 'function') video.requestVideoFrameCallback(resolve);
+            else if (!video.seeking) resolve();
+            else video.addEventListener('seeked', resolve, { once: true });
+        }))),
+        wait(500),
+    ]);
+}
+
+/** Inspect rendered footage frames, ask vision for per-scene corrections, then apply those grades to timeline clips. */
+export async function reviewAndApplyColorGrade({ direction = '', style = 'talking_head', signal, dependencies = {} } = {}) {
+    const storeModule = dependencies.getStore ? null : await import('../store/useTimelineStore.js');
+    const getStore = dependencies.getStore || (() => storeModule.default.getState());
+    const store = getStore();
+    const tracks = (Array.isArray(store.tracks) ? store.tracks : []).filter(track => track?.type === 'video');
+    const targets = tracks.flatMap(track => (track.clips || []).map(clip => ({ track, clip })))
+        .filter(item => item.clip.type === 'video' && !item.clip.grading?._manuallyAdjusted);
+    if (!targets.length) return { success: false, message: 'No ungraded video clips are available to review.' };
+
+    const samples = selectColorGradeSamples(targets, MAX_COLOR_GRADE_SAMPLES);
+    const surface = dependencies.surface || (typeof document !== 'undefined' ? document.querySelector('[data-scene-review-surface]') : null);
+    if (!surface) return { success: false, message: 'The video preview is not available for a visual color review.' };
+    const capture = dependencies.captureFrame || (await import('../motion/captureReviewFrame.js')).captureReviewFrame;
+    const initialTime = Number(store.currentTime) || 0;
+    const wasPlaying = Boolean(store.isPlaying);
+    const frames = [];
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal?.reason);
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
+    const timer = setTimeout(() => controller.abort(new Error('Visual color review timed out.')), 25_000);
+
+    try {
+        if (signal?.aborted) return { success: false, message: 'Color review was cancelled.' };
+        if (wasPlaying) store.setIsPlaying(false);
+        for (const [index, item] of samples.entries()) {
+            if (controller.signal.aborted) throw controller.signal.reason || new Error('Visual color review was cancelled.');
+            const time = Math.max(0, Number(item.clip.start || 0) + Number(item.clip.duration || 0) * 0.5);
+            const live = getStore();
+            live.seek(time);
+            try { live.playerRef?.requestRender?.(); } catch { /* seek already requested a render */ }
+            await settleGradePreview(surface);
+            frames.push({
+                beat: index + 1,
+                label: String(item.clip.name || item.clip.assetName || item.clip.sourceName || `Video clip ${index + 1}`).slice(0, 80),
+                time,
+                image: await capture(surface),
+            });
+        }
+        const fetcher = dependencies.fetch || (await import('../utils/authFetch.js')).authFetch;
+        const response = await fetcher('/api/motion/scene-review', {
+            method: 'POST',
+            signal: controller.signal,
+            body: JSON.stringify({
+                reviewMode: 'color_grade',
+                frames,
+                scene: {
+                    name: 'Timeline color grade',
+                    tone: String(style || 'talking_head'),
+                    colorGradeDirection: String(direction || '').slice(0, 600),
+                    storyCoverage: { durationSec: Number(store.duration) || 0, sampleCount: frames.length, sampleTimes: frames.map(frame => frame.time) },
+                },
+            }),
+        });
+        const review = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(review.error || `Visual color review failed (${response.status}).`);
+        const grades = new Map((Array.isArray(review.grades) ? review.grades : []).map(grade => [Number(grade.beat), grade]));
+        const sampleGrades = samples.map((item, index) => ({ item, grade: grades.get(index + 1) }))
+            .filter(({ grade }) => grade && Number(grade.confidence) >= 0.5 && grade.adjustments && Object.keys(grade.adjustments).length);
+        if (!sampleGrades.length) {
+            return { success: true, changed: 0, reviewed: frames.length, message: `Reviewed ${frames.length} video frame(s). The footage looks balanced, so no additional correction was needed.${review.summary ? ` ${String(review.summary).slice(0, 180)}` : ''}` };
+        }
+
+        const tool = dependencies.tool || new (await import('./VideoEditorTools.js')).VideoEditorTools();
+        const applied = new Map();
+        for (const target of targets) {
+            const sampled = closestGradeSample(target, sampleGrades.map(({ item }) => item));
+            const grade = sampleGrades.find(entry => entry.item.clip.id === sampled.clip.id)?.grade;
+            if (!grade) continue;
+            let adjustments;
+            try { adjustments = normalizeColorGradeAdjustments(grade.adjustments); }
+            catch { continue; }
+            const result = tool.colorGradeClip({ clipId: target.clip.id, trackId: target.track.id, adjustments, markManual: false });
+            if (!result?.success) throw new Error(result?.message || `Could not apply the grade to ${target.clip.name || 'a video clip'}.`);
+            applied.set(target.clip.id, { observation: grade.observation, adjustments });
+        }
+        if (!applied.size) return { success: true, changed: 0, reviewed: frames.length, message: `Reviewed ${frames.length} frame(s), but the footage did not need a visible correction.` };
+        const summary = String(review.summary || sampleGrades[0]?.grade?.observation || 'Applied a restrained grade based on the visible footage.').slice(0, 180);
+        return { success: true, changed: applied.size, reviewed: frames.length, message: `Reviewed ${frames.length} representative frame(s) and applied content-aware color correction to ${applied.size} clip(s). ${summary}` };
+    } catch (error) {
+        return { success: false, message: `Color grade review failed: ${String(error.message || error).slice(0, 220)}` };
+    } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+        const live = getStore();
+        live.seek(initialTime);
+        if (wasPlaying) live.setIsPlaying(true);
+    }
+}
+

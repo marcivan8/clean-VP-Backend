@@ -454,6 +454,11 @@ function isAlreadySatisfied(action, f) {
     const text = `${action.id || ''} ${action.label || ''} ${action.prompt || ''}`.toLowerCase();
     if (/caption/.test(text) && f.hasCaptionClips && f.hasTranscript) return true;
     if (/(silence|filler|clean)/.test(text) && f.cleanupDone) return true;
+    // Repetition removal has no visual marker on the timeline; its operation
+    // ledger is the evidence. Undo restores the prior ledger snapshot, so this
+    // suppresses stale Brain suggestions after success while allowing them to
+    // return after the edit is undone.
+    if (/(repetition|repeated take|repeat(?:ed)? parts)/.test(text) && f.opsApplied?.has('remove_repetition')) return true;
     if (/(multicam|angle|multi-cam)/.test(text) && f.multicamCoverage >= 0.5) return true;
     if (/(dynamic|zoom|rhythm)/.test(text) && f.rhythmCoverage >= 0.5) return true;
     if (/music/.test(text) && f.hasMusic) return true;

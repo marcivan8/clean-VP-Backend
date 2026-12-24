@@ -77,13 +77,14 @@ export function useApprovalDialog() {
     }, [approvalQueue]);
 
     // Approve the current request
-    const approve = useCallback(() => {
+    const approve = useCallback((selectedStepIds = null) => {
         if (!currentApproval) return;
 
         setIsProcessing(true);
 
         EventBus.emit(EVENT_TYPES.APPROVAL_GRANTED, {
             jobId: currentApproval.jobId,
+            ...(Array.isArray(selectedStepIds) ? { selectedStepIds } : {}),
             approvedAt: Date.now()
         });
 

@@ -324,7 +324,7 @@ export class TimelineHistory {
      * Commit the current transaction
      * @param {string} label - Label for the combined action
      */
-    commitTransaction(label = 'Batch Action') {
+    commitTransaction(label = 'Batch Action', finalStateOverride = null) {
         if (this.transactionState === null) {
             console.warn('[TimelineHistory] No transaction to commit');
             return null;
@@ -332,12 +332,19 @@ export class TimelineHistory {
 
         // Get final state from last action in transaction
         const finalAction = this.transactionActions[this.transactionActions.length - 1];
-        if (!finalAction) {
+        if (!finalAction && !finalStateOverride) {
             this.rollbackTransaction();
             return null;
         }
 
-        const finalState = finalAction.state;
+        // TimelineStateManager batches dispatches outside `record()`, so a
+        // valid transaction can have no transactionActions. Its owner passes
+        // the reduced final state explicitly in that case.
+        const finalState = finalStateOverride || finalAction?.state;
+        if (!finalState) {
+            this.rollbackTransaction();
+            return null;
+        }
 
         // Record the entire transaction as a single entry
         this._commitEntry(finalState, { type: label }, {

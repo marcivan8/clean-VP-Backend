@@ -9,36 +9,30 @@
     linear-gradient(180deg, #10131b 0%, #0d1017 48%, #0a0c12 100%) !important;
 }
 
+
 .vibed-planner-page > div,
 .vibed-style-page > div {
   position: relative;
   z-index: 1;
 }
 
-/* Planner is a high-use destination, so its work surface is intentionally
-   brighter than the editor while keeping Vibed's cyan/violet cues. */
 .vibed-planner-page {
-  --bg: #edf1f6;
-  --bg-2: #ffffff;
-  --bg-3: #e4e9f0;
-  --fg: #151b27;
-  --fg-2: #364152;
-  --fg-3: #566274;
-  --fg-4: #667386;
-  --line: rgba(21, 31, 48, .14);
-  --line-soft: rgba(21, 31, 48, .09);
-  --line-strong: rgba(21, 31, 48, .22);
-  --accent: #7028c5;
-  --accent-2: #00798c;
-  --mint: #08764f;
-  --warning: #925000;
-  --coral: #b42318;
-  --ds-shadow-card: 0 12px 30px rgba(20,31,48,.07);
-  background-color: #edf1f6 !important;
-  background-image:
-    radial-gradient(ellipse at 8% 0%, rgba(0, 152, 174, .10), transparent 34rem),
-    radial-gradient(ellipse at 94% 8%, rgba(112, 40, 197, .075), transparent 38rem),
-    linear-gradient(180deg, #f7f9fc 0%, #edf1f6 55%, #e8edf3 100%) !important;
+  --bg: #0d1017;
+  --bg-2: #151923;
+  --bg-3: #1b202b;
+  --fg: #f0f3f8;
+  --fg-2: #c0c8d5;
+  --fg-3: #929bad;
+  --fg-4: #707b8e;
+  --line: rgba(255,255,255,.13);
+  --line-soft: rgba(255,255,255,.08);
+  --line-strong: rgba(255,255,255,.20);
+  --accent: #8a2be2;
+  --accent-2: #00e5ff;
+  --mint: #19c98b;
+  --warning: #f2b84b;
+  --coral: #ff777e;
+  --ds-shadow-card: 0 12px 30px rgba(0,0,0,.24);
   color: var(--fg) !important;
 }
 
@@ -47,15 +41,15 @@
 }
 
 .vibed-planner-page label {
-  border-color: rgba(21,31,48,.14) !important;
-  background: #ffffff !important;
-  color: var(--fg-3) !important;
-  box-shadow: 0 4px 12px rgba(20,31,48,.045);
+  border-color: var(--line) !important;
+  background: rgba(255,255,255,.045) !important;
+  color: var(--fg-2) !important;
+  box-shadow: none;
 }
 
 .vibed-planner-page [role="tablist"] {
-  border-color: rgba(21,31,48,.12) !important;
-  background: #e4e9f0 !important;
+  border-color: var(--line) !important;
+  background: rgba(255,255,255,.035) !important;
 }
 
 .vibed-planner-page [role="tab"] {
@@ -63,36 +57,36 @@
 }
 
 .vibed-planner-page [role="tab"][aria-selected="true"] {
-  color: #151b27 !important;
-  background: #ffffff !important;
-  box-shadow: 0 2px 8px rgba(20,31,48,.1), inset 0 0 0 1px rgba(21,31,48,.08) !important;
+  color: #fff !important;
+  background: rgba(255,255,255,.10) !important;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.10) !important;
 }
 
 .vibed-planner-page .workspace-card {
-  background: #ffffff !important;
-  border-color: rgba(21,31,48,.12) !important;
-  box-shadow: var(--ds-shadow-card), inset 0 1px rgba(255,255,255,.9);
-  backdrop-filter: none;
+  background: rgba(255,255,255,.055) !important;
+  border-color: var(--line) !important;
+  box-shadow: var(--ds-shadow-card), inset 0 1px rgba(255,255,255,.035);
+  backdrop-filter: blur(18px) saturate(145%);
 }
 
 .vibed-planner-page .planner-day-cell {
-  background: #f7f9fc !important;
-  border-color: rgba(21,31,48,.10) !important;
+  background: rgba(255,255,255,.035) !important;
+  border-color: var(--line-soft) !important;
 }
 
 .vibed-planner-page .planner-day-cell:hover {
-  background: #eef3f8 !important;
-  border-color: rgba(21,31,48,.2) !important;
+  background: rgba(255,255,255,.07) !important;
+  border-color: var(--line-strong) !important;
 }
 
 .vibed-planner-page .planner-day-cell.is-selected {
-  background: #e3f6f8 !important;
-  border-color: #008398 !important;
-  box-shadow: inset 0 0 0 1px rgba(0,131,152,.12);
+  background: rgba(0,229,255,.10) !important;
+  border-color: var(--accent-2) !important;
+  box-shadow: inset 0 0 0 1px rgba(0,229,255,.14);
 }
 
 .vibed-planner-page .planner-post-card:hover {
-  box-shadow: 0 16px 34px rgba(20,31,48,.12), inset 0 1px rgba(255,255,255,.9);
+  box-shadow: 0 16px 34px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.06);
 }
 
 .vibed-planner-page .planner-attention-item {
@@ -112,8 +106,8 @@
 
 .vibed-planner-page [role="alert"],
 .vibed-planner-page [role="status"] {
-  background: #ffffff !important;
-  border-color: rgba(21,31,48,.13) !important;
+  background: rgba(255,255,255,.055) !important;
+  border-color: var(--line) !important;
 }
 
 .vibed-planner-page button,
@@ -536,7 +530,7 @@
   .style-hero h1 { font-size: 34px !important; }
   .style-insights-grid { grid-template-columns: 1fr; }
   .style-primary-card { grid-row: auto; }
-  .vibed-style-page { padding: 24px 16px 56px !important; }
+  .vibed-style-page { padding: 62px 16px 56px !important; }
   .vibed-style-page [style*="justify-content: space-between"] { gap: 8px; }
   .vibed-style-page [style*="minWidth:  140"] { min-width: 100px; }
 }

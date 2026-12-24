@@ -267,9 +267,12 @@ for (const lang of ['en', 'fr']) {
                 `${lang} ${planKey}.locked lists "${text}", which reads as "not in this plan" ` +
                 'rather than "not built". It belongs in `soon`.');
         }
-        assert.ok((plans.pro.soon || []).includes(text),
-            `${lang} pro.soon must still carry "${text}" so an unbuilt promise stays visible ` +
-            'rather than being silently dropped.');
+        // An unbuilt promise is either shown as "in development" under Pro
+        // `soon`, or removed from the pricing copy altogether (the Pro "soon"
+        // list was emptied when yearly billing shipped). What it may never do
+        // is sit in `features` or `locked`, which the checks above enforce.
+        assert.ok((plans.pro.soon || []).includes(text) || !JSON.stringify(plans).includes(text),
+            `${lang} pricing still mentions "${text}" outside the \`soon\` list.`);
     }
 
     // The Pro tagline carried the seats promise in prose ("Bring your team").

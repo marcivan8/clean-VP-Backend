@@ -354,10 +354,10 @@ function compileSilenceRemoval(step, ctx) {
 function compileAdjustVolume(step, ctx) {
     const rangeErr = requireRange(step.volume, 0, 3, 'Volume');
     if (rangeErr) return validationError(step.step_id, rangeErr, VALIDATION_ERRORS.INVALID_RANGE);
-    const clipRef = step.clip_id || '$first_clip';
+    const clipRef = step.clip_id || '$ALL_CLIPS';
     return ok(step.step_id, [
         cmd(ENGINE.STORE, 'updateClip', { clipId: clipRef, updates: { volume: step.volume } },
-            { source_step_id: step.step_id, description: `Volume → ${(step.volume * 100).toFixed(0)}%` }),
+            { source_step_id: step.step_id, description: `Volume → ${(step.volume * 100).toFixed(0)}%${step.target_count ? ` (${step.target_count} clip(s))` : ''}` }),
     ]);
 }
 
@@ -376,9 +376,13 @@ function compileRemoveFillerWords(step, ctx) {
         cmd(ENGINE.API, 'fillerDetect', {
             endpoint: '/api/audio/filler/detect',
             method: 'POST',
-            payload:  { filename, language: step.language || 'en' },
+            // Let Whisper/ROKA identify spoken language when the user has not
+            // explicitly selected one; English was previously assumed for all
+            // clips and made French fillers much easier to miss.
+            payload:  { filename, language: step.language || 'auto', requested_fillers: Array.isArray(step.requested_fillers) ? step.requested_fillers : [] },
             clip_id:  step.clip_id  || null,
             asset_id: step.asset_id || null,
+            asset_ids: Array.isArray(step.asset_ids) ? step.asset_ids : undefined,
         }, {
             source_step_id: step.step_id,
             symbolic_refs: symbolicRefs,
@@ -392,22 +396,30 @@ function compileRemoveFillerWords(step, ctx) {
 }
 
 function compileNormalizeAudio(step, ctx) {
+    const filename = step.file_path || '$uploaded_file';
     return ok(step.step_id, [
         cmd(ENGINE.API, 'audioNormalize', {
             endpoint: '/api/audio/normalize',
             method: 'POST',
-            payload: { filename: '$uploaded_file', target_lufs: step.target_lufs || -14 },
-        }, { source_step_id: step.step_id, symbolic_refs: ['$uploaded_file'], description: 'Normalize audio levels' }),
+            payload: { filename, target_lufs: step.target_lufs || -14 },
+            ...(step.asset_id ? { asset_id: step.asset_id } : {}),
+            ...(Array.isArray(step.asset_ids) && step.asset_ids.length ? { asset_ids: step.asset_ids } : {}),
+            ...(step.clip_id ? { clip_id: step.clip_id } : {}),
+        }, { source_step_id: step.step_id, symbolic_refs: filename === '$uploaded_file' ? ['$uploaded_file'] : [], description: step.asset_id ? `Normalize audio levels (asset ${step.asset_id})` : 'Normalize audio levels' }),
     ]);
 }
 
 function compileDenoiseAudio(step, ctx) {
+    const filename = step.file_path || '$uploaded_file';
     return ok(step.step_id, [
         cmd(ENGINE.API, 'audioDenoise', {
             endpoint: '/api/audio/denoise',
             method: 'POST',
-            payload: { filename: '$uploaded_file', strength: step.strength || 0.7 },
-        }, { source_step_id: step.step_id, symbolic_refs: ['$uploaded_file'], description: 'Remove background noise' }),
+            payload: { filename, strength: step.strength || 0.7 },
+            ...(step.asset_id ? { asset_id: step.asset_id } : {}),
+            ...(Array.isArray(step.asset_ids) && step.asset_ids.length ? { asset_ids: step.asset_ids } : {}),
+            ...(step.clip_id ? { clip_id: step.clip_id } : {}),
+        }, { source_step_id: step.step_id, symbolic_refs: filename === '$uploaded_file' ? ['$uploaded_file'] : [], description: step.asset_id ? `Remove background noise (asset ${step.asset_id})` : 'Remove background noise' }),
     ]);
 }
 
@@ -415,13 +427,17 @@ function compileDenoiseAudio(step, ctx) {
 // loudness to -16 LUFS). Separate denoise then normalize would each start
 // from the original file, so the second would undo the first.
 function compileEnhanceAudio(step, ctx) {
+    const filename = step.file_path || '$uploaded_file';
     return ok(step.step_id, [
         cmd(ENGINE.API, 'audioEnhance', {
             endpoint: '/api/audio/enhance',
             method: 'POST',
-            payload: { filename: '$uploaded_file' },
+            payload: { filename },
+            ...(step.asset_id ? { asset_id: step.asset_id } : {}),
+            ...(Array.isArray(step.asset_ids) && step.asset_ids.length ? { asset_ids: step.asset_ids } : {}),
+            ...(step.clip_id ? { clip_id: step.clip_id } : {}),
             optional: !!step.optional,
-        }, { source_step_id: step.step_id, symbolic_refs: ['$uploaded_file'], description: 'Enhance the voice (denoise, level, loudness)' }),
+        }, { source_step_id: step.step_id, symbolic_refs: filename === '$uploaded_file' ? ['$uploaded_file'] : [], description: step.asset_id ? `Enhance the voice (asset ${step.asset_id})` : 'Enhance the voice (denoise, level, loudness)' }),
     ]);
 }
 
@@ -559,6 +575,15 @@ function compileColorGrade(step, ctx) {
     return ok(step.step_id, [
         cmd(ENGINE.STORE, 'applyColorGrade', { clipId, adjustments: step.adjustments },
             { source_step_id: step.step_id, description: `Apply color grade${clipId === '$ALL_CLIPS' ? ' to all clips' : ''}` }),
+    ]);
+}
+
+function compileVisualColorGrade(step, ctx) {
+    return ok(step.step_id, [
+        cmd(ENGINE.STORE, 'reviewColorGrade', {
+            direction: String(step.direction || ctx?.originalPrompt || '').slice(0, 600),
+            target: step.target === 'clip' ? 'selected' : 'all',
+        }, { source_step_id: step.step_id, description: 'Visually inspect and color grade the footage' }),
     ]);
 }
 
@@ -1196,6 +1221,8 @@ const COMMAND_REGISTRY = new Map([
 
     // Interview / talking-head / clip organization
     ['edit_multicam_interview', { compiler: compileAtomicStore('edit_multicam_interview', 'Multi-camera speaker-driven auto-switching') }],
+    ['interview_layout', { compiler: compileAtomicStore('interview_layout', 'Compose two on-screen interview speakers') }],
+    ['set_speaker_identity', { compiler: compileAtomicStore('set_speaker_identity', 'Save confirmed interview speaker names') }],
     ['rhythm_zoom',      { compiler: compileRhythmZoom }],
     ['crop_clip',        { compiler: compileCropClip }],
     ['detect_speakers',  { compiler: compileAtomicStore('detect_speakers', 'Detect speakers (analysis only)') }],
@@ -1237,6 +1264,7 @@ const COMMAND_REGISTRY = new Map([
     ['layout_picture_in_picture', { compiler: compileAtomicStore('layout_picture_in_picture', 'Picture-in-picture layout') }],
     ['layout_fullscreen',         { compiler: compileAtomicStore('layout_fullscreen', 'Full-screen cutaway layout') }],
     ['clear_keywords',     { compiler: compileAtomicStore('clear_keywords', 'Remove key word highlights') }],
+    ['clear_captions',     { compiler: compileAtomicStore('clear_captions', 'Remove all generated captions') }],
     ['detect_scene',     { compiler: compileAtomicStore('detect_scene', 'Analyse framing (analysis only)') }],
     ['apply_angle',      { compiler: compileAtomicStore('apply_angle', 'Apply planned camera angles') }],
     // R68 — AI Animation Intelligence. No params: MediaExecutionEngine's
@@ -1259,9 +1287,11 @@ const COMMAND_REGISTRY = new Map([
     ['add_text_overlay', { compiler: compileAddText }],
     ['add_caption', { compiler: compileAddCaption }],
     ['color_grade', { compiler: compileColorGrade }],
+    ['visual_color_grade', { compiler: compileVisualColorGrade }],
     ['auto_captions', { compiler: compileAutoCaptions }],
     ['translate_captions', { compiler: compileAtomicStore('translate_captions', 'Translate selected or existing captions') }],
     ['apply_caption_style', { compiler: compileApplyCaptionStyle }],
+    ['format_caption_track', { compiler: compileAtomicStore('applyCaptionTrackFormat', 'Format every caption in the track') }],
 
     // Export commands
     ['validate_export_settings', { compiler: compileValidateExportSettings }],

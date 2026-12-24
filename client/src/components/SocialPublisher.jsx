@@ -101,6 +101,7 @@ function formatNote(provider, format, t) {
     }
     if (format.instagram === 'bars') return t('socialPublisher.reelBars', 'Instagram posts it as a Reel; a landscape video shows with bars above and below.');
     if (format.instagram === 'tooLong') return t('socialPublisher.reelTooLong', 'Instagram Reels are limited to 15 minutes, so this video cannot be posted there.');
+    if (provider === 'tiktok') return t('socialPublisher.tiktokManual', 'TikTok is not connected for direct publishing here. Export the video and upload it in TikTok.');
     return null;
 }
 
@@ -325,6 +326,9 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
                     </button>
                 ) : <span className="flex items-center gap-1 text-[10px] text-emerald-400"><Check className="h-3 w-3" /> {t('socialPublisher.connected', 'Connected')}</span>}
             </div>
+            <p className="m-0 text-[11px] leading-relaxed text-foreground/75">
+                {t('socialPublisher.tiktokManual', 'TikTok is not connected for direct publishing here. Export the video and upload it in TikTok.')}
+            </p>
             {formatNote(provider, format, t) && (
                 <p className={`text-[10px] leading-snug ${format.instagram === 'tooLong' && provider === 'instagram' ? 'text-amber-400' : 'text-muted-foreground'}`}>
                     {formatNote(provider, format, t)}
@@ -337,7 +341,7 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
                 <textarea value={caption} onChange={event => setCaption(event.target.value)} maxLength={5000} rows={3} placeholder={provider === 'youtube' ? t('socialPublisher.description', 'Description') : t('socialPublisher.reelCaption', 'Reel caption')} className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" />
                 <textarea value={context} onChange={event => setContext(event.target.value)} maxLength={5000} rows={2} placeholder={t('socialPublisher.context', 'What is this video about? Add key points, audience, or a call to action.')} className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-[11px] text-foreground" />
                 <div aria-label={t('socialPublisher.postPreview', 'Post preview')} className="rounded-lg border border-border bg-background p-2.5 space-y-1">
-                    <div className="text-[9px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{t('socialPublisher.postPreview', 'Post preview')} · {provider === 'youtube' ? t('socialPublisher.youtube', 'YouTube Shorts') : t('socialPublisher.instagram', 'Instagram Reels')}</div>
+                <div className="text-[9px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{t('socialPublisher.postPreview', 'Post preview')} · {provider === 'youtube' ? (format.youtube === 'short' ? t('socialPublisher.youtubeShort', 'YouTube Short') : t('socialPublisher.youtubeVideo', 'YouTube video')) : provider === 'tiktok' ? t('socialPublisher.tiktok', 'TikTok') : t('socialPublisher.instagram', 'Instagram Reel')}</div>
                     {provider === 'youtube' && <div className="text-[12px] font-semibold text-foreground">{title.trim() || t('socialPublisher.youtubeTitle', 'YouTube title')}</div>}
                     <p className="m-0 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-muted-foreground">{caption.trim() || (provider === 'youtube' ? t('socialPublisher.description', 'Description') : t('socialPublisher.reelCaption', 'Reel caption'))}</p>
                 </div>
@@ -356,7 +360,7 @@ export default function SocialPublisher({ short, mediaUrl, editContext, sourceId
                         {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />} {copied ? t('socialPublisher.copied', 'Copied') : t('socialPublisher.copy', 'Copy')}
                     </button>
                 </div>
-                {!connected && <p className="text-[10px] text-muted-foreground">{t('socialPublisher.connectToSchedule', 'Connect the account above to schedule or publish. You can already write the copy and paste it when you post by hand.')}</p>}
+                {!connected && <p className="text-[11px] leading-relaxed text-foreground/75">{provider === 'tiktok' ? t('socialPublisher.tiktokManual', 'TikTok is not connected for direct publishing here. Export the video and upload it in TikTok.') : t('socialPublisher.connectToSchedule', 'Connect the account above to schedule or publish. You can already write the copy and paste it when you post by hand.')}</p>}
                 {connected && <><div className="flex gap-1.5">
                     <input type="datetime-local" value={scheduledAt} onChange={event => setScheduledAt(event.target.value)} min={localInputValue(new Date(Date.now() + 60_000))} className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1.5 text-[10px] text-foreground" required />
                     <button type="submit" disabled={!!busy || !mediaUrl || blocked} className="vl-action-primary" style={{ minHeight: 32, padding: '0 10px', fontSize: 10 }}>

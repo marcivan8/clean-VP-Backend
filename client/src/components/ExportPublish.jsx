@@ -44,7 +44,7 @@ export default function ExportPublish({ result }) {
                 style={{ width: '100%', minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, border: '1px solid var(--line-strong)', borderRadius: 999, background: 'var(--fg)', color: 'var(--bg)', fontFamily: 'var(--f-sans)', fontSize: 13, fontWeight: 700, cursor: 'pointer', padding: '0 14px', boxSizing: 'border-box' }}
             >
                 <CalendarClock size={16} />
-                <span>{t('mobileExport.publish', 'Publish')}</span>
+                <span>{t('mobileExport.scheduleThis', 'Schedule this')}</span>
                 <ChevronDown size={15} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
             </button>
             {open && (

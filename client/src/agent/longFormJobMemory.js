@@ -45,8 +45,16 @@ export function saveResumableJob(record) {
             remainingCommands: record.remainingCommands,
             failedMessage: record.failedMessage || null,
             totalSteps: Number(record.totalSteps) || record.remainingCommands.length,
+            runId: record.runId || null,
             savedAt: Date.now(),
         };
+        if (record.runId) {
+            const existing = getResumableJob(record.projectId);
+            if (existing?.runId === record.runId) {
+                payload.remainingCommands = [...existing.remainingCommands, ...record.remainingCommands];
+                payload.totalSteps = Math.max(Number(existing.totalSteps) || 0, payload.totalSteps);
+            }
+        }
         localStorage.setItem(keyFor(record.projectId), JSON.stringify(payload));
     } catch (err) {
         // Best-effort — a quota error or disabled storage must not break the

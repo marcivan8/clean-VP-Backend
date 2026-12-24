@@ -300,6 +300,16 @@ if (!Canvas) {
     assert.ok(vp.includes("from '../../motion/TransitionFX.js'") && vp.includes('<TransitionLayer'));
     const go = fs.readFileSync(path.join(ROOT, 'client/src/components/Player/GraphicOverlay.jsx'), 'utf8');
     assert.ok(go.includes('<TemplateCanvas'));
+    const previewTemplate = fs.readFileSync(path.join(ROOT, 'client/src/components/Player/TemplateCanvas.jsx'), 'utf8');
+    const renderer = fs.readFileSync(path.join(ROOT, 'server/compositor/TemplateRenderer.js'), 'utf8');
+    assert.match(previewTemplate, /import \{ drawRichTextFrame \} from '\.\.\/\.\.\/motion\/RichTextEngine\.js'/,
+        'preview titles use the shared rich-text renderer');
+    assert.match(renderer, /RICH_TEXT_PATH\s*=\s*path\.join\(ROOT, 'client', 'src', 'motion', 'RichTextEngine\.js'\)/,
+        'export titles load the same rich-text renderer source');
+    assert.match(previewTemplate, /sampleCtx\.scale\(W \/ size\.w, H \/ size\.h\)/,
+        'preview scales title coordinates to the output canvas');
+    assert.match(renderer, /sampleCtx\.scale\(W \/ size\.w, H \/ size\.h\)/,
+        'export scales title coordinates with the same logical canvas transform');
     const fav = fs.readFileSync(path.join(ROOT, 'routes/favoritesRoutes.js'), 'utf8');
     for (const t of FX.TRANSITION_TYPES) assert.ok(fav.includes(`'${t}'`), `favorites refuse ${t}`);
 }

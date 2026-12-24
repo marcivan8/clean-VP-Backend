@@ -58,12 +58,11 @@
 import { PLATFORM_PROFILES } from './PlatformProfiles.js';
 
 /**
- * The floor, in seconds. Every short is at least this long unless the source
- * is shorter than it. This is a product decision, not a platform one: all
- * three platforms accept far more, and a minute is the point where a cut has
- * room to make an argument rather than only land a hook.
+ * The default short floor, in seconds. Explicitly shorter user asks remain
+ * valid; source material shorter than the floor is reported as undersized.
  */
-export const MIN_SHORT_SECONDS = 60;
+export const MIN_SHORT_SECONDS = 15;
+export const MAX_SHORT_SECONDS = 60;
 
 /**
  * The editorial ceiling for a platform. Lives on the profile itself
@@ -74,7 +73,7 @@ export const MIN_SHORT_SECONDS = 60;
  */
 function ceilingFor(platform) {
     const sf = PLATFORM_PROFILES[platform]?.shortForm;
-    return Number(sf?.max) > 0 ? Number(sf.max) : 150;
+    return Math.min(MAX_SHORT_SECONDS, Number(sf?.max) > 0 ? Number(sf.max) : MAX_SHORT_SECONDS);
 }
 
 /** How far the style pushes the target between the floor and the ceiling. */
@@ -114,7 +113,7 @@ export function payoffDensity(events, totalDuration) {
 
 /**
  * R176b — a length the user asked for ("under 60 s") is a hard cap. It wins
- * over the one-minute floor (a product default, not a rule the user agreed
+ * over the 15-second floor (a product default, not a rule the user agreed
  * to), and the range is kept inside it: the picker gets room below the cap to
  * reach a sentence ending, never above it. A cap under 10 s or past the
  * platform ceiling is ignored. The finished short is a little longer than the
@@ -166,7 +165,7 @@ export function planShortLength(opts = {}) {
             max: len,
             target: len,
             floored: true,
-            reasons: [`the source is only ${Math.round(total)} s, so a full minute cannot be cut from it`],
+            reasons: [`the source is only ${Math.round(total)} s, so a full 15-second short cannot be cut from it`],
         }, opts.maxSeconds);
     }
 
@@ -248,4 +247,4 @@ export function fitShortCount(totalDuration, requested, perShortSeconds = MIN_SH
     return Math.max(1, Math.min(want, Math.floor(total / per)));
 }
 
-export default { MIN_SHORT_SECONDS, planShortLength, capToUserMax, fitShortCount, speechDensity, payoffDensity };
+export default { MIN_SHORT_SECONDS, MAX_SHORT_SECONDS, planShortLength, capToUserMax, fitShortCount, speechDensity, payoffDensity };

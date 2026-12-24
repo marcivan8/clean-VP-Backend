@@ -73,13 +73,13 @@ await check('loose names and requests are understood', () => {
     assert.deepEqual(P.assignPlatforms(2, ['reels']), ['reels', 'reels']);
 });
 await check('notes say whether a short fits its platform', () => {
-    // R106 — judged against `shortForm` (60 s to the platform ceiling), not
+    // R106 — judged against `shortForm` (15–60 s), not
     // the old attention-span range. These notes render in the Shorts panel on
     // windows the picker chose, so measuring an 80 s short against a 60 s
     // ceiling labelled the panel's own output a mistake.
     const tt = P.PLATFORM_PROFILES.tiktok;
-    assert.equal(P.profileNotes({ start: 0, end: 90 }, tt)[0].level, 'ok', 'a 90 s TikTok short is now in range');
-    assert.equal(P.profileNotes({ start: 0, end: 28 }, tt)[0].code, 'too_short', 'under a minute is now the flagged case');
+    assert.equal(P.profileNotes({ start: 0, end: 45 }, tt)[0].level, 'ok', 'a 45 s TikTok short is in range');
+    assert.equal(P.profileNotes({ start: 0, end: 10 }, tt)[0].code, 'too_short', 'under 15 seconds is the flagged case');
     assert.equal(P.profileNotes({ start: 0, end: 200 }, tt)[0].code, 'too_long', 'past the ceiling is still flagged');
     assert.ok(P.profileNotes({ start: 0, end: 90 }, tt, { hasCaptions: false }).some(n => n.code === 'captions'));
 });
@@ -167,6 +167,23 @@ await check('an unknown source shape is left uncropped rather than guessed', () 
     const built = STL.buildShortTimeline(MAIN, { start: 40, end: 70 }, { assets: [], profile: P.PLATFORM_PROFILES.reels });
     assert.ok(built.tracks.find(t => t.id === 'v').clips.every(c => !c.virtualCam));
 });
+await check('a cached speaking-face anchor moves the vertical crop onto the person', () => {
+    const sceneAnalysisByAsset = { a1: {
+        mode: 'solo',
+        layout: { anchors: [{ speaker: 'SPEAKER_00', anchor: { cx: 0.82, cy: 0.42 } }] },
+        segments: [{ start: 0, end: 20, speaker: 'SPEAKER_00' }],
+    } };
+    const built = STL.buildShortTimeline([
+        { id: 'v', type: 'video', clips: [{ id: 'speaker', type: 'video', assetId: 'a1', start: 0, duration: 12, offset: 0 }] },
+    ], { start: 0, end: 12 }, {
+        assets: [{ id: 'a1', type: 'video', width: 1920, height: 1080 }],
+        sceneAnalysisByAsset,
+        profile: P.PLATFORM_PROFILES.tiktok,
+    });
+    const crop = built.tracks.find(t => t.id === 'v').clips[0].virtualCam;
+    assert.equal(crop.subjectAware, true);
+    assert.ok(crop.cropX > 0.6, `crop stayed centred instead of following the speaker: ${JSON.stringify(crop)}`);
+});
 
 // ── 4. Repurpose command ─────────────────────────────────────────────────────
 log('\n4 · Repurpose command');
@@ -203,10 +220,9 @@ await check('"make a short for tiktok" keeps one short sized for TikTok', async 
     loadTracks(LONG, { captions: WORDS });
     const r = await plan('make a short for tiktok');
     assert.equal(r.op, 'extract_short');
-    // R106 — was 28, the midpoint of TikTok's 21-34 s attention-span range.
-    // A named platform no longer sets the length; the one-minute floor does,
-    // and the content decides how far past it to go.
-    assert.equal(r.steps[0].args.target, 60, 'a named platform no longer shrinks a short below a minute');
+    // Platform defaults start at 15 s, with the picker choosing a complete
+    // passage inside the shared 15–60 s range.
+    assert.equal(r.steps[0].args.target, 15, 'a named platform uses the short-form floor');
 });
 const engine = new MediaExecutionEngine();
 await check('the command saves one short per platform and leaves the edit alone', async () => {
@@ -222,13 +238,30 @@ await check('the command saves one short per platform and leaves the edit alone'
     assert.equal(S.getState().past.length, pastBefore, 'no undo step needed: nothing on the timeline changed');
     assert.match(r.message, /Shorts tab/);
 });
-await check('no transcript → shorts follow the cuts, the message says so, captions untouched', async () => {
+await check('a singular extract_short creates one sidecar and preserves the main edit', async () => {
+    loadTracks(LONG, { captions: WORDS });
+    const tracksBefore = JSON.stringify(S.getState().tracks);
+    const durationBefore = S.getState().duration;
+    const aspectBefore = S.getState().aspectRatio;
+    const r = await engine.executeStoreAction({ action: 'extract_short', args: {
+        target: 60, max: 150, explicit: false, brief: 'make one short for Instagram Reels', platform: 'reels',
+    } }, null);
+    assert.equal(r.success, true, r.message);
+    assert.equal(S.getState().shorts.length, 1);
+    assert.equal(S.getState().shorts[0].platform, 'reels');
+    assert.equal(JSON.stringify(S.getState().tracks), tracksBefore, 'the main timeline clips are byte-for-byte unchanged');
+    assert.equal(S.getState().duration, durationBefore, 'the long edit duration is retained');
+    assert.equal(S.getState().aspectRatio, aspectBefore, 'the main edit aspect ratio is retained');
+    assert.equal(r.details.mainTimelineChanged, false);
+    assert.match(r.message, /main timeline was left unchanged/i);
+});
+await check('no transcript → refuse unverified sentence cuts and explain the prerequisite', async () => {
     loadTracks(LONG, { captions: [] });
     const caps = S.getState().captions;
     const r = await engine.executeStoreAction({ action: 'repurpose_shorts', args: { count: 3 } }, null);
-    assert.equal(r.success, true);
-    assert.match(r.message, /no transcript yet/);
-    assert.ok(S.getState().shorts.every(s => /^Moment at \d+:\d\d$/.test(s.title)), 'neutral labels, nothing invented');
+    assert.equal(r.success, false);
+    assert.match(r.message, /Generate captions or add a transcript first/);
+    assert.equal(S.getState().shorts.length, 0, 'unverified cut-based shorts are not created');
     assert.ok(S.getState().captions === caps && caps.length === 0, 'the store captions array is not written to');
 });
 await check('shorts are saved with the project and come back on load', () => {
@@ -276,10 +309,32 @@ await check('facts and impact are measured, and explained for the viewer', () =>
     assert.equal(imp.captionsAdded, 1);
     assert.deepEqual(imp.aspectChanged, { from: '16:9', to: '9:16' });
     const txt = RC.impactText(imp);
-    assert.match(txt, /20 s shorter \(2:00 to 1:40, -17%\)/);
+    assert.match(txt, /20 s shorter \(20 s removed; 2:00 to 1:40, -17%\)/);
+    assert.match(txt, /2 items added, 2 timeline clips treated/);
     assert.match(txt, /sound off/);
     assert.match(txt, /phone screen/);
     assert.equal(RC.impactText(RC.editImpact(before, before)), null);
+});
+await check('completion copy reports changed clips and added items from measured state', () => {
+    const before = RC.timelineFacts({ tracks: [
+        { type: 'video', clips: [{ id: 'v1', start: 0, duration: 10, colorGrade: null }] },
+    ], aspectRatio: '16:9' });
+    const after = RC.timelineFacts({ tracks: [
+        { type: 'video', clips: [{ id: 'v1', start: 0, duration: 8, colorGrade: { lut: 'cinema' } }] },
+        { type: 'text', clips: [{ id: 'caption-1', start: 0, duration: 1, words: [{ word: 'Hello' }] }] },
+    ], aspectRatio: '16:9' });
+    const impact = RC.editImpact(before, after);
+    assert.equal(impact.changedClips.video, 1, 'a grade change counts the clip even when clip count stays constant');
+    assert.equal(impact.captionsAdded, 1);
+    const message = RC.measuredCompletionMessage('Done.', before, after);
+    assert.match(message, /Measured result:/);
+    assert.match(message, /2 s shorter/);
+    assert.match(message, /1 caption line added/);
+    assert.match(message, /1 video source clip changed/);
+    assert.match(RC.measuredCompletionMessage('Terminé.', before, after, 'fr'), /Résultat mesuré.*2 s de moins.*1 ligne de sous-titres ajoutée.*1 clip vidéo source modifié/s);
+    assert.equal(RC.measuredCompletionMessage('Done.', before, before), 'No measurable change was applied to the timeline.', 'a no-delta result cannot preserve a false success claim');
+    assert.equal(RC.hasMeasuredTimelineChange(before, before), false, 'identical project facts are a no-op');
+    assert.equal(RC.hasMeasuredTimelineChange(before, after), true, 'a visible clip/graphic/caption change is measurable');
 });
 await check('the store ledger records what, why, impact and style', () => {
     loadTracks(LONG, { editingStyle: 'talking_head' });
@@ -314,7 +369,13 @@ await check('the recap answer comes from the saved ledger', () => {
     assert.match(ejm, /reasons: \(planResult\.plan\?\.steps \|\| \[\]\)\.map\(st => st\?\.reason\)/);
     const wc = read('client/src/agent/WorkflowController.js');
     assert.match(wc, /context\.preJobFacts = timelineFacts\(useTimelineStore\.getState\(\)\)/);
-    assert.match(wc, /before: context\.preJobFacts \|\| null,\s*after: timelineFacts\(useTimelineStore\.getState\(\)\)/);
+    assert.match(wc, /before: context\.preJobFacts \|\| null,\s*after: completedFacts/);
+    assert.match(wc, /measuredCompletionMessage\(/);
+    assert.match(wc, /measuredImpact,/);
+    const editJobManagerSource = read('client/src/agent/EditJobManager.js');
+    assert.match(editJobManagerSource, /preExecutionFacts = timelineFacts\(useTimelineStore\.getState\(\)\)/);
+    assert.match(editJobManagerSource, /if \(!hasMeasuredTimelineChange\(preExecutionFacts, postExecutionFacts\)\)/);
+    assert.match(editJobManagerSource, /No change made\. The timeline was left unchanged\./);
 });
 
 // ── 6. Brain ─────────────────────────────────────────────────────────────────

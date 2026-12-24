@@ -393,10 +393,11 @@ console.log('\n§7 typed goals: sentence -> criteria -> verify');
     ok(P.maxSecondsFromText('keep them under a minute') === 60 && P.maxSecondsFromText('max 2 min') === 120 && P.maxSecondsFromText('30 s max') === 30 && P.maxSecondsFromText('under 5 s') === null, 'length caps: minute, minutes, trailing max; nonsense ignored');
     ok(P.parseShortsGoal('make one short for each platform: TikTok and Instagram')?.params.count === 2, '"one for each" counts the platforms');
 
-    // Length cap reaches the planner, beating the one-minute floor.
-    const plan = SL.planShortLength({ platform: 'tiktok', totalDuration: 1200, maxSeconds: 45 });
-    ok(plan.max <= 44 && plan.min <= plan.target && plan.target <= plan.max && plan.capped === 45, 'a 45 s cap keeps every slot under it (the floor gives way)');
-    ok(/under 45 s/.test(plan.reasons[0]), 'and says why');
+    // Length cap reaches the planner. Shorts default to 15 to 60 s, so a cap
+    // that bites has to sit below the plan's own range (30 s here).
+    const plan = SL.planShortLength({ platform: 'tiktok', totalDuration: 1200, maxSeconds: 30 });
+    ok(plan.max <= 29 && plan.min <= plan.target && plan.target <= plan.max && plan.capped === 30, 'a 30 s cap keeps every slot under it');
+    ok(/under 30 s/.test(plan.reasons[0]), 'and says why');
     const free = SL.planShortLength({ platform: 'tiktok', totalDuration: 1200 });
     ok(free.min === SL.MIN_SHORT_SECONDS && !free.capped, 'no cap: the R106 floor is unchanged');
     ok(/maxSeconds: run\.plan\.maxSeconds/.test(read('client/src/store/useAgentRunStore.js')) && (read('client/src/agent/MediaExecutionEngine.js').match(/planShortLength\(\{[^}]*maxSeconds \}\)/g) || []).length === 2, 'the run passes the cap to the find command, which uses it for every slot');
@@ -416,6 +417,19 @@ console.log('\n§7 typed goals: sentence -> criteria -> verify');
     ok(/1 of the 3/.test(r2.checks.find(c => c.id === 'count').detail) && /71 s/.test(r2.checks.find(c => c.id === 'length').detail), 'in words that say by how much');
     ok(/no brand kit/.test(V.verifyShorts({ brand: true }, [{ platform: 'tiktok', facts: fg }], { hasBrandKit: false }).checks.find(c => c.id === 'brand').detail), 'no brand kit is reported as such, not as a pass');
     ok(V.verifyShorts({ count: 3 }, [{ platform: 'tiktok', facts: fg }], { finishedCount: 3 }).met, 'shorts finished before a reload still count');
+    const keptOnly = V.verifyShorts({ count: 3 }, [
+        { shortId: 'kept', platform: 'tiktok', facts: fg },
+    ], { hasBrandKit: true, expectedKeptCount: 1, droppedCount: 2 });
+    ok(keptOnly.met && /2 dropped short.*excluded/.test(keptOnly.checks.find(c => c.id === 'count').detail), 'dropped shorts do not make the kept-short count fail');
+    const captionGood = V.captionTranscriptMatch({
+        words: [{ word: 'The', start: 0, end: 0.2 }, { word: 'car', start: 0.2, end: 0.5 }, { word: 'moves', start: 0.5, end: 0.8 }],
+        tracks: [{ id: 'captions', type: 'text', clips: [{ content: 'The car' }, { content: 'moves' }] }],
+    });
+    const captionWrong = V.captionTranscriptMatch({
+        words: [{ word: 'The' }, { word: 'car' }, { word: 'moves' }],
+        tracks: [{ id: 'captions', type: 'text', clips: [{ content: 'The guest speaks' }] }],
+    });
+    ok(captionGood?.ok === true && captionWrong?.ok === false, 'short captions are checked against that short\'s own speech passage');
 
     // State machine carries criteria and the verdict
     let run = R.createRun(g, { now: 1 });
@@ -434,7 +448,7 @@ console.log('\n§7 typed goals: sentence -> criteria -> verify');
     ok(/if \(brand\) Object\.assign\(look, \{ accent: brand\.accent, titleColor: brand\.text, titleFont: brand\.display \}\)/.test(polish) && /const paletteAccent = brand\?\.accent \|\|/.test(polish), 'a brand kit sets the title, accent and caption highlight of the short');
     ok(/brand: opts\.brand \|\| null/.test(read('client/src/agent/shortFinisher.js')), 'the finisher passes it on');
     const store = read('client/src/store/useAgentRunStore.js');
-    ok(/verifyShorts\(get\(\)\.run\.criteria/.test(store) && /type: 'finish_done', verification/.test(store), 'the run verifies before it ends');
+    ok(/verifyShorts\((?:get\(\)\.run|completedRun)\.criteria/.test(store) && /type: 'finish_done', verification/.test(store), 'the run verifies before it ends');
     ok(/Could not check for posts already scheduled[\s\S]*Retry when the Planner is reachable/.test(store), 'publishing fails closed when it cannot check for a duplicate scheduled post');
 
     const execution = read('client/src/agent/MediaExecutionEngine.js');

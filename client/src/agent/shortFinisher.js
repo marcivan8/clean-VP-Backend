@@ -286,7 +286,10 @@ export async function finishShort(state, short, opts = {}) {
     };
     const start = Math.max(0, (Number(short.start) || 0) - pad.before);
     const end = start + built.duration;
-    const words = shiftToShort(state.captions || [], start, end, 'start');
+    const savedPassage = Array.isArray(short?.transcriptWords) ? short.transcriptWords : [];
+    const words = savedPassage.length
+        ? shiftToShort(savedPassage, start, end, 'start')
+        : shiftToShort(state.captions || [], start, end, 'start');
     const events = (Array.isArray(short.events) ? short.events : []).map(e => ({ ...e, timelineTime: Number(e.timelineTime) - start }));
     const wantsPolish = opts.polish !== false;
     const duoNote = built.duoSplit > 0 ? [`split screen: host on top, guest below (${built.duoSplit} clip${built.duoSplit === 1 ? '' : 's'})`] : [];

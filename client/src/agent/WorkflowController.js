@@ -13,7 +13,8 @@ import { countMetric, distributionMetric, nowMs } from '../utils/metrics.js';
 import { getNextAction, getQuickChips } from './SuggestionEngine.js';
 import { runAutopilot, stopAutopilot, isAutopilotRunning } from './StyleAutopilot.js';
 import { isQuestion, isReferenceGuidedEditRequest } from './EditingStyles.js';
-import { timelineFacts } from './EditRecap.js'; // R92 round B: measured impact per edit
+import { timelineFacts, editImpact, measuredCompletionMessage } from './EditRecap.js'; // R92 round B: measured impact per edit
+import { uiLanguage } from '../utils/uiLanguage.js';
 import { parseShortsGoal } from './runs/goalParser.js'; // R176b: a typed shorts request becomes a goal
 import { projectOutcomeCompletion } from './runs/projectOutcomeVerification.js';
 import { autoShortCount } from './PlatformProfiles.js';
@@ -52,7 +53,7 @@ const OPERATION_META = {
     repurpose_shorts:  { description: 'Shorts were picked from the strongest moments, several per video for variety. The main edit is unchanged.', suggestion: 'Open the Shorts tab', suggestionPrompt: null, suggestionTab: 'shorts' },
     remove_background: { description: 'The background behind the person was changed. Fine-tune it in the Background panel.', suggestion: 'Try a solid colour', suggestionPrompt: 'Replace the background with black' },
     compose_motion:    { description: 'Custom motion was written for the layers. Undo reverts it in one step.', suggestion: 'Try another feel', suggestionPrompt: 'Make the title animation more elegant' },
-    extract_short:     { description: 'The strongest moment was kept as a short, starting on its hook.', suggestion: 'Set it to vertical', suggestionPrompt: 'Set the aspect ratio to 9:16' },
+    extract_short:     { description: 'One short was created in the Shorts tab. Your main edit is unchanged.', suggestion: 'Open the Shorts tab', suggestionPrompt: null, suggestionTab: 'shorts' },
     place_contextual_broll: { description: 'B-roll matched to the dialogue — local footage first, stock footage (Pexels) for anything the project did not cover.', suggestion: 'Add captions', suggestionPrompt: 'Add captions' },
     fetch_stock_broll: { description: 'Stock footage added from Pexels.', suggestion: 'Export for YouTube', suggestionPrompt: 'Export for YouTube' },
 
@@ -533,6 +534,14 @@ const workflowMachine = createMachine({
                                 } else {
                                     const stepsApplied = useTimelineStore.getState().past.length - context.initialHistoryLen;
                                     const opMeta = getOperationMeta(result.operation);
+                                    const completedFacts = timelineFacts(useTimelineStore.getState());
+                                    const measuredImpact = editImpact(context.preJobFacts || null, completedFacts);
+                                    const completionMessage = measuredCompletionMessage(
+                                        result.message,
+                                        context.preJobFacts || null,
+                                        completedFacts,
+                                        uiLanguage(),
+                                    );
 
                                     // Record what just happened BEFORE resolving the next
                                     // step, so the suggestion engine (and the Editorial
@@ -541,12 +550,12 @@ const workflowMachine = createMachine({
                                     // R92: with WHY (plan reasons) and measured IMPACT
                                     // (before/after facts) so "what did you do?" can explain it.
                                     useTimelineStore.getState().recordEdit?.(result.operation, {
-                                        summary: result.message || null,
+                                        summary: completionMessage || null,
                                         params:  result.details || null,
                                         reasons: result.reasons || null,
                                         description: opMeta?.description || null,
                                         before: context.preJobFacts || null,
-                                        after: timelineFacts(useTimelineStore.getState()),
+                                        after: completedFacts,
                                     });
 
                                     // Next step is resolved from the LIVE timeline — coverage
@@ -580,11 +589,12 @@ const workflowMachine = createMachine({
                                     useAIStore.getState().addLog({
                                         id: 'task-complete-' + Date.now(),
                                         type: 'task_complete',
-                                        message: result.message || 'Edit completed successfully',
+                                        message: completionMessage,
                                         data: {
                                             operation: result.operation,
                                             jobId: result.jobId,
                                             details: result.details,
+                                            measuredImpact,
                                             validation: result.validation,
                                             stepsApplied,
                                             preTaskHistoryLen: context.initialHistoryLen,
@@ -746,23 +756,32 @@ const workflowMachine = createMachine({
 
                             if (event.output.success) {
                                 const stepsApplied = useTimelineStore.getState().past.length - context.initialHistoryLen;
+                                const completedFacts = timelineFacts(useTimelineStore.getState());
+                                const measuredImpact = editImpact(context.preJobFacts || null, completedFacts);
+                                const completionMessage = measuredCompletionMessage(
+                                    event.output.message,
+                                    context.preJobFacts || null,
+                                    completedFacts,
+                                    uiLanguage(),
+                                );
                                 // R92: answers to a clarification are edits too; record them.
                                 if (event.output.operation && event.output.operation !== 'chat') {
                                     useTimelineStore.getState().recordEdit?.(event.output.operation, {
-                                        summary: event.output.message || null,
+                                        summary: completionMessage || null,
                                         reasons: event.output.reasons || null,
                                         description: getOperationMeta(event.output.operation)?.description || null,
                                         before: context.preJobFacts || null,
-                                        after: timelineFacts(useTimelineStore.getState()),
+                                        after: completedFacts,
                                     });
                                 }
                                 useAIStore.getState().addLog({
                                     id: 'task-complete-' + Date.now(),
                                     type: 'task_complete',
-                                    message: event.output.message,
+                                    message: completionMessage,
                                     data: {
                                         jobId: event.output.jobId,
                                         stepsApplied,
+                                        measuredImpact,
                                         preTaskHistoryLen: context.initialHistoryLen,
                                     }
                                 });

@@ -5,7 +5,7 @@
  *
  * Replaces the paid SAM2-on-Replicate path for "remove / blur / replace the
  * background". A free, on-device person segmentation model (MediaPipe
- * selfie multiclass, Apache-2.0, loaded from a CDN on first use) runs over the
+ * selfie multiclass, Apache-2.0, served from the app's own origin) runs over the
  * clip's source range frame by frame. The result is:
  *   - a soft grayscale mask (white = person), temporally smoothed so edges
  *     do not flicker, uploaded once and stored as a small mp4, which the
@@ -19,22 +19,14 @@
 
 import { authFetch } from '../utils/authFetch.js';
 
-const TASKS_VERSION = '0.10.14';
-// Two independent CDNs mirror every npm package byte-for-byte; if a
-// firewall, an ad-blocker, or an outage blocks one host, the other usually
-// still works. A browser reports a blocked cross-origin ESM import as a bare
-// "Failed to fetch dynamically imported module" with the URL but no reason,
-// so one host failing used to take the whole feature down with it even
-// though the fix (try the other host) is one line.
-const TASKS_URL_MIRRORS = [
-    `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${TASKS_VERSION}/vision_bundle.mjs`,
-    `https://unpkg.com/@mediapipe/tasks-vision@${TASKS_VERSION}/vision_bundle.mjs`,
-];
-const WASM_URL_MIRRORS = [
-    `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${TASKS_VERSION}/wasm`,
-    `https://unpkg.com/@mediapipe/tasks-vision@${TASKS_VERSION}/wasm`,
-];
-const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
+const TASKS_VERSION = '0.10.17';
+// Serve the runtime, WASM and model from this app's origin. Production CSP
+// intentionally blocks third-party script imports; CDN loading made this
+// feature fail for every user.
+const VENDOR_BASE = `/vendor/mediapipe/tasks-vision/${TASKS_VERSION}`;
+const TASKS_URL_MIRRORS = [`${VENDOR_BASE}/vision_bundle.mjs`];
+const WASM_URL_MIRRORS = [`${VENDOR_BASE}/wasm`];
+const MODEL_URL = '/vendor/mediapipe/models/selfie_multiclass_256x256.tflite';
 
 /** Mask width in px; height follows the source aspect (rounded to even). */
 const MASK_WIDTH = 320;
@@ -62,8 +54,7 @@ export async function withMirrors(urls, load) {
             lastErr = err;
         }
     }
-    const tried = urls.length === 1 ? '1 source' : `${urls.length} sources`;
-    throw new Error(`Speaker pop-out needs a one-time download that could not be reached (tried ${tried}). Check your network, firewall, or an ad-blocker, then try again.${lastErr?.message ? ` (${lastErr.message})` : ''}`);
+    throw new Error(`The on-device segmentation runtime could not load its app-hosted assets.${lastErr?.message ? ` (${lastErr.message})` : ''}`);
 }
 
 let segmenterPromise = null;

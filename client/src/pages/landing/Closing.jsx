@@ -134,21 +134,22 @@ export const TrustBar = () => {
 /* Pricing ----------------------------------------------------------------- */
 
 const PLAN_META = [
-    { key: 'free', name: 'Free', period: '' },
-    { key: 'creator', name: 'Creator', period: '/ month', highlight: true },
-    { key: 'pro', name: 'Pro', period: '/ month' },
+    { key: 'free', name: 'Free' },
+    { key: 'creator', name: 'Creator', highlight: true },
+    { key: 'pro', name: 'Pro' },
 ];
 
 export const PricingV2 = () => {
     const { t, i18n } = useTranslation('landing');
     const [loading, setLoading] = useState(null);
+    const [billingInterval, setBillingInterval] = useState('month');
 
     const plans = t('pricing.plans', { returnObjects: true }) || {};
 
     const handleUpgrade = async (plan) => {
         if (plan === 'free') { goToSignup('pricing_free'); return; }
         setLoading(plan);
-        await createCheckout(plan);
+        await createCheckout(plan, billingInterval);
         setLoading(null);
     };
 
@@ -156,7 +157,38 @@ export const PricingV2 = () => {
         <section className="vl-sec" id="pricing" style={{ background: 'var(--vl-bg-2)' }}>
             <div className="vl-wrap">
                 <h2 className="vl-h2" style={{ maxWidth: 640 }}>{t('pricing.headline')}</h2>
-                <p className="vl-lead" style={{ maxWidth: 540, marginBottom: 56 }}>{t('pricing.subtitle')}</p>
+                <p className="vl-lead" style={{ maxWidth: 540, marginBottom: 28 }}>{t('pricing.subtitle')}</p>
+
+                <div role="radiogroup" aria-label={t('v2.pricing.billingLabel')} style={{
+                    display: 'inline-flex', gap: 4, padding: 4, borderRadius: 999, marginBottom: 40,
+                    border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.04)',
+                }}>
+                    {['month', 'year'].map((value) => {
+                        const active = billingInterval === value;
+                        return (
+                            <button
+                                key={value}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                onClick={() => setBillingInterval(value)}
+                                style={{
+                                    border: 0, cursor: 'pointer', borderRadius: 999, padding: '8px 16px',
+                                    fontSize: 13, fontWeight: 600,
+                                    background: active ? 'var(--vl-ink)' : 'transparent',
+                                    color: active ? 'var(--vl-bg)' : 'var(--vl-ink-3)',
+                                }}
+                            >
+                                {value === 'month' ? t('v2.pricing.monthly') : t('v2.pricing.yearly')}
+                                {value === 'year' && (
+                                    <span style={{ marginLeft: 8, fontSize: 11, opacity: active ? 0.8 : 0.7 }}>
+                                        {t('v2.pricing.yearlySave')}
+                                    </span>
+                                )}
+                            </button>
+                        );
+                    })}
+                </div>
 
                 <div className="vl-price-grid" style={{
                     display: 'grid', gap: 20,
@@ -164,7 +196,14 @@ export const PricingV2 = () => {
                     {PLAN_META.map((meta) => {
                         const data = plans[meta.key] || {};
                         const language = String(i18n.language || 'en').startsWith('fr') ? 'fr' : 'en';
-                        const price = meta.key === 'free' ? (language === 'fr' ? '0 €' : '€0') : LEGAL.prices[meta.key][language];
+                        const yearly = billingInterval === 'year' && meta.key !== 'free';
+                        const price = meta.key === 'free'
+                            ? (language === 'fr' ? '0 €' : '€0')
+                            : (yearly ? LEGAL.yearlyPrices[meta.key][language] : LEGAL.prices[meta.key][language]);
+                        const period = meta.key === 'free' ? '' : t(yearly ? 'v2.pricing.perYear' : 'v2.pricing.perMonth');
+                        const billedNote = yearly
+                            ? t('v2.pricing.yearlyNote', { price: LEGAL.yearlyPrices[meta.key].monthlyEquivalent[language] })
+                            : null;
                         const features = data.features || [];
                         const locked = data.locked || [];
                         // R163 — features that are PUBLISHED but NOT BUILT get their
@@ -209,10 +248,13 @@ export const PricingV2 = () => {
                                         fontFamily: 'var(--vl-display)', fontWeight: 800,
                                         fontSize: 42, letterSpacing: '-0.02em', color: 'var(--vl-ink)',
                                     }}>{price}</span>
-                                    {meta.period && (
-                                        <span style={{ fontSize: 14, color: 'var(--vl-ink-4)' }}>{meta.period}</span>
+                                    {period && (
+                                        <span style={{ fontSize: 14, color: 'var(--vl-ink-4)' }}>{period}</span>
                                     )}
                                 </div>
+                                {billedNote && (
+                                    <div style={{ fontSize: 12, color: 'var(--vl-ink-4)', margin: '-4px 0 10px' }}>{billedNote}</div>
+                                )}
 
                                 <p style={{
                                     fontSize: 14, color: 'var(--vl-ink-3)', lineHeight: 1.55, margin: '0 0 24px',

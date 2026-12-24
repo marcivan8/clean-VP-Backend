@@ -12,16 +12,11 @@
  * Runs 100% locally in browser memory with zero server latency.
  */
 
-const TASKS_VERSION = '0.10.14';
-const TASKS_URL_MIRRORS = [
-    `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${TASKS_VERSION}/vision_bundle.mjs`,
-    `https://unpkg.com/@mediapipe/tasks-vision@${TASKS_VERSION}/vision_bundle.mjs`,
-];
-const WASM_URL_MIRRORS = [
-    `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${TASKS_VERSION}/wasm`,
-    `https://unpkg.com/@mediapipe/tasks-vision@${TASKS_VERSION}/wasm`,
-];
-const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
+const TASKS_VERSION = '0.10.17';
+const VENDOR_BASE = `/vendor/mediapipe/tasks-vision/${TASKS_VERSION}`;
+const TASKS_URL_MIRRORS = [`${VENDOR_BASE}/vision_bundle.mjs`];
+const WASM_URL_MIRRORS = [`${VENDOR_BASE}/wasm`];
+const MODEL_URL = '/vendor/mediapipe/models/selfie_multiclass_256x256.tflite';
 
 let _imageSegmenterPromise = null;
 
@@ -149,6 +144,7 @@ async function segmentWithMediaPipe(img, options = {}) {
         return finalCanvas.toDataURL('image/png');
     } catch (err) {
         console.warn('[imageBackgroundRemoval] MediaPipe segmentation fallback triggered:', err?.message);
+        console.warn('[DesignStudio] Could not load the app-hosted MediaPipe runtime.');
         return null;
     }
 }

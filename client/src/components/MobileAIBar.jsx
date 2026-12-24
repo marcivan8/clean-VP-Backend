@@ -6,6 +6,7 @@ import useAIStore from '../store/useAIStore';
 import useTimelineStore from '../store/useTimelineStore';
 import useEditStepsStore from '../store/useEditStepsStore.js';
 import { workflowController } from '../agent/WorkflowController.js';
+import { isNewTaskWhileClarifying } from '../agent/clarificationRouting.js';
 import { summarizeUploads } from '../utils/uploadStatus.js';
 import RokaMark from './Assistant/RokaMark.jsx';
 import { enqueueIfVideoNotReady, runPromptNow, drainPromptQueue, aiWaitReason } from '../agent/rokaPromptQueue.js';
@@ -228,7 +229,7 @@ export default function MobileAIBar({ onExpand, expanded = false, onCollapse, fl
             message:   `You: ${text}`,
         });
 
-        if (workflowController.getState() === 'clarifying') {
+        if (workflowController.getState() === 'clarifying' && !isNewTaskWhileClarifying(text)) {
             workflowController.submitClarification({ answer: text });
             return;
         }

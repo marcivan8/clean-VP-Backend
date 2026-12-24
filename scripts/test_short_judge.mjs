@@ -556,8 +556,10 @@ check('both shorts handlers pool, judge, and pass the verdicts to the picker', (
     assert.ok(/shortWindowPool/.test(engine), 'the pool is never built');
     assert.ok(/findShortCandidates\(words, \{ events, slots, report: pickReport, judgeScores \}\)/.test(engine),
         'repurpose_shorts must pass judgeScores');
-    assert.ok(/findBestShortWindow\(words, \{ events, \.\.\.slot, judgeScores: shortJudge \}\)/.test(engine),
-        'extract_short must pass judgeScores');
+    // extract_short now creates its one short through repurpose_shorts (the
+    // main timeline is left unchanged), so it inherits the same judge pass.
+    assert.ok(/case 'extract_short'[\s\S]{0,900}action: 'repurpose_shorts'[\s\S]{0,200}count: 1/.test(engine),
+        'extract_short must delegate to repurpose_shorts so it is judged the same way');
 });
 
 check('the judge call is bounded and never fires for a single candidate', () => {

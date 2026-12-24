@@ -34,6 +34,7 @@ export const SFX_QUERIES = Object.freeze({
     comic: 'comic cartoon comedy sound effect',
     soft_swell: 'soft emotional cinematic swell gentle warm ambience',
     ambience: 'natural location ambience sound effect',
+    topic_change: 'subtle chapter transition whoosh soft riser',
 });
 const CUE_KINDS = new Set([...Object.keys(SFX_QUERIES), 'custom']);
 
@@ -170,6 +171,21 @@ export function collectSceneSfxCues(tracks, assets, { level = 'full' } = {}) {
     return out;
 }
 
+/** Place a soft sound at each transcript-grounded chapter/topic boundary. */
+export function collectChapterSfxCues(tracks, { level = 'full' } = {}) {
+    if (level === 'none') return [];
+    const markers = (tracks || []).flatMap(track => (track?.clips || [])
+        .filter(clip => clip?.isChapter || clip?.type === 'marker' || /chapter/i.test(String(track?.name || '')))
+        .map(clip => ({ clip, t: Number(clip.start) }))
+        .filter(item => Number.isFinite(item.t) && item.t > 0))
+        .sort((a, b) => a.t - b.t);
+    return markers.slice(0, MAX_SCENE_CUES).map(({ clip, t }) => ({
+        t: Math.max(0, t - 0.22), kind: 'topic_change', sourceId: clip.id || clip.name,
+        query: SFX_QUERIES.topic_change, purpose: 'soft topic-change cue under dialogue',
+        recommendedVolume: 0.28,
+    }));
+}
+
 /** Merge planner cues with effects inferred from the actual composed clips. */
 export function mergeSfxCues(...cueLists) {
     const raw = cueLists.flatMap(list => Array.isArray(list) ? list : [])
@@ -217,6 +233,8 @@ export function sfxKindForEvent(eventType) {
         case 'EMPHASIS_MOMENT': return 'impact';
         case 'EMOTIONAL_BEAT': return 'soft_swell';
         case 'CHAPTER_START': return 'whoosh';
+        case 'TOPIC_CHANGE':
+        case 'TOPIC_SHIFT': return 'topic_change';
         default: return null;
     }
 }
@@ -237,4 +255,4 @@ export function sfxQueryFromText(text) {
     return quoted || null;
 }
 
-export default { SFX_LEVELS, SFX_QUERIES, sfxLevel, sfxVolume, collectSfxCues, collectSceneSfxCues, mergeSfxCues, isSfxClip, isSfxCueTooClose, sfxKindForEvent, sfxQueryFromText };
+export default { SFX_LEVELS, SFX_QUERIES, sfxLevel, sfxVolume, collectSfxCues, collectSceneSfxCues, collectChapterSfxCues, mergeSfxCues, isSfxClip, isSfxCueTooClose, sfxKindForEvent, sfxQueryFromText };

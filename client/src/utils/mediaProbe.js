@@ -1,3 +1,5 @@
+import { mediaKindForFile } from './mediaFileValidation.js';
+
 /**
  * Utility for extracting metadata and generating thumbnails from media files
  * Runs entirely on the client side using native browser APIs.
@@ -6,7 +8,7 @@
 export const probeMedia = async (file) => {
     return new Promise((resolve, reject) => {
         const url = URL.createObjectURL(file);
-        const type = file.type.split('/')[0];
+        const type = mediaKindForFile(file).kind;
 
         if (type === 'video') {
             extractVideoMetadata(url).then(meta => {

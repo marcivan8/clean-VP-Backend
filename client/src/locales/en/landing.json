@@ -223,11 +223,7 @@
           "Post performance metrics and editing recommendations for you to approve",
           "Early access to new features"
         ],
-        "soon": [
-          "Priority processing queue",
-          "2 team seats",
-          "Virality scoring"
-        ],
+        "soon": [],
         "locked": []
       }
     }
@@ -463,7 +459,14 @@
       "popular": "MOST POPULAR",
       "redirecting": "Redirecting",
       "footnote": "Cancel at any time. A plan changes what you can run next, never what you already exported.",
-      "soonLabel": "In development, not included yet"
+      "soonLabel": "In development, not included yet",
+      "billingLabel": "Billing period",
+      "monthly": "Monthly",
+      "yearly": "Yearly",
+      "yearlySave": "2 months free",
+      "perMonth": "/ month",
+      "perYear": "/ year",
+      "yearlyNote": "Charged once a year, about {{price}} / month"
     },
     "faq": {
       "title": "Questions worth answering.",

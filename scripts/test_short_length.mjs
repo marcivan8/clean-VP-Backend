@@ -1,6 +1,6 @@
 // scripts/test_short_length.mjs
 //
-// R106 — shorts run a minute at minimum, and longer when the content earns it.
+// Shorts default to 15–60 seconds and must end on transcript punctuation.
 //
 // What this replaces: slot ranges taken straight off
 // `PLATFORM_PROFILES[].length`, which produced windows of roughly 12-45 s
@@ -41,14 +41,15 @@ const words = (n, span) => Array.from({ length: n }, (_, i) => ({ word: `w${i}`,
 /** `n` REVEAL events spread across `total`. */
 const reveals = (n, total) => Array.from({ length: n }, (_, i) => ({ eventType: 'REVEAL', timelineTime: (i + 1) * (total / (n + 1)) }));
 
-log('\n── 1. The floor holds, on every platform ──');
+log('\n── 1. The 15-second floor and 60-second ceiling hold ──');
 
-check('a minute is the minimum wherever the short is going', () => {
+check('15–60 seconds is the default range wherever the short is going', () => {
     for (const platform of PP.PLATFORM_IDS) {
         for (const style of [null, 'reel', 'vlog', 'talking_head', 'interview', 'podcast']) {
             const p = planShortLength({ platform, totalDuration: 900, words: words(1800, 900), events: reveals(6, 900), style });
             assert.ok(p.min >= MIN_SHORT_SECONDS, `${platform}/${style}: min is ${p.min}`);
             assert.ok(p.target >= MIN_SHORT_SECONDS, `${platform}/${style}: target is ${p.target}`);
+            assert.ok(p.max <= 60, `${platform}/${style}: max is ${p.max}`);
             assert.ok(p.max >= p.target, `${platform}/${style}: max ${p.max} is under target ${p.target}`);
         }
     }
@@ -64,13 +65,11 @@ check('even the tightest style and emptiest content clears the floor', () => {
 
 log('\n── 2. A source shorter than the floor is handled honestly ──');
 
-check('a 40 s video does not claim to produce a minute', () => {
-    // The one case where the minimum cannot be kept. Silently shipping a 40 s
-    // "minute" would be worse than saying so.
-    const p = planShortLength({ platform: 'tiktok', totalDuration: 40, words: words(80, 40), events: [] });
+check('a source shorter than 15 s is reported as undersized', () => {
+    const p = planShortLength({ platform: 'tiktok', totalDuration: 12, words: words(24, 12), events: [] });
     assert.equal(p.floored, true, 'a too-short source was not flagged');
-    assert.ok(p.max <= 40, `max ${p.max} exceeds the source`);
-    assert.ok(p.reasons.some(r => /only 40 s/.test(r)), `no reason given: ${JSON.stringify(p.reasons)}`);
+    assert.ok(p.max <= 12, `max ${p.max} exceeds the source`);
+    assert.ok(p.reasons.some(r => /only 12 s/.test(r)), `no reason given: ${JSON.stringify(p.reasons)}`);
 });
 
 check('nothing ever asks for more than the source contains', () => {
@@ -91,9 +90,9 @@ check('garbage input degrades instead of throwing', () => {
 
 log('\n── 3. Longer when the content earns it ──');
 
-check('a dense podcast with payoffs runs far past the floor', () => {
+check('even a dense podcast stays inside the default 60-second ceiling', () => {
     const p = planShortLength({ platform: 'tiktok', totalDuration: 1200, words: words(4000, 1200), events: reveals(40, 1200), style: 'podcast' });
-    assert.ok(p.target > 120, `dense podcast only reached ${p.target}s`);
+    assert.ok(p.target <= 60, `dense podcast exceeded ${p.target}s`);
 });
 
 check('a sparse reel with nothing marked stays near the floor', () => {
@@ -150,7 +149,7 @@ check('it says why, in words a user can read', () => {
 
 log('\n── 4. The ceiling respects the platform ──');
 
-check('nothing is planned past the platform ceiling', () => {
+check('nothing is planned past the 60-second product ceiling', () => {
     for (const platform of PP.PLATFORM_IDS) {
         const sf = PP.PLATFORM_PROFILES[platform].shortForm;
         assert.ok(sf && sf.min === MIN_SHORT_SECONDS, `${platform} has no short-form floor`);
@@ -187,13 +186,11 @@ check('the Shorts panel no longer calls its own output too long', () => {
 log('\n── 5. Count follows length, not the other way round ──');
 
 check('fewer shorts come back when each one is longer', () => {
-    // Three two-minute shorts need six minutes of source. Promising three
-    // from four used to come back as "2 more could not fit", which reads
-    // like a failure rather than arithmetic.
-    assert.equal(fitShortCount(90, 3), 1, '90 s cannot hold more than one minute-long short');
+    assert.equal(fitShortCount(90, 3, 60), 1, '90 s cannot hold more than one 60-second short');
+    assert.equal(fitShortCount(90, 3, 15), 3, '90 s can hold three 15-second shorts with gaps');
     assert.equal(fitShortCount(200, 3, 60), 3);
     assert.equal(fitShortCount(200, 3, 120), 1, 'a 120 s plan still promised three from 200 s');
-    assert.equal(fitShortCount(1200, 3, 150), 3);
+    assert.equal(fitShortCount(1200, 3, 60), 3);
 });
 
 check('it never returns zero, and never more than asked', () => {
@@ -219,19 +216,21 @@ check('the reasoning reaches the message', () => {
     const src = read('client/src/agent/MediaExecutionEngine.js');
     assert.match(src, /Lengths follow the content/, 'the new lengths are never explained');
     assert.match(src, /only \$\{count\} fit/, 'a reduced count is never explained');
-    assert.match(src, /They are under a minute/, 'an undersized source is never explained');
+    assert.match(src, /They are under 15 seconds/, 'an undersized source is never explained');
 });
 
 check('an explicit "30 second short" still wins', () => {
-    // A minimum the user cannot override is not a default.
+    // A minimum the user cannot override is not a default. The planner passes
+    // the explicit max through to the non-destructive Shorts-panel picker.
     const planner = read('client/src/agent/EditPlanner.js');
     assert.match(planner, /explicit: Boolean\(m\)/, 'the planner does not carry an explicit length down');
+    assert.match(planner, /args: \{ target, max, explicit: Boolean\(m\)/, 'the requested duration is not carried into the short item');
     const engine = read('client/src/agent/MediaExecutionEngine.js');
-    assert.match(engine, /const explicitLen = args\.explicit === true;/, 'extract_short ignores an explicit ask');
-    assert.match(engine, /const floor = explicitLen \? 10 : MIN_SHORT_SECONDS;/, 'the floor is applied even to an explicit ask');
+    assert.match(engine, /Number\(args\.max\) > 0 \? Number\(args\.max\)/, 'extract_short does not forward the requested duration cap');
+    assert.match(engine, /action: 'repurpose_shorts'[\s\S]*?count: 1/, 'extract_short must use the shared single-short picker');
 });
 
-check('the picker still honours whatever range it is handed', () => {
+check('the picker still honours an explicit range when it is handed one', () => {
     // shortLength decides; shortPicker obeys. This is the contract that lets
     // the floor move without touching the scoring.
     const w = words(900, 600).map((x, i) => ({ ...x, word: i % 9 === 8 ? 'end.' : 'word' }));
@@ -242,6 +241,21 @@ check('the picker still honours whatever range it is handed', () => {
     assert.ok(got, 'the picker found nothing in a 600 s transcript');
     const dur = got.end - got.start;
     assert.ok(dur >= 60 && dur <= 120, `picked a ${dur.toFixed(1)}s window outside the 60-120 range`);
+});
+
+check('the picker does not fall back to a mid-sentence word slice', () => {
+    const unpunctuated = words(180, 60).map(w => ({ ...w, word: 'word' }));
+    const picked = PICK.findBestShortWindow(unpunctuated, { target: 20, min: 15, max: 20 });
+    assert.equal(picked, null, 'a long unpunctuated passage must not be cut at an arbitrary word');
+});
+
+check('requests over the 10-short limit preserve the requested number for the explanation', () => {
+    assert.equal(PP.shortCountFromText('make 50 shorts'), 10);
+    assert.equal(PP.requestedShortCountFromText('make 50 shorts'), 50);
+    const planner = read('client/src/agent/EditPlanner.js');
+    assert.match(planner, /requestedCount: requestedRaw/);
+    const engine = read('client/src/agent/MediaExecutionEngine.js');
+    assert.match(engine, /request was for \$\{requestedRaw\}.*supports up to \$\{MAX_SHORT_COUNT\}/);
 });
 
 log(failures === 0 ? '\n✅ short length: all checks passed\n' : `\n❌ ${failures} check(s) failed\n`);

@@ -92,5 +92,21 @@ function covers(cuts, exp, tol = 0.35) {
     assert.equal(R.alignQuote(words, toks, 'Alors focalise', 30), null, 'far from its timestamp → not matched');
     console.log('✓ quote alignment: case/punctuation/accents tolerant, time-bounded');
 
+    // 6. Contrastive alternatives are not repeated takes even when the opening
+    // words repeat exactly. This sentence must survive cleanup.
+    const contrast = R.cleanWords([
+        { word: 'Soit', start: 0, end: 0.25 }, { word: 'je', start: 0.26, end: 0.4 },
+        { word: 'le', start: 0.41, end: 0.52 }, { word: 'veux,', start: 0.53, end: 0.85 },
+        { word: 'soit', start: 0.95, end: 1.2 }, { word: 'je', start: 1.21, end: 1.35 },
+        { word: 'le', start: 1.36, end: 1.47 }, { word: 'veux', start: 1.48, end: 1.7 },
+        { word: 'pas.', start: 1.71, end: 2.0 },
+    ]);
+    const contrastResult = R.groupsToCuts(contrast, [{ summary: 'contrast', keep: 1, attempts: [
+        { start: 0, text: 'Soit je le veux' }, { start: 0.95, text: 'soit je le veux pas' },
+    ] }], 2.1);
+    assert.equal(contrastResult.cuts.length, 0, 'contrastive French alternatives are preserved');
+    assert.match(contrastResult.rejected[0].why, /contrastive alternatives/);
+    console.log('✓ French contrastive alternatives are not classified as retakes');
+
     console.log('\nALL RETAKE-DETECTOR CHECKS PASSED');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -34,7 +34,7 @@ function setTimeline(dur = 300, extra = {}) {
     tm.fromLegacyTracks([{ id: 'track-default-video', type: 'video', name: 'V', clips: [
         { id: 'v1', clipId: 'e1', assetId: 'a', type: 'video', name: 'IMG.MOV', start: 0, duration: dur, offset: 0, speed: 1 }] }]);
     S.setState({ tracks: tm.toLegacyTracks(), duration: dur, currentTime: 0, activeClipId: 'v1', past: [], future: [],
-        uploadedFile: { name: 'IMG.MOV' }, assets: [{ id: 'a', type: 'video', name: 'IMG.MOV', duration: dur }], captions: [], ...extra });
+        uploadedFile: { name: 'IMG.MOV' }, assets: [{ id: 'a', type: 'video', name: 'IMG.MOV', duration: dur }], captions: [{ text: 'hello there', start: 0, end: 1 }], ...extra });
 }
 const plan = async (text) => {
     const intent = await IntentParser.parse(text);
@@ -43,6 +43,66 @@ const plan = async (text) => {
 };
 
 log('styles');
+await check('an explicitly vertical short is created as a sidecar without changing the main ratio', async () => {
+    setTimeline(180);
+    const result = await plan('Fais un short vertical');
+    assert.deepEqual(result.steps.map(step => step.action), ['extract_short'], JSON.stringify(result));
+    assert.match(result.steps[0].reason, /Shorts panel/i);
+    assert.match(result.steps[0].reason, /main edit unchanged/i);
+});
+
+await check('silence removal runs once per unique source and keeps its asset path even for a single source', () => {
+    const clips = [
+        { id: 'a1', assetId: 'asset-a', type: 'video', start: 0, offset: 0, duration: 30, speed: 1, sourceUrl: '/api/proxy/gcs-media/raw/u/a.mov' },
+        { id: 'a2', assetId: 'asset-a', type: 'video', start: 30, offset: 30, duration: 30, speed: 1, sourceUrl: '/api/proxy/gcs-media/raw/u/a.mov?token=2' },
+        { id: 'b1', assetId: 'asset-b', type: 'video', start: 60, offset: 0, duration: 30, speed: 1, sourceUrl: '/api/proxy/gcs-media/raw/u/b.mov' },
+        { id: 'c1', assetId: 'asset-c', type: 'video', start: 90, offset: 0, duration: 30, speed: 1, sourceUrl: '/api/proxy/gcs-media/raw/u/c.mov' },
+        { id: 'd1', assetId: 'asset-d', type: 'video', start: 120, offset: 0, duration: 30, speed: 1, sourceUrl: '/api/proxy/gcs-media/raw/u/d.mov' },
+    ];
+    tm.fromLegacyTracks([{ id: 'track-default-video', type: 'video', clips }]);
+    S.setState({ tracks: tm.toLegacyTracks(), assets: [
+        { id: 'asset-a', type: 'video', name: 'a.mov', gcsPath: 'raw/u/a.mov' },
+        { id: 'asset-b', type: 'video', name: 'b.mov', gcsPath: 'raw/u/b.mov' },
+        { id: 'asset-c', type: 'video', name: 'c.mov', gcsPath: 'raw/u/c.mov' },
+        { id: 'asset-d', type: 'video', name: 'd.mov', gcsPath: 'raw/u/d.mov' },
+    ] });
+    const multi = EditPlanner.planSilenceRemoval('silence-multi', {});
+    assert.equal(multi.steps.length, 4, 'four distinct sources make four detection jobs despite repeated timeline fragments');
+    assert.deepEqual(multi.steps.map(step => step.asset_id), ['asset-a', 'asset-b', 'asset-c', 'asset-d']);
+    assert.equal(multi.steps[0].file_path, 'raw/u/a.mov');
+    tm.fromLegacyTracks([{ id: 'track-default-video', type: 'video', clips: [clips[2]] }]);
+    S.setState({ tracks: tm.toLegacyTracks(), assets: [{ id: 'asset-b', type: 'video', name: 'b.mov', gcsPath: 'raw/u/b.mov' }], uploadedFile: { name: 'stale-last-import.mov' } });
+    const single = EditPlanner.planSilenceRemoval('silence-single', {});
+    assert.equal(single.steps[0].asset_id, 'asset-b');
+    assert.equal(single.steps[0].file_path, 'raw/u/b.mov');
+});
+
+await check('source files re-imported under different asset ids are analyzed once', () => {
+    const clips = [
+        { id: 'same-1', assetId: 'asset-old', type: 'video', start: 0, offset: 0, duration: 30, speed: 1, sourceUrl: '/api/proxy/gcs-media/raw/u/same.mov?token=old' },
+        { id: 'same-2', assetId: 'asset-new', type: 'video', start: 30, offset: 30, duration: 30, speed: 1, sourceUrl: '/api/proxy/gcs-media/raw/u/same.mov?token=new' },
+        { id: 'other', assetId: 'asset-other', type: 'video', start: 60, offset: 0, duration: 20, speed: 1, sourceUrl: '/api/proxy/gcs-media/raw/u/other.mov' },
+    ];
+    tm.fromLegacyTracks([{ id: 'track-default-video', type: 'video', clips }]);
+    S.setState({ tracks: tm.toLegacyTracks(), assets: [
+        { id: 'asset-old', type: 'video', gcsPath: 'raw/u/same.mov' },
+        { id: 'asset-new', type: 'video', gcsPath: 'raw/u/same.mov' },
+        { id: 'asset-other', type: 'video', gcsPath: 'raw/u/other.mov' },
+    ] });
+    const steps = EditPlanner.planSilenceRemoval('dedupe-source', {} ).steps;
+    assert.equal(steps.length, 2);
+    assert.equal(steps[0].file_path, 'raw/u/same.mov');
+    assert.deepEqual(steps[0].asset_ids, ['asset-old', 'asset-new']);
+    assert.equal(steps[0].target_clip_count, 2);
+    assert.equal(steps[1].file_path, 'raw/u/other.mov');
+});
+await check('explicitly named French filler phrases are carried to each detector step', () => {
+    setTimeline(90);
+    const intent = { intent: 'edit', operation: 'remove_filler_words', constraints: {}, originalPrompt: 'Enlève les fillers "en fait" et "du coup" quand ils ne servent à rien' };
+    const result = EditPlanner.createPlan(intent, S.getState(), 'french-fillers');
+    assert.deepEqual(result.steps[0].requested_fillers, ['en fait', 'du coup']);
+});
+
 await check('five styles, each pointing at a real recipe, transition and zoom preset', () => {
     assert.deepEqual(ES.EDITING_STYLE_IDS, ['vlog', 'talking_head', 'interview', 'podcast', 'reel']);
     for (const id of ES.EDITING_STYLE_IDS) {
@@ -98,6 +158,16 @@ await check('generic requests and questions', () => {
     for (const t of ['what is this video about?', 'why did you cut that', 'pourquoi tu as coupé']) assert.ok(ES.isQuestion(t), t);
     assert.ok(!ES.isQuestion('remove silences'));
 });
+await check('a named commercial song gets a rights note and royalty-free option, generic music does not', () => {
+    const named = IntentParser.tryLocalFirst('Add the song Blinding Lights by The Weeknd');
+    assert.equal(named?.operation, 'chat');
+    assert.match(named.message, /copyrighted/i);
+    assert.match(named.message, /royalty-free/i);
+    assert.equal(IntentParser.tryLocalFirst('Add background music'), null);
+    const french = IntentParser.tryLocalFirst('Ajoute la chanson Papaoutai de Stromae');
+    assert.equal(french?.operation, 'chat');
+    assert.match(french.message, /libre de droits/i);
+});
 await check('playbooks: cuts first, captions after them, levelling after cuts', () => {
     const keys = (id, req = 'edit it', facts = { hasTranscript: true }) => ES.buildAutopilotSteps(id, req, facts).map(s => s.key);
     // ROKA directs the creative pass instead of a fixed recipe. Interview and
@@ -145,7 +215,7 @@ await check('interview Auto detects one source despite late asset hydration and 
     ), false, 'already processed footage must not be split again');
 });
 
-await check('speaker cards are centered and only placed on the matching speaker close-up', () => {
+await check('speaker cards require a confirmed name and only appear on that speaker close-up', () => {
     const planned = planInterviewPresentationCards({
         speakerMap: {
             SPEAKER_00: { role: 'interviewer', label: 'Interviewer', words: [{ word: 'hello', start: 5, end: 5.3 }] },
@@ -159,11 +229,28 @@ await check('speaker cards are centered and only placed on the matching speaker 
         ],
         duration: 17,
     });
-    assert.deepEqual(planned.map(card => [card.name, card.role, card.start]), [
-        ['Interviewer', 'Host', 2.9], ['Guest', 'Interview guest', 9.4],
-    ]);
+    assert.deepEqual(planned, [], 'diarization roles and labels must never become on-screen identity text');
+    const confirmed = planInterviewPresentationCards({
+        speakerMap: {
+            SPEAKER_00: { role: 'interviewer', label: 'Interviewer', confirmedName: 'Amina', nameConfirmed: true, identitySource: 'user', words: [{ word: 'hello', start: 5 }] },
+            SPEAKER_01: { role: 'guest', label: 'Guest', name: 'Guest', words: [{ word: 'thanks', start: 12 }] },
+        },
+        videoClips: [
+            { start: 2.9, duration: 2.7, offset: 2.9, speed: 1, virtualCam: { angle: 'speakerA', speaker: 'SPEAKER_00' } },
+            { start: 9.4, duration: 3.2, offset: 12.4, speed: 1, virtualCam: { angle: 'speakerB', speaker: 'SPEAKER_01' } },
+        ],
+        duration: 17,
+    });
+    assert.deepEqual(confirmed.map(card => [card.name, card.role, card.start]), [['Amina', 'Host', 2.9]],
+        'only the user-confirmed name is placed; a name-like label is still not confirmation');
+    const placeholder = planInterviewPresentationCards({
+        speakerMap: { spk: { name: '[Name of the person speaking]', nameConfirmed: true, identitySource: 'user', words: [{ word: 'hello', start: 0 }] } },
+        videoClips: [{ start: 0, duration: 5, virtualCam: { angle: 'close', speaker: 'spk' } }],
+        duration: 5,
+    });
+    assert.deepEqual(placeholder, [], 'bracketed and instructional placeholder text is never rendered');
     const named = planInterviewPresentationCards({
-        speakerMap: { spk: { name: 'Amina', jobTitle: 'Founder', words: [{ word: 'welcome', start: 0 }] } },
+        speakerMap: { spk: { name: 'Amina', confirmedName: 'Amina', nameConfirmed: true, identitySource: 'user', jobTitleConfirmed: true, jobTitle: 'Founder', words: [{ word: 'welcome', start: 0 }] } },
         videoClips: [{ start: 0, duration: 10, offset: 0, speed: 1, virtualCam: { angle: 'close', speaker: 'spk' } }], duration: 10,
     });
     assert.deepEqual([named[0].name, named[0].role], ['Amina', 'Founder']);
@@ -179,10 +266,15 @@ await check('speaker cards are centered and only placed on the matching speaker 
         ],
     } : track);
     S.setState({ tracks: liveTracks });
+    assert.equal(placeInterviewPresentationCards(S).placed, 0, 'unconfirmed diarization labels must not create placeholder cards');
+    assert.match(placeInterviewPresentationCards(S).skipped, /confirm each name/i);
+    assert.equal(S.getState().setSpeakerIdentity('SPEAKER_00', { name: 'Amina', jobTitle: 'Founder' }), true);
     const placed = placeInterviewPresentationCards(S);
-    assert.equal(placed.placed, 2);
+    assert.equal(placed.placed, 1);
     const cards = S.getState().tracks.flatMap(track => track.clips || []).filter(clip => clip.template?.kind === 'lower-third-minimal');
-    assert.equal(cards.length, 2);
+    assert.equal(cards.length, 1);
+    assert.equal(cards[0].template.params.name, 'Amina');
+    assert.equal(cards.some(clip => /^(Interviewer|Guest|Speaker\s+\d+)$/i.test(clip.template.params.name)), false);
     assert.ok(cards.every(clip => clip.template.params.autoInterviewSpeakerId && clip.template.params.name && clip.template.params.role));
     assert.ok(cards.every(clip => clip.x === 40 && clip.duration <= 4.5));
     assert.equal(placeInterviewPresentationCards(S).placed, 0, 'rerunning the recipe must not duplicate auto speaker cards');
@@ -334,11 +426,10 @@ await check('defaults follow the style, explicit requests win', async () => {
     setTimeline();
     S.getState().setEditingStyle('reel');
     let r = await plan('make a short');
-    // R106 — this used to assert 22 s, the Reel style's own target. Shorts
-    // now run a minute at minimum whatever the style or platform says, so a
-    // bare "make a short" is floored. The style still decides everything
-    // else about the cut; it no longer decides that a short is 22 seconds.
-    assert.equal(r.steps[0].args.target, 60, 'a bare "make a short" should be floored at one minute');
+    // Shorts now have a 15-second floor and a 60-second ceiling; with no
+    // explicit length the Reel style's own target (22 s) decides.
+    assert.equal(r.steps[0].args.target, 22, 'a bare "make a short" follows the Reel style target');
+    assert.equal(r.steps[0].args.max, 60, 'and may run up to the 60-second ceiling');
     assert.equal(r.steps[0].args.explicit, false, 'nothing explicit was asked for');
     r = await plan('make a 30 second short');
     assert.equal(r.steps[0].args.target, 30, 'an explicit length must win over the floor');
@@ -370,23 +461,29 @@ await check('LLM context carries the style', () => {
 });
 
 log('auto mode');
+// Auto reports "no measurable change" when a step leaves the timeline as it
+// found it, so runners that stand in for a real edit must change something.
+const mutate = () => S.getState().addTemplateClip('counter', {}, { start: 2, select: false });
 await check('runs the playbook in order as ONE undo step and reports skips', async () => {
     setTimeline(150, { captions: words });
     S.getState().setEditingStyle('talking_head');
     const prompts = [];
+    const gradeDirections = [];
     const before = S.getState().past.length;
     const r = await runAutopilot('edit it', { run: async (p) => {
         prompts.push(p);
         if (p === 'Clean up the video') { S.getState().cutTimelineRanges([[140, 150]]); return { success: true, jobId: 'j1' }; }
         S.getState().addTemplateClip('counter', {}, { start: 2, select: false });
         return { success: true, jobId: 'j2' };
-    } });
-    assert.equal(prompts.length, 5);
+    }, reviewAndApplyColorGrade: async options => { gradeDirections.push(options.direction); return { success: true, changed: 1, reviewed: 2 }; } });
+    assert.equal(prompts.length, 4);
     assert.deepEqual([prompts[0], prompts[1], prompts[3]], ['Clean up the video', 'Add captions', 'Animate automatically']);
-    assert.match(prompts[4], /^Apply a restrained, consistent color grade to every ungraded video clip/);
+    assert.equal(gradeDirections.length, 1, 'Auto invokes the visual footage-review grader');
+    assert.match(gradeDirections[0], /^Apply a restrained, consistent color grade to every ungraded video clip/);
+    assert.match(gradeDirections[0], /User direction: edit it/);
     assert.match(prompts[2], /^Storyboard the whole video\. ROKA Auto creative direction/);
     assert.equal(r.success, true); assert.equal(r.operation, 'auto_edit');
-    assert.match(r.message, /Talking head/); assert.match(r.message, /ROKA creative direction/);
+    assert.match(r.message, /Talking head/); assert.ok(r.details.done.includes('ROKA creative direction'));
     assert.equal(S.getState().past.length, before + 1);
     assert.equal(S.getState()._historyGroupDepth, 0);
 });
@@ -394,9 +491,11 @@ await check('Reel Auto delegates captions and creative styling to one Pro Finish
     setTimeline(40, { captions: words });
     S.getState().setEditingStyle('reel');
     const prompts = [];
-    const r = await runAutopilot('edit it', { run: async prompt => { prompts.push(prompt); return { success: true }; } });
-    assert.equal(prompts.length, 5);
-    assert.match(prompts[4], /^Apply a restrained, consistent color grade/);
+    const gradeDirections = [];
+    const r = await runAutopilot('edit it', { run: async prompt => { prompts.push(prompt); mutate(); return { success: true }; },
+        reviewAndApplyColorGrade: async options => { gradeDirections.push(options.direction); return { success: true, changed: 1, reviewed: 2 }; } });
+    assert.equal(prompts.length, 4);
+    assert.match(gradeDirections[0], /^Apply a restrained, consistent color grade/);
     assert.deepEqual(prompts.slice(0, 3), [
         'Extract a short of the strongest moment',
         'Set the aspect ratio to 9:16',
@@ -413,7 +512,7 @@ await check('a weak Pro Finish composition is surfaced as needs-review, not comp
             status: 'needs_review', bodyScenes: 0, targetBodyScenes: 1,
             reasons: ['No transcript-led story scene was saved.'],
         } } }
-        : { success: true } });
+        : (mutate(), { success: true }) });
     const finish = r.details?.report?.steps?.find(step => step.key === 'finish');
     assert.equal(r.details?.report?.status, 'partial');
     assert.equal(finish?.status, 'needs_review');
@@ -427,7 +526,7 @@ await check('reference-guided Reel Auto keeps reference media out of the source 
     S.getState().setEditingStyle('reel');
     const prompts = [];
     const r = await runAutopilot('I want to edit my video just like this reference video\n\nReference media supplied by the user for guidance only (not source footage):\n- reference.mp4 (video, reference asset id: reference-video)', {
-        run: async prompt => { prompts.push(prompt); return { success: true }; },
+        run: async prompt => { prompts.push(prompt); mutate(); return { success: true }; },
     });
     assert.equal(r.success, true);
     assert.ok(prompts.some(prompt => prompt.includes('attached reference only as visual guidance')));
@@ -440,7 +539,7 @@ await check('Auto mode builds from a video in the Media Bin and excludes a brand
     ], captions: [], uploadedFile: null, past: [], future: [] });
     const prompts = [];
     const r = await runAutopilot('edit it\n\nReference media supplied by the user for guidance only (not source footage):\n- brand-logo.png (image, reference asset id: bin-logo)', {
-        run: async prompt => { prompts.push(prompt); return { success: true }; },
+        run: async prompt => { prompts.push(prompt); mutate(); return { success: true }; },
     });
     assert.equal(r.success, true);
     assert.match(prompts[0], /^Build an editable montage from the uploaded video clips only as the first stage of this request\./);
@@ -457,10 +556,10 @@ await check('no style picked: Talking head, said so; clarifications skipped; a t
         if (p === 'Add captions') return { success: false, requiresClarification: true, jobId: 'x' };
         if (p === 'Animate automatically') throw new Error('boom');
         return { success: true };
-    } });
-    assert.equal(prompts.length, 5);
+    }, reviewAndApplyColorGrade: async () => ({ success: true, changed: 0, reviewed: 1 }) });
+    assert.equal(prompts.length, 4);
     assert.match(r.message, /No style picked/);
-    assert.match(r.message, /needs clarification: The edit planner needs more detail/);
+    assert.match(r.message, /I need one more detail before I can finish this step/);
     assert.match(r.message, /boom/);
 });
 await check('stop ends the run after the current step', async () => {
@@ -472,6 +571,19 @@ await check('stop ends the run after the current step', async () => {
 await check('nothing applied → success false', async () => {
     const r = await runAutopilot('go', { styleId: 'vlog', run: async () => ({ success: false, message: 'nope' }) });
     assert.equal(r.success, false);
+});
+await check('French platform language localizes Auto plan labels and completion copy', async () => {
+    localStorage.setItem('vibed_lang', 'fr');
+    setTimeline(150, { captions: words });
+    S.getState().setEditingStyle('talking_head');
+    let plan = [];
+    const r = await runAutopilot('edit it', { onPlan: value => { plan = value; }, run: async () => { mutate(); return { success: true }; },
+        reviewAndApplyColorGrade: async () => ({ success: true, changed: 1, reviewed: 1 }) });
+    assert.ok(plan.some(step => step.label === 'sous-titres'));
+    assert.ok(plan.every(step => step.prompt === step.label), 'progress exposes clean labels, not internal execution prompts');
+    assert.match(r.message, /Montage face caméra terminé/);
+    assert.doesNotMatch(r.message, /Auto edit|color_grade|auto_captions|ROKA creative direction/i);
+    localStorage.setItem('vibed_lang', 'en');
 });
 
 log('round 1 fixes');
@@ -605,7 +717,7 @@ await check('server keeps only a known style id and a capped guidance', () => {
     assert.ok(/EDITING_STYLE_IDS\.includes\(proj\.editingStyle\.id\)/.test(c));
     assert.ok(/\.slice\(0, 300\)/.test(c));
 });
-await check('engine extract_short cuts outside the picked window', () => {
+await check('engine extract_short creates one Shorts-panel item without cutting the timeline', () => {
     const e = read('../client/src/agent/MediaExecutionEngine.js');
     const i = e.indexOf("case 'extract_short'");
     assert.ok(i > 0);
@@ -615,7 +727,10 @@ await check('engine extract_short cuts outside the picked window', () => {
     const end = e.indexOf("\n            case '", i + 10);
     assert.ok(end > i, 'the end of the extract_short case was not found');
     const body = e.slice(i, end);
-    assert.ok(/findBestShortWindow\(words/.test(body) && /cutTimelineRanges\(ranges\)/.test(body));
+    assert.ok(/action: 'repurpose_shorts'/.test(body));
+    assert.ok(/count: 1/.test(body));
+    assert.ok(/mainTimelineChanged: false/.test(body));
+    assert.ok(!/cutTimelineRanges\(/.test(body));
 });
 await check('picker is in the desktop chat box, style syncs to the cloud', () => {
     const rp = read('../client/src/components/Assistant/ReasoningPanel.jsx');

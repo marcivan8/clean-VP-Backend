@@ -94,6 +94,10 @@ export class ValidationService {
             'smart_cleanup', 'remove_repetition', 'auto_captions', 'translate_captions', 'generate_captions', 'generate_transcript',
             'reorder_clips',
             'polish_short', 'repurpose_shorts', 'auto_reel', 'apply_style_recipe', 'resume_failed_job',
+            // S7: extract_short creates a Shorts-panel deliverable and does not
+            // restructure the main timeline. The command executor performs a
+            // before/after timeline-integrity delta check around every step.
+            'extract_short',
             // These change graphic/effect state without changing footage cuts.
             // Existing projects may already contain gaps/overlaps unrelated to
             // the motion action, so validate their own persisted postconditions.
@@ -215,6 +219,18 @@ export class ValidationService {
 
             case 'color_grade':
                 return this.validateColorGrade(plan, state, executionResult);
+
+            case 'visual_color_grade': {
+                const result = (executionResult?.results || []).find(item => item?.action === 'reviewColorGrade');
+                if (!result?.success || !(Number(result.reviewed) > 0) || !(Number(result.changed) >= 0)) {
+                    return { outputs: [], issues: [{ type: ISSUE_TYPES.INTEGRITY_ERROR, message: result?.message || result?.error || 'The footage could not be visually reviewed for color grading.' }], warnings: [] };
+                }
+                return {
+                    outputs: [{ type: 'visual_color_grade', reviewed: Number(result.reviewed), changed: Number(result.changed), verified: true }],
+                    issues: [],
+                    warnings: Number(result.changed) === 0 ? [{ message: result.message || 'The reviewed footage did not need additional color correction.' }] : [],
+                };
+            }
 
             case 'apply_motion_effect_stack':
             case 'storyboard_video':

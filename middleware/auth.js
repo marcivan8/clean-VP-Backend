@@ -90,7 +90,7 @@ const authenticateUser = async (req, res, next) => {
       id: user.id
     };
     
-    console.log(`✅ User authenticated: ${user.id} (${user.email})`);
+    console.log(`✅ User authenticated: ${user.id}`);
     next();
   } catch (error) {
     console.error('Auth middleware error:', error);

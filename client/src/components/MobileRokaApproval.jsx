@@ -7,9 +7,10 @@ import MobileSheet from './MobileSheet';
 import RokaMark from './Assistant/RokaMark.jsx';
 
 /**
- * MobileRokaApproval — on phones, every "wait for the user" moment of the AI
- * pipeline (EventBus APPROVAL_REQUIRED) is answered here, as a bottom sheet,
- * instead of the desktop ApprovalDialog modal:
+ * MobileRokaApproval — on phones, legacy "wait for the user" moments of the AI
+ * pipeline (EventBus APPROVAL_REQUIRED) are answered here, as a bottom sheet,
+ * instead of the desktop ApprovalDialog modal. Structured ROKA edit plans are
+ * shown and answered by one inline chat card in ReasoningPanel:
  *   - kind 'plan_first': edits that remove content (agent/planFirst.js) —
  *     what Roka will do, the current length, Apply / Not now;
  *   - anything else: the pipeline's own description and steps, Apply / Cancel.
@@ -33,10 +34,16 @@ export default function MobileRokaApproval() {
     }, []);
 
     const current = queue[0] || null;
-    if (!current) return null;
+    // ROKA edit plans are answered by the inline card in the chat on every
+    // screen size. Showing a second sheet here would duplicate the plan and
+    // obscure the footage the user is reviewing.
+    if (!current || Array.isArray(current.planSteps)) return null;
 
     const answer = (granted) => {
-        if (granted) EventBus.emit(EVENT_TYPES.APPROVAL_GRANTED, { jobId: current.jobId, approvedAt: Date.now() });
+        if (granted) EventBus.emit(EVENT_TYPES.APPROVAL_GRANTED, {
+            jobId: current.jobId,
+            approvedAt: Date.now(),
+        });
         else EventBus.emit(EVENT_TYPES.APPROVAL_DENIED, { jobId: current.jobId, reason: 'User chose not now', deniedAt: Date.now() });
         // The GRANTED / DENIED listeners above remove it from the queue.
     };

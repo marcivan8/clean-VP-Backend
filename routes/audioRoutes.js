@@ -368,7 +368,7 @@ router.post('/transcribe', ...authAndGate, async (req, res) => {
 // ── Route: filename-based (JSON body, file already on server) ─────────────────
 router.post('/filler/detect', ...authAndGate, async (req, res) => {
     try {
-        const { filename, filePath, language = 'en', transcript } = req.body;
+        const { filename, filePath, language = 'auto', transcript, requested_fillers = [] } = req.body;
 
         if (!filename && !filePath) {
             return res.status(400).json({ error: 'Provide filename or filePath' });
@@ -427,6 +427,7 @@ router.post('/filler/detect', ...authAndGate, async (req, res) => {
             filePath: inputPath,
             userId,
             language,
+            requestedFillers: Array.isArray(requested_fillers) ? requested_fillers : [],
             transcript: Array.isArray(transcript) && transcript.length > 0 ? transcript : null
         }, {
             jobId: uniqueJobId,
@@ -447,7 +448,7 @@ router.post('/filler/detect-upload', authenticateUser, fillerUpload.single('file
     try {
         if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
-        const language = req.body.language || 'en';
+        const language = req.body.language || 'auto';
 
         // Write buffer to a temp file so Whisper can stream it
         const tmpPath = path.join(tempDir, `filler-upload-${Date.now()}${path.extname(req.file.originalname || '.mp4')}`);

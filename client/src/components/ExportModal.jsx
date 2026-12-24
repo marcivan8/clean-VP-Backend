@@ -9,6 +9,7 @@ import { PLATFORMS, RESOLUTIONS, QUALITY_PROFILES } from './exportPresets.js';
 import { useAudioEngine } from '../hooks/useAudioEngine.js';
 import ExportPublish from './ExportPublish.jsx';
 import { exportFilenameStem, resolveExportFilename } from './exportFilename.js';
+import useTimelineStore from '../store/useTimelineStore.js';
 
 // ─── Data ─────────────────────────────────────────────────────────────────────
 
@@ -71,8 +72,9 @@ const Sep = () => (
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exportError, onSaveEditingHabits, initialFormat }) => {
+const ExportModal = ({ isOpen, onClose, onExport, onMakeThumbnail, isExporting, progress: exportProgress, exportResult, exportError, onSaveEditingHabits, initialFormat }) => {
     const { t } = useTranslation('editor');
+    const projectName = useTimelineStore(state => state.projectName);
     const [activeTab, setActiveTab] = useState('video');
     const [settings, setSettings]   = useState({ platform: null, resolution: '1080p', fps: 30, format: initialFormat || 'mp4', quality: 'high', engine: 'ffmpeg' });
     const [step, setStep]           = useState('configure');
@@ -116,22 +118,21 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
     }, [exportAudio, audioFormat, audioBitrate, audioNormalize, audioTrimStart, audioTrimEnd]);
 
     useEffect(() => {
-        if (isExporting) {
-            setStep('exporting');
-            let p = 0;
-            const t = setInterval(() => { p = Math.min(p + Math.random() * 6, 88); setProgress(Math.round(p)); }, 500);
-            return () => clearInterval(t);
+        if (isExporting) setStep('exporting');
+        if (Number.isFinite(Number(exportProgress))) {
+            setProgress(Math.max(0, Math.min(100, Math.round(Number(exportProgress)))));
         }
-    }, [isExporting]);
+    }, [isExporting, exportProgress]);
 
     useEffect(() => {
         if (exportResult) {
             setStep('done');
             setProgress(100);
             setHabitSaveState('idle');
-            setExportName(exportFilenameStem(exportResult.filename));
+            const projectStem = projectName && projectName !== 'Untitled Project' ? exportFilenameStem(projectName) : '';
+            setExportName(projectStem || exportFilenameStem(exportResult.filename));
         }
-    }, [exportResult]);
+    }, [exportResult, projectName]);
     useEffect(() => { if (exportError)  { setStep('error'); } }, [exportError]);
 
     if (!isOpen) return null;
@@ -305,6 +306,9 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                                     </div>
                                 </div>
 
+                                <details style={{ border: '0.5px solid var(--line)', borderRadius: 'var(--r-md)', background: 'var(--glass)', padding: '10px 12px' }}>
+                                    <summary style={{ cursor: 'pointer', color: 'var(--fg-2)', fontSize: 12, fontWeight: 600, listStyle: 'none' }}>{t('exportModal.advancedSettings', 'Advanced settings')}</summary>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 18, paddingTop: 16 }}>
                                 {/* Resolution — only when no platform preset */}
                                 {!settings.platform && (
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -448,11 +452,15 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                                     </div>
                                 </div>
 
+                                    </div>
+                                </details>
+
                                 {/* CTA */}
                                 <button
                                     onClick={() => { setProgress(0); onExport(settings); }}
+                                    disabled={isExporting}
                                     className="vl-action-primary"
-                                    style={{ width: '100%', minHeight: 48, padding: '0 16px', fontSize: 13, gap: 8, marginTop: 4 }}
+                                    style={{ position: 'sticky', bottom: -24, zIndex: 2, width: 'calc(100% + 48px)', margin: '4px -24px -24px', minHeight: 54, padding: '0 16px', fontSize: 13, gap: 8, boxShadow: '0 -10px 24px rgba(0,0,0,.2)' }}
                                 >
                                     <Download size={14} />
                                     {['transparent-png-sequence', 'transparent-mov', 'transparent-webm'].includes(settings.format) ? 'Export graphics' : selectedPlatform ? t('exportModal.exportFor', { platform: selectedPlatform.label }) : t('exportModal.exportVideo')}
@@ -701,6 +709,7 @@ const ExportModal = ({ isOpen, onClose, onExport, isExporting, exportResult, exp
                                         <Download size={14} /> {t('exportModal.downloadBtn')}
                                     </button>
                                     <ExportPublish result={exportResult} />
+                                    {onMakeThumbnail && <button type="button" onClick={onMakeThumbnail} className="vl-action-secondary" style={{ width: '100%', minHeight: 42, padding: '0 12px', fontSize: 13 }}>{t('exportModal.makeThumbnail', 'Make a thumbnail')}</button>}
                                 </div>
                             </div>
                         )}

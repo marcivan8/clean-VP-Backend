@@ -179,6 +179,9 @@ const EXPECTED_DEAD = [
     'hooks/useClarificationDialog.js',
     'agent/AgentOrchestrator.js',
     'agent/AudioDirector.js',
+    // Tested helper (scripts/test_report_regressions.mjs) not yet called by the
+    // silence cleanup, which uses speechCutGuard.js. Wire it or delete it.
+    'agent/speechPreservation.js',
     'agent/CreativeDirector.js',
     'agent/DirectorIntelligence.js',
     'agent/ErrorRecoveryAgent.js',

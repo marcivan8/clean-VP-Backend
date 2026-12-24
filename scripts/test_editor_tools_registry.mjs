@@ -213,6 +213,31 @@ log('\n3 · Atomic Multi-Step Execution & Rollback Transactions');
 
 const { default: useTimelineStore } = await import('../client/src/store/useTimelineStore.js');
 const { default: MediaExecutionEngine } = await import('../client/src/agent/MediaExecutionEngine.js');
+const { TimelineActions } = await import('../client/src/timeline/TimelineStateManager.js');
+
+await test('TimelineStateManager commitTransaction records queued dispatches as one undo step', () => {
+    const manager = useTimelineStore.getState().manager;
+    manager.fromLegacyTracks([]);
+    const before = manager.getState();
+    const historyBefore = manager.history.past.length;
+
+    manager.beginTransaction();
+    manager.dispatch(TimelineActions.addLayer({ id: 'tx-layer-a', name: 'A', type: 'video' }));
+    manager.dispatch(TimelineActions.addLayer({ id: 'tx-layer-b', name: 'B', type: 'video' }));
+    manager.commitTransaction('ROKA grouped edit');
+
+    assert.equal(manager.history.past.length, historyBefore + 1, 'queued transaction writes create one history entry');
+    assert.equal(Object.keys(manager.getState().entities.layers).length, 2, 'queued writes are applied before history commit');
+    manager.undo();
+    assert.equal(Object.keys(manager.getState().entities.layers).length, Object.keys(before.entities.layers).length,
+        'single undo restores the state from before the transaction');
+
+    const historyAfterUndo = manager.history.past.length;
+    manager.beginTransaction();
+    manager.dispatch(TimelineActions.updateLayer('missing-layer', { name: 'No-op' }));
+    manager.commitTransaction('no-op');
+    assert.equal(manager.history.past.length, historyAfterUndo, 'a transaction with no state change creates no undo entry');
+});
 
 await test('beginHistoryGroup, endHistoryGroup, and cancelHistoryGroup provide atomic transactions', () => {
     useTimelineStore.setState({ tracks: [], past: [], future: [] });

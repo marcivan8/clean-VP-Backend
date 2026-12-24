@@ -26,6 +26,7 @@ import useAIStore from '../store/useAIStore.js';
 import { extractCaptionTargetLanguage } from './captionTargetLanguage.js';
 import { getReferenceStyleProfile } from './referenceStyleService.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
+import { isNewTaskWhileClarifying } from './clarificationRouting.js';
 
 /**
  * R91: zoom preset named in the request, or nothing, so the planner falls back
@@ -35,6 +36,28 @@ import { isReferenceAsset } from '../utils/assetRoles.js';
 function zoomStyleParams(lower) {
     const style = zoomStyleFromText(lower);
     return style ? { style } : {};
+}
+
+function parseCaptionTrackFormat(prompt) {
+    const text = String(prompt || '');
+    if (!/\b(?:captions?|subtitles?|sous[- ]?titres?)\b/i.test(text)
+        || /\b(?:remove|delete|clear|supprime|retire|enl[eè]ve|efface)\b/i.test(text)) return null;
+    const colors = {
+        yellow: '#FFE500', jaune: '#FFE500', white: '#FFFFFF', blanc: '#FFFFFF',
+        black: '#111111', noir: '#111111', red: '#EF4444', rouge: '#EF4444',
+        orange: '#F97316', green: '#22C55E', vert: '#22C55E', blue: '#3B82F6', bleu: '#3B82F6',
+        cyan: '#06B6D4', teal: '#14B8A6', pink: '#EC4899', rose: '#EC4899',
+        purple: '#A855F7', violet: '#8B5CF6',
+    };
+    const result = {};
+    const hex = text.match(/#[\da-f]{3}(?:[\da-f])?(?:[\da-f]{2}(?:[\da-f]{2})?)?/i)?.[0];
+    const namedColor = Object.entries(colors).find(([name]) => new RegExp(`\\b${name}\\b`, 'i').test(text));
+    if (hex) result.color = hex.toUpperCase();
+    else if (namedColor) result.color = namedColor[1];
+    if (/\b(?:top|upper|haut|dessus)\b/i.test(text)) result.position = 'top';
+    else if (/\b(?:bottom|lower|bas|dessous)\b/i.test(text)) result.position = 'bottom';
+    else if (/\b(?:center|centre|middle|milieu)\b/i.test(text)) result.position = 'center';
+    return Object.keys(result).length ? result : null;
 }
 
 export { INTENT_TYPES, OPERATIONS };
@@ -386,6 +409,9 @@ const NLP_MAP = {
         'remove the speaker', 'cut the speaker', 'remove speaker',
         'remove everything the interviewer says', 'cut everything the interviewer says',
         'remove everything the host says', 'remove everything the guest says',
+        'keep only the guest answers', 'keep only guest answers', 'keep only the guests answers',
+        'keep the guest answers', 'keep only answers from the guest', 'keep only guest answers',
+        'remove the questions but keep the answers', 'cut the questions but keep the answers',
         'delete all interviewer', 'delete all guest', 'delete all host',
         // French
         'supprimer l\'intervieweur', 'supprimer l\'animateur', 'supprimer l\'invité',
@@ -508,10 +534,68 @@ export class IntentParser {
         }
 
         let prompt = userPrompt.trim();
-        const followUpAction = this._resolveRecentAssistantFollowUp(prompt);
+        const followUpAction = isNewTaskWhileClarifying(prompt) ? null : this._resolveRecentAssistantFollowUp(prompt);
         if (followUpAction && followUpAction.toLowerCase() !== prompt.toLowerCase()) {
             console.log('[IntentParser] Resolved confirmation from ROKA conversation:', followUpAction);
             prompt = followUpAction;
+        }
+        // Contradictory silence instructions are not a safe edit target. In
+        // particular, "cut all silences but keep the pauses" must not fall
+        // through to the silence remover just because its first clause wins.
+        if (/(?:remove|cut|delete|trim|supprime|coupe|retire|enl[eè]ve).{0,35}\b(?:silences?|dead air|pauses?)\b.{0,50}\b(?:but|while|except|keep|preserve|mais|garde|conserve)\b.{0,35}\b(?:silences?|dead air|pauses?)\b/i.test(prompt)) {
+            return {
+                needs_clarification: true,
+                confidence: 'LOW',
+                reason: 'The request both removes and keeps pauses, so I need one detail before editing.',
+                questions: [{
+                    question: 'Which pauses should I remove: only long silent gaps, or every pause?',
+                    parameter: 'pause_policy',
+                    type: 'option',
+                    options: [
+                        { label: 'Only long silent gaps', value: 'long_silences' },
+                        { label: 'Every pause', value: 'all_pauses' },
+                    ],
+                }],
+                originalPrompt: prompt,
+            };
+        }
+        const identityText = prompt.toLowerCase();
+        const confirmedRoleName = role => {
+            const label = role === 'interviewer' ? 'interviewer|host' : 'guest';
+            const match = identityText.match(new RegExp(`\\b(?:${label})\\s*(?:is|=|:|named)\\s*([^,;\\n]+)`, 'i'));
+            return match?.[1]?.trim().split(/\s+and\s+(?=(?:the\s+)?(?:guest|interviewer|host)\b)/i)[0].trim() || null;
+        };
+        const confirmedInterviewer = confirmedRoleName('interviewer');
+        const confirmedGuest = confirmedRoleName('guest');
+        if (confirmedInterviewer && confirmedGuest) {
+            return this.validateAndNormalize({
+                intent: 'edit', operation: 'set_speaker_identity', targets: [],
+                constraints: { identities: { interviewer: confirmedInterviewer, guest: confirmedGuest } },
+                confidence: 'HIGH', missingParameters: [], originalPrompt: prompt,
+            }, prompt);
+        }
+        // An explicitly stated time range is a concrete timeline cut, including
+        // French "coupe de 0:10 à 0:20". Route it before generic chat/API
+        // classification so it cannot be mistaken for an underspecified ask.
+        if (/^(?:please\s+)?(?:cut|remove|delete|trim|coupe|couper|enleve|enlève|retire|supprime)\b/i.test(prompt)) {
+            const range = this.extractTimeRange(prompt);
+            if (range && range.end > range.start) {
+                return this.validateAndNormalize({
+                    intent: INTENT_TYPES.CUT, operation: OPERATIONS.CUT_SEGMENT,
+                    targets: [], constraints: range, confidence: 'HIGH',
+                    missingParameters: [], originalPrompt: prompt,
+                }, prompt);
+            }
+        }
+        // A caption color/position request is a whole-track operation. Parse
+        // it before the general model router, which otherwise tends to bind
+        // the request to whichever caption happens to be selected.
+        const captionFormat = parseCaptionTrackFormat(prompt);
+        if (captionFormat) {
+            return this.validateAndNormalize({
+                intent: 'edit', operation: 'format_caption_track', targets: [],
+                constraints: captionFormat, confidence: 'HIGH', missingParameters: [], originalPrompt: prompt,
+            }, prompt);
         }
         let structuredContext = ContextGenerator.getStructuredContext();
         const autoMontageStage = /^Build an editable montage from the uploaded (?:video clips only|video and image assets) as the first stage of this request\./i.test(prompt);
@@ -653,6 +737,9 @@ export class IntentParser {
         const isSelectedCaption = selected && (Array.isArray(selected.words) || selected.style === 'subtitle' || String(selected.clipId || selected.id || '').startsWith('caption-'));
         const translationRequest = translationTarget
             && /\b(?:translate|translation|translated|traduire|traduis|traduction|traduit)\b/i.test(lowerPrompt)
+            // Let the compound parser preserve a second action such as
+            // "add captions and translate them into Arabic".
+            && !/\b(?:and|then|also|et puis|et aussi|et)\s+(?:translate|traduire|traduis|tradisez)\b/i.test(lowerPrompt)
             && (/\b(?:captions?|subtitles?|sous[- ]?titres?)\b/i.test(lowerPrompt)
                 || /\b(?:this|that|selected|current)\s+(?:caption|subtitle)\b/i.test(lowerPrompt)
                 || /\b(?:ce|cette|ces)\s+(?:sous[- ]?titre|caption)\b/i.test(lowerPrompt)
@@ -674,8 +761,11 @@ export class IntentParser {
         const assetNameSearch = this.tryUploadedAssetSearch(prompt);
         if (assetNameSearch) return this.validateAndNormalize(assetNameSearch, prompt);
 
+        // A visual noun (guest, face) inside an edit instruction must not
+        // steal a registered operation such as fullscreen or face blur.
+        const visualCommand = resolveCommand(prompt);
         const visualTargetSearch = this.tryVisualTargetSearch(prompt);
-        if (visualTargetSearch) return this.validateAndNormalize(visualTargetSearch, prompt);
+        if (visualTargetSearch && !visualCommand?.match) return this.validateAndNormalize(visualTargetSearch, prompt);
 
         // Preserve separately stated actions instead of ranking the whole
         // sentence and silently discarding every command after the winner.
@@ -885,6 +975,10 @@ export class IntentParser {
                 confidence: 'HIGH', originalPrompt: prompt,
             };
         }
+        // A prompt that IS one registered cleanup phrase ("clean and polish")
+        // is a single command, even though it contains a conjunction.
+        const wholePhrase = lowerPrompt.replace(/[\s.!?]+$/g, '');
+        if ((NLP_MAP.cleanEdit || []).includes(wholePhrase)) return null;
         const firstClause = cleanPrompt.split(/[.!?\n]/, 1)[0].trim();
         const leadingCommand = firstClause ? resolveCommand(firstClause).match : null;
         // These commands intentionally bundle several visual/audio actions.
@@ -894,31 +988,35 @@ export class IntentParser {
         // the first clause as contextual-b-roll-only and discard number pops.
         if (leadingCommand?.macro || ['polish_short', 'apply_style_recipe', 'storyboard_video', 'sync_cutaways', 'repurpose_shorts', 'animate_automatically', 'add_motion_component'].includes(leadingCommand?.id)) return null;
         const clauses = cleanPrompt
-            .split(/\s+(?:and then|then|and also|also|and|plus|et puis|et aussi|et)\s+|\s*;\s*/i)
+            .split(/\s+(?:and then|then|and also|also|and|plus|et puis|et aussi|et)\s+|\s*;\s*|,\s*(?=(?:please\s+)?(?:add|remove|delete|cut|trim|translate|denoise|normalize|normalise|enhance|make|set|export|ajoute|supprime|coupe|traduis|nettoie)\b)/i)
             .map(part => part.trim().replace(/^[,.;\s]+|[,.;\s]+$/g, ''))
             .filter(Boolean);
         if (clauses.length < 2 || clauses.length > 6) return null;
 
         const commands = [];
+        const requestCoverage = [];
+        const ambiguousClauses = [];
         let unresolvedClause = false;
         for (const clause of clauses) {
-            const resolved = resolveCommand(clause);
+            let resolved = resolveCommand(clause);
+            // In a compound request, "translate them into Arabic" refers to
+            // captions created or named earlier. Preserve that action and its
+            // language even though the short clause omits the noun "captions".
+            const translatedLanguage = extractCaptionTargetLanguage(clause);
+            if ((!resolved?.match || resolved.match.unimplemented) && translatedLanguage
+                && /\b(?:translate|translated|traduire|traduis|traduisez)\b/i.test(clause)
+                && /\b(?:them|these|those|it|les|ceux|celles|ça|cela)\b/i.test(clause)) {
+                resolved = { match: COMMAND_BY_ID.translate_captions, ambiguous: false, alternatives: [], confidence: 'high' };
+            }
             if (resolved?.ambiguous) {
                 const options = [resolved.match, ...resolved.alternatives].slice(0, 3);
-                return {
-                    needs_clarification: true,
-                    confidence: 'LOW',
-                    reason: `I found more than one possible action in "${clause}".`,
-                    questions: [{
-                        question: `Which action did you mean for "${clause}"? ${options.map(option => option.label).join(' or ')}`,
-                        parameter: 'command',
-                        type: 'text',
-                    }],
-                    originalPrompt: prompt,
-                };
+                requestCoverage.push({ text: clause, status: 'ambiguous', candidates: options.map(option => option.id) });
+                ambiguousClauses.push({ text: clause, labels: options.map(option => option.label) });
+                continue;
             }
             if (!resolved?.match || resolved.match.unimplemented) {
                 unresolvedClause = true;
+                requestCoverage.push({ text: clause, status: 'not_understood', reason: 'No supported command matched this action.' });
                 continue;
             }
             const command = resolved.match;
@@ -927,21 +1025,55 @@ export class IntentParser {
             // requests can target different moments or carry different params.
             // A later planner may merge safe duplicates, but parsing must not
             // silently erase an explicit clause.
+            const constraints = extractParams(command, clause);
+            if (command.id === 'translate_captions' && translatedLanguage) constraints.targetLanguage = translatedLanguage;
             commands.push({
                 operation,
-                constraints: extractParams(command, clause),
+                constraints,
                 prompt: clause,
                 confidence: resolved.confidence,
                 macro: command.macro ? expandMacro(command.id) : null,
                 destructive: !!command.destructive,
             });
+            requestCoverage.push({ text: clause, status: 'understood', operation });
         }
-        if (commands.length < 2 || unresolvedClause) return { _deferToAI: true };
+        if (ambiguousClauses.length) {
+            return {
+                needs_clarification: true,
+                confidence: 'LOW',
+                reason: `I found more than one possible action in ${ambiguousClauses.map(item => `"${item.text}"`).join('; ')}.`,
+                requestCoverage,
+                questions: ambiguousClauses.map((item, index) => ({
+                    question: `Which action did you mean for "${item.text}"? ${item.labels.join(' or ')}`,
+                    parameter: `command_${index + 1}`,
+                    type: 'text',
+                })),
+                originalPrompt: prompt,
+            };
+        }
+        if (commands.length < 2 && !unresolvedClause) return { _deferToAI: true };
+        if (unresolvedClause) {
+            const understood = requestCoverage.filter(item => item.status === 'understood').map(item => item.text);
+            const notUnderstood = requestCoverage.filter(item => item.status !== 'understood').map(item => item.text);
+            return {
+                needs_clarification: true,
+                confidence: 'LOW',
+                reason: `I understood ${understood.length ? understood.join('; ') : 'none of the requested actions'}, but could not map ${notUnderstood.join('; ')} to a supported edit.`,
+                requestCoverage,
+                questions: [{
+                    question: `I can identify: ${understood.join('; ') || 'no supported action'}. What should I do about: ${notUnderstood.join('; ')}?`,
+                    parameter: 'unsupported_actions',
+                    type: 'text',
+                }],
+                originalPrompt: prompt,
+            };
+        }
 
         return {
             intent: 'edit',
             operation: 'multi_command',
             commands,
+            requestCoverage,
             targets: [],
             constraints: {},
             confidence: 'HIGH',
@@ -1056,6 +1188,23 @@ export class IntentParser {
         const lower = prompt.toLowerCase().trim();
         const matches = (category) =>
             NLP_MAP[category]?.some(phrase => lower === phrase || lower.startsWith(phrase + ' ') || lower.endsWith(' ' + phrase) || lower.includes(' ' + phrase + ' ')) ?? false;
+
+        // Named commercial songs may need rights for the intended platform.
+        // Route this as guidance before edit parsing so ROKA never silently
+        // substitutes or implies that a copyrighted recording is cleared.
+        const asksForNamedSong = /\b(?:add|use|play|put|set|ajoute|mets|utilise|joue)\b/i.test(prompt)
+            && (/\bby\s+[\p{L}]/iu.test(prompt)
+                || /["“”'][^"“”']{2,}["“”']/u.test(prompt)
+                || /\b(?:song|track|chanson|titre)\s+(?:called\s+|named\s+)?[\p{L}\d][\p{L}\d'’ -]{2,}/iu.test(prompt));
+        if (asksForNamedSong) {
+            const french = /\b(?:ajoute|mets|utilise|joue|chanson|musique|titre)\b/i.test(prompt);
+            return {
+                intent: 'chat', operation: 'chat', confidence: 'HIGH', missingParameters: [],
+                message: french
+                    ? 'Cette chanson peut être protégée et son usage dépend des droits et des règles de la plateforme. Je peux chercher une piste libre de droits parmi vos assets audio, ou utiliser un fichier que vous avez le droit d’utiliser. Quelle ambiance souhaitez-vous garder ?'
+                    : 'That song may be copyrighted, and using it depends on your rights and the platform’s music rules. I can look for a royalty-free track in your audio assets, or use a file you have rights to. What mood should the replacement have?',
+            };
+        }
 
         // ── Conversational questions — catch BEFORE the API so they never spin up
         // the edit pipeline. The API frequently misclassifies "what is the video about"
@@ -1199,6 +1348,20 @@ export class IntentParser {
         const hasSplitSpeakersToken = matches('splitSpeakers') || /\b(split\s+speakers?|separate\s+speakers?|diarize)\b/.test(lower);
         const hasMulticamSignal = !negatesCameraEdit(lower) && (matches('virtualMulticam') || /\b(add\s+(virtual\s+)?multi[\s-]?cam(era)?|add\s+multicam)\b/.test(lower));
 
+        // Explicit layouts for two people in one recorded shot. These remain
+        // separate from camera switching: a split/PiP is a composition choice,
+        // while multicam chooses whose full-frame close-up is active.
+        if (/\b(split\s+(?:screen\s+)?(?:the\s+)?(?:two\s+)?(?:interview\s+)?speakers?|(?:interview\s+)?speakers?\s+split\s+screen|show\s+both\s+interview\s+speakers\s+split)\b/.test(lower)) {
+            return { intent: 'edit', operation: 'interview_layout', parameters: { layout: 'split' }, confidence: 'HIGH', missingParameters: [] };
+        }
+        if (/\b(?:guest|speaker)\s+(?:in\s+)?(?:picture\s+in\s+picture|pip|a\s+small\s+window|a\s+corner)\b/.test(lower)
+            || /\b(?:keep|put|show)\s+the\s+guest\s+in\s+(?:a\s+)?(?:small\s+window|corner)\b/.test(lower)) {
+            return { intent: 'edit', operation: 'interview_layout', parameters: { layout: 'pip' }, confidence: 'HIGH', missingParameters: [] };
+        }
+        if (/\b(?:show\s+each\s+speaker\s+full\s+screen|full\s+screen\s+speaker\s+framing|show\s+the\s+interview\s+speaker\s+full\s+screen)\b/.test(lower)) {
+            return { intent: 'edit', operation: 'interview_layout', parameters: { layout: 'fullscreen' }, confidence: 'HIGH', missingParameters: [] };
+        }
+
         if (hasSplitSpeakersToken && hasMulticamSignal) {
             return {
                 intent: 'edit',
@@ -1317,19 +1480,42 @@ export class IntentParser {
         // ── Remove speaker — "remove the interviewer / guest / host" ─────────
         // Deterministic: caught before API to prevent mis-routing. Role is resolved
         // from speakerMap at execution time (interviewer → SPEAKER_00 or SPEAKER_01).
-        if (matches('removeSpeaker')) {
+        const keepGuestOnly = /\bkeep\s+(?:only\s+)?(?:the\s+)?guest(?:'s)?\s+answers?\b/i.test(lower)
+            || /\bkeep\s+only\s+answers?\s+from\s+the\s+guest\b/i.test(lower)
+            || /\b(?:remove|cut)\s+the\s+questions?\s+but\s+keep\s+the\s+answers?\b/i.test(lower);
+        if (keepGuestOnly || matches('removeSpeaker')) {
             const roleMatch = lower.match(/\b(interview(?:er|ee)?|host|guest|speaker\s*\d*)\b/i);
             const rawRole   = (roleMatch?.[1] || '').toLowerCase();
-            const role      = rawRole.startsWith('interview') ? 'interviewer'
+            const role      = keepGuestOnly ? 'interviewer'
+                            : rawRole.startsWith('interview') ? 'interviewer'
                             : rawRole === 'host'              ? 'interviewer'
                             : rawRole === 'guest'             ? 'guest'
                             : null;
             return {
                 intent: 'edit',
                 operation: 'remove_speaker',
-                parameters: { role: role || 'unknown' },
+                parameters: { role: role || 'unknown', ...(keepGuestOnly ? { keepRoleOnly: 'guest', requireRoleMatch: true } : {}) },
                 confidence: 'HIGH',
                 missingParameters: role ? [] : ['role'],
+            };
+        }
+
+        // Confirm interview names once, then retain them against the stable
+        // project role so all source clips and generated cards use the same name.
+        const roleNameMatch = (role) => {
+            const escaped = role === 'interviewer' ? 'interviewer|host' : 'guest';
+            const match = lower.match(new RegExp(`\\b(?:${escaped})\\s*(?:is|=|:|named)\\s*([^,;\\n]+)`, 'iu'));
+            return match?.[1]?.trim().split(/\s+and\s+(?=(?:the\s+)?(?:guest|interviewer|host)\b)/i)[0].trim() || null;
+        };
+        const interviewerName = roleNameMatch('interviewer');
+        const guestName = roleNameMatch('guest');
+        if (interviewerName && guestName) {
+            return {
+                intent: 'edit',
+                operation: 'set_speaker_identity',
+                parameters: { identities: { interviewer: interviewerName, guest: guestName } },
+                confidence: 'HIGH',
+                missingParameters: [],
             };
         }
 
@@ -1525,7 +1711,7 @@ export class IntentParser {
 
         // Repurpose long video into shorts / social clips (Shorts tab — main edit untouched)
         // Plural only: "make it short" / "create a short intro" are trims, and
-        // "make a short" / "make a reel" are extract_short (one short in place).
+        // "make a short" / "make a reel" create one sidecar short in the Shorts tab.
         const isShortsRepurpose = (/\b(repurpos\w*|recycle\w*|decoupe)\b/i.test(lower)
             && /\b(shorts?|reels?|tiktok|socials?)\b/i.test(lower))
             || /\b(make|create|generate|turn (?:it |this )?into|cut (?:it |this )?into|fais des?)\s+(?:\d+\s+|some\s+|a few\s+|several\s+|three\s+|two\s+)?(?:shorts|reels|short videos|short clips|clips for (?:tiktok|socials?))\b/i.test(lower);
@@ -2080,7 +2266,7 @@ export class IntentParser {
             }
         }
 
-        if (/out|remove|delete/.test(prompt)) {
+        if (/out|remove|delete|cut|coupe|couper|enleve|enlève|retire|supprime/.test(prompt)) {
             const range = this.extractTimeRange(prompt);
             if (range) {
                 return this.createIntent(INTENT_TYPES.CUT, OPERATIONS.CUT_SEGMENT, {
@@ -2257,7 +2443,7 @@ export class IntentParser {
     }
 
     static extractTimeRange(prompt) {
-        const rangeMatch = prompt.match(/(?:from\s+)?(\d{1,2}:\d{2})\s+(?:to|until|-)\s+(\d{1,2}:\d{2})/);
+        const rangeMatch = prompt.match(/(?:from|de)?\s*(\d{1,2}:\d{2})\s*(?:to|until|a|à|-)\s*(\d{1,2}:\d{2})/i);
         if (rangeMatch) {
             return {
                 start: this.parseTimeString(rangeMatch[1]),

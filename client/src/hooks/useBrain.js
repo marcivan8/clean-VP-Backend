@@ -30,6 +30,7 @@ import { authFetch } from '../utils/authFetch';
 import useAIStore from '../store/useAIStore.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { uiLanguage } from '../utils/uiLanguage.js';
+import { buildTimecodedTranscript, getProjectTimelineWords, sampleTranscriptAcrossTimeline } from '../brain/projectTranscript.js';
 
 const fetchAssetAnalysisStatuses = fetchProjectAssetAnalysisStatuses;
 
@@ -61,17 +62,30 @@ function buildProjectState() {
     // uses for the client-side agent after "split speakers") so the Brain and the
     // in-editor agent reason over the same transcript instead of two different
     // views of the project. Fall back to the raw ASR transcript otherwise.
+    const timelineWords = getProjectTimelineWords(state);
+    const timelineAssetIds = new Set(tracks
+        .filter(track => track.type === 'video')
+        .flatMap(track => track.clips || [])
+        .map(clip => clip.assetId)
+        .filter(Boolean));
     const diarizedWords = Object.entries(speakerMap)
         .flatMap(([spkId, s]) => (s.words || []).map(w => ({ ...w, speaker: s.label || spkId })))
         .sort((a, b) => (a.start || 0) - (b.start || 0));
 
-    const captions = diarizedWords.length > 0
-        ? diarizedWords
-        : rawCaptions.map(c => ({
+    // The source transcript is mapped per asset and clip first. A global
+    // speakerMap/raw captions list can describe only the last analyzed asset in
+    // a multi-clip project, so use it only when no trustworthy mapped transcript
+    // exists. Spread the bounded caption sample across the whole timeline.
+    const completeCaptions = timelineWords.length > 0
+        ? timelineWords
+        : (timelineAssetIds.size > 1 ? [] : (diarizedWords.length > 0 ? diarizedWords : rawCaptions.map(c => ({
             text:  c.word || c.text || c.content || '',
             start: c.start || 0,
             end:   c.end   || 0,
-        }));
+        }))));
+    const captionSample = sampleTranscriptAcrossTimeline(completeCaptions, 120, 10);
+    const captions = captionSample;
+    const timecodedTranscript = buildTimecodedTranscript(timelineWords, { duration });
 
     const hasCaptions = captions.length > 0 || tracks.some(t =>
         t.type === 'text' && (t.clips || []).length > 0
@@ -126,13 +140,11 @@ function buildProjectState() {
     // Calculate pace and trim captions for wire payload:
     // Sending thousands of raw word objects inflates payload and server CPU prompt evaluation time.
     // The server only needs the preview words, speaker labels, total count, and end time.
-    const totalWordCount = captions.length;
-    const lastWord = captions[captions.length - 1];
+    const totalWordCount = timelineWords.length || completeCaptions.length;
+    const lastWord = completeCaptions[completeCaptions.length - 1];
     const totalSeconds = (lastWord?.end || 0);
     const calculatedSpeakingPace = totalSeconds > 0 ? Math.round((totalWordCount / totalSeconds) * 60) : null;
-    const trimmedCaptions = captions.length > 120
-        ? [...captions.slice(0, 100), lastWord].filter(Boolean)
-        : captions;
+    const trimmedCaptions = captions;
 
     return {
         projectId:        state.projectId    || null,
@@ -152,6 +164,10 @@ function buildProjectState() {
         hasMusicTrack,
         mediaBin,
         captions:         trimmedCaptions,
+        // Full-edit transcript evidence is compact, timecoded, and balanced
+        // across the complete sequence. Brain can answer project-wide questions
+        // and cite moments without inheriting the last clip's transcript only.
+        timelineTranscript: timecodedTranscript,
         totalWordCount,
         speakingPace:     calculatedSpeakingPace,
         editHistory,
@@ -168,20 +184,20 @@ function buildProjectState() {
         // ── The assembled CUT, in play order (Story Intelligence, R51) ───────
         // Everything else here describes the bin or aggregate counts. The story
         // map needs the SEQUENCE: which clip plays when, and what is said in it.
-        // Per-clip transcript is sliced from the caption/word list by the clip's
-        // own source window, the same way organize_clips does it — the words
-        // belong to the source file, not the timeline position.
+        // Per-clip transcript is sliced from words mapped to timeline time. This
+        // keeps each separated interview file attached to its own words and
+        // avoids comparing one clip's source offsets against another's words.
         cut: (() => {
-            const words = captions || [];
+            const words = timelineWords.length ? timelineWords : completeCaptions;
             return tracks
                 .filter(t => t.type === 'video')
                 .flatMap(t => (t.clips || []).map(c => ({ ...c, _trackId: t.id })))
                 .sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
                 .map(c => {
-                    const from = c.offset ?? 0;
+                    const from = c.start ?? 0;
                     const to   = from + (c.duration ?? 0);
                     const said = words
-                        .filter(w => (w.start ?? 0) >= from - 0.1 && (w.end ?? 0) <= to + 0.1)
+                        .filter(w => (w.start ?? 0) >= from - 0.1 && (w.start ?? 0) < to + 0.1)
                         .map(w => w.word || w.text || '')
                         .join(' ')
                         .trim()

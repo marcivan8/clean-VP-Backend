@@ -1,6 +1,7 @@
 {
   "home": "Accueil Vibed",
   "title": "Projets",
+  "quickAdd": "Ajouter un projet",
   "loading": "Chargement des projets…",
   "count": "{{count}} projet",
   "count_other": "{{count}} projets",
@@ -9,8 +10,8 @@
   "search": "Rechercher des projets…",
   "newProject": "Nouveau projet",
   "newProjectShort": "Nouveau",
-  "yourStyle": "Votre style",
-  "yourStyleShort": "Style",
+  "yourStyle": "La mémoire de ROKA",
+  "yourStyleShort": "Mémoire ROKA",
   "signout": "Se déconnecter",
   "formatDate": {
     "justNow": "À l'instant",
@@ -31,6 +32,10 @@
     "title": "Nommez votre projet",
     "nameLabel": "Nom du projet",
     "namePlaceholder": "Projet sans titre",
+    "dropMedia": "Déposez vos médias ici ou choisissez des fichiers",
+    "mediaTypes": "Fichiers vidéo, audio ou image",
+    "selectedFiles_one": "{{count}} fichier sélectionné · ouverture directe dans l’éditeur",
+    "selectedFiles_other": "{{count}} fichiers sélectionnés · ouverture directe dans l’éditeur",
     "cancel": "Annuler",
     "creating": "Création…",
     "create": "Créer"
@@ -101,6 +106,7 @@
   "planner": {
     "title": "Planning",
     "subtitle": "Toutes vos publications programmées et publiées, tous projets confondus.",
+    "tiktokNote": "TikTok peut servir de filtre dans le calendrier, mais la publication directe n'est pas connectée. Exportez la vidéo puis publiez-la dans TikTok.",
     "back": "Projets",
     "prev": "Mois précédent",
     "next": "Mois suivant",

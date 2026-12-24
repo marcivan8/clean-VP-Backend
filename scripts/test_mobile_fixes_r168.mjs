@@ -49,7 +49,7 @@ ok(['recommendLUTs', 'queueExport', 'seek_to', 'searchAssets', 'chat'].every(isR
 ok(changedKeys({ f: () => 1 }, { f: () => 2 }).length === 0, 'store actions (functions) are ignored');
 ok(changedKeys({ _historyGroupStack: [] }, { _historyGroupStack: [{}] }).length === 0, 'nested undo bookkeeping is not counted as an edit');
 const ev = read('../client/src/agent/executeVerifiedEdit.js');
-ok(/const before = useTimelineStore\.getState\(\);\s*const execution = await mediaExecutionEngine\.execute/.test(ev) && /isSilentNoop\(commands, before, useTimelineStore\.getState\(\)\)/.test(ev), 'every verified edit is checked before it can report success');
+ok(/const before = useTimelineStore\.getState\(\);[\s\S]{0,120}const execution = await mediaExecutionEngine\.execute/.test(ev) && /isSilentNoop\(commands, before, useTimelineStore\.getState\(\)\)/.test(ev), 'every verified edit is checked before it can report success');
 
 console.log('\n§4 wiring');
 const store = read('../client/src/store/useTimelineStore.js');

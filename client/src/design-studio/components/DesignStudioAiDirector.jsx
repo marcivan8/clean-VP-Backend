@@ -73,6 +73,7 @@ export default function DesignStudioAiDirector({
     onInitialPromptConsumed = null,
     onAddMediaAsset = null,
     capturePreview = null,
+    onExpandedChange = null,
 }) {
     const [isExpanded, setIsExpanded] = useState(!!initialPrompt);
     const [promptText, setPromptText] = useState('');
@@ -86,6 +87,10 @@ export default function DesignStudioAiDirector({
     const [statusMessage, setStatusMessage] = useState(null);
     const [recoverableRun, setRecoverableRun] = useState(null);
     const autoStartedRef = useRef(false);
+
+    useEffect(() => {
+        onExpandedChange?.(isExpanded);
+    }, [isExpanded, onExpandedChange]);
 
     useEffect(() => {
         let live = true;

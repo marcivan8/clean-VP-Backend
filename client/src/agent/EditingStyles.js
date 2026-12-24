@@ -70,18 +70,15 @@ export const EDITING_STYLES = {
         // Instagram Reels' own ideal range (PlatformProfiles.js 'reels':
         // length.ideal [15, 30]) is 15-30s -- used only as a soft starting
         // point (e.g. normal-mode "make a short" with no explicit length and
-        // no platform named). The real output length follows the source
-        // video: extract_short keeps the whole thing untouched when it's
-        // already within maxDuration, and only trims down -- to the
-        // strongest content, not an arbitrary fixed number -- when the
-        // source runs longer than that cap. See maxDuration below.
+        // no platform named). The derived short follows source content and
+        // remains a separate Shorts-panel item; maxDuration is a cap only.
         targetDuration: 22,
         // Keep the Auto Reel ceiling aligned with PlatformProfiles.reels' 150s
         // short-form ceiling. The previous 120s cap forced a four-minute
         // source to lose half its runtime even when the content supported a
         // longer Reel. A source below this ceiling is never cut to the soft
-        // target; extract_short only selects a window when the source exceeds
-        // the cap.
+        // target; the Shorts-panel deliverable only selects a window when the
+        // source exceeds the cap.
         maxDuration: 150,
         guidance: 'Reel: lead with the strongest moment, use vertical 9:16, tight cuts, bold captions, fast relevant b-roll, kinetic motion, and varied topic-matched vector illustrations.',
     },

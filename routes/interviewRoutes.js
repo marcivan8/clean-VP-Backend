@@ -39,6 +39,7 @@ const { soloAngleForChunk } = require('./virtualMulticamAngles');
 const { mapWithConcurrency } = require('../server/brain/media/mapWithConcurrency');
 const { chunkItems, completeOrder, mergeGroupOrders } = require('../server/brain/media/organizeBatching');
 const { readRowsByIds } = require('../server/brain/media/readRowsByIds');
+const { enforceMinimumShotDuration } = require('./interviewShotDuration');
 
 let ffmpegPath = null;
 try {
@@ -1582,6 +1583,13 @@ function buildOrganizeDescriptors({ clips, profilesById = {}, mlById = {}, clipF
  * All three run through the same ownership guard as the rest of this file (R27).
  */
 async function resolveClipSource(clip, requestUserId, uploadsDir) {
+    // Proxy media is the light preview copy. Use it for frame analysis so the
+    // cost is tied to proxy size and not the original camera file size.
+    if (clip.proxyGcsPath) {
+        const proxyArg = await resolveFfmpegInputArg(clip.proxyGcsPath, requestUserId);
+        if (proxyArg) return proxyArg;
+    }
+
     if (clip.gcsPath) {
         const arg = await resolveFfmpegInputArg(clip.gcsPath, requestUserId);
         if (arg) return arg;
@@ -2587,15 +2595,16 @@ router.post('/virtual-multicam', ...authAndGate, async (req, res) => {
                 });
             }
 
+            const durationSafeSoloSegments = enforceMinimumShotDuration(soloSegments, 1);
             const soloCounts = { wide: 0, mid: 0, close: 0 };
-            soloSegments.forEach(s => { soloCounts[s.angle]++; });
+            durationSafeSoloSegments.forEach(s => { soloCounts[s.angle]++; });
             console.log(
                 `[virtual-multicam] SOLO mode: ${soloSegments.length} segments — ` +
                 `${soloCounts.wide}W / ${soloCounts.mid}M / ${soloCounts.close}C`
             );
 
             return res.json({
-                segments:     soloSegments,
+                segments:     durationSafeSoloSegments,
                 mode:         'solo',
                 plannerVersion: VIRTUAL_MULTICAM_PLANNER_VERSION,
                 hostSide:     'center',
@@ -2698,12 +2707,16 @@ router.post('/virtual-multicam', ...authAndGate, async (req, res) => {
             });
         }
 
+        // Enforce a one-second floor before serialization. Tiny turns borrow a
+        // neighboring angle or fall back to the continuous wide base shot.
+        const durationSafeSegments = enforceMinimumShotDuration(segments, 1);
+
         // Merge adjacent wide spans, including short diarization gaps. This
         // gives rapid back-and-forth dialogue a steady wide hold instead of a
         // row of tiny clips. Merge same-speaker crops too when a brief pause
         // split one sustained turn into multiple diarization runs.
         const mergedSegments = [];
-        for (const segment of segments) {
+        for (const segment of durationSafeSegments) {
             const previous = mergedSegments[mergedSegments.length - 1];
             const gap = previous ? segment.start - previous.end : Infinity;
             const compatible = previous
@@ -3245,6 +3258,62 @@ Rules:
 
     } catch (err) {
         console.error('[interviewRoutes] /identify-speakers error:', err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Identify interviewer/guest roles across all source files in one pass. Local
+// diarization IDs restart for every file, so a separate inference per file can
+// silently flip the two people when one clip has different turn proportions.
+// This endpoint makes the decision with the whole interview context at once.
+router.post('/identify-speakers-batch', ...authAndGate, async (req, res) => {
+    try {
+        const clips = Array.isArray(req.body?.clips) ? req.body.clips : [];
+        const usable = clips.filter(clip => clip?.assetId && Array.isArray(clip.speakers) && clip.speakers.length);
+        if (!usable.length) return res.status(400).json({ error: 'At least one clip with speaker summaries is required.' });
+        if (!isAIConfigured()) return res.status(503).json({ error: 'OPENAI_API_KEY not configured' });
+
+        const compact = usable.map(clip => ({
+            assetId: String(clip.assetId),
+            speakers: clip.speakers.map(speaker => ({
+                id: String(speaker.id),
+                wordCount: Number(speaker.wordCount) || 0,
+                turnCount: Number(speaker.turnCount) || 0,
+                questionCount: Number(speaker.questionCount) || 0,
+                sample: String(speaker.sample || '').slice(0, 900),
+            })),
+        }));
+        const OpenAI = require('openai');
+        const openai = getAIClient({ timeout: 20_000 });
+        const completion = await openai.chat.completions.create({
+            model: resolveModel('gpt-4o-mini', 'chat'),
+            messages: [{ role: 'user', content: `Identify stable interviewer and guest roles across these consecutive interview source files. Speaker IDs are local to each file and may swap. Compare the actual dialogue and conversational function across ALL files; do not assume SPEAKER_00 means the same person. Assign the same human role consistently wherever the dialogue supports it. If only one local speaker appears, infer their role from the other clips when the evidence is clear; otherwise use unknown.
+
+Clips: ${JSON.stringify(compact)}
+
+Return only JSON: {"roles":{"asset-id":{"local-speaker-id":{"role":"interviewer|guest|unknown","confidence":0.0}}}}. Never assign both roles to one speaker in a clip. Use confidence below 0.6 when unsure.` }],
+            response_format: { type: 'json_object' }, temperature: 0, max_tokens: 1200,
+        });
+        const parsed = JSON.parse(completion.choices?.[0]?.message?.content || '{}');
+        const roles = {};
+        for (const clip of usable) {
+            const raw = parsed.roles?.[clip.assetId] || {};
+            const validRoles = new Set();
+            roles[clip.assetId] = {};
+            for (const speaker of clip.speakers) {
+                const item = raw[speaker.id] || {};
+                const role = ['interviewer', 'guest'].includes(item.role) && !validRoles.has(item.role)
+                    ? item.role : 'unknown';
+                if (role !== 'unknown') validRoles.add(role);
+                roles[clip.assetId][speaker.id] = {
+                    role,
+                    confidence: Math.max(0, Math.min(1, Number(item.confidence) || 0)),
+                };
+            }
+        }
+        res.json({ roles, clipsAnalyzed: usable.length });
+    } catch (err) {
+        console.error('[interviewRoutes] /identify-speakers-batch error:', err);
         res.status(500).json({ error: err.message });
     }
 });

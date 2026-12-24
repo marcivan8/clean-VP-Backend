@@ -43,6 +43,7 @@ export const OPERATIONS = {
     NORMALIZE_AUDIO: 'normalize_audio',
     AUTO_CAPTIONS: 'auto_captions',
     TRANSLATE_CAPTIONS: 'translate_captions',
+    CLEAR_CAPTIONS: 'clear_captions',
     APPLY_PRESET: 'apply_preset',
 
     // New long-form operations

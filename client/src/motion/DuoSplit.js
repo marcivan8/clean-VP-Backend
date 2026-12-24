@@ -59,8 +59,9 @@ export function duoAnchorsFromScene(scene) {
  * @param {{host:{cx,cy,h}, guest:{cx,cy,h}, sourceAspect:number, frameAspect:number}} opts
  *   sourceAspect  width / height of the video
  *   frameAspect   width / height of the short (9/16)
- * @returns {{top:object, bottom:object, zoom:number}|null} null when the
- *   source is not wider than a half box (nothing to cut two people out of)
+ * @returns {{top:object, bottom:object, zoom:number}|null} null when anchors
+ *   or source geometry are unusable. Cover cropping can fill either half even
+ *   when the source is narrower than the output box.
  */
 export function duoSplitFrames({ host, guest, sourceAspect, frameAspect } = {}) {
     const sa = Number(sourceAspect);
@@ -68,7 +69,7 @@ export function duoSplitFrames({ host, guest, sourceAspect, frameAspect } = {}) 
     if (!(sa > 0) || !host || !guest) return null;
     // Pixel aspect of one half box (full width, half height).
     const ba = fa * 2;
-    if (sa <= ba) return null;
+    if (!(sa > 0) || !(ba > 0)) return null;
 
     // Visible share of the source height, the same in both halves so the two
     // people come out at the same size.

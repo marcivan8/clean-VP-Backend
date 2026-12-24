@@ -421,16 +421,32 @@ const useAgentRunStore = create((set, get) => ({
                     await ensureMattesFor(short);
                 }
                 const built = await finishShort(mainEditState(), short, opts);
+                // Check the generated caption text against this short's own
+                // saved speech passage before recording the short as finished.
+                const finishedFacts = shortFacts(built, brandKit);
                 putFinishedShort(short, opts, built);
-                facts.push({ shortId: id, platform: short.platform, facts: shortFacts(built, brandKit) });
-                useTimelineStore.getState().updateShort?.(id, { finishedAt: Date.now(), finishedWith: built.applied || [] });
-                await get()._apply({ type: 'short_finished', shortId: id, applied: built.applied || [] });
+                facts.push({ shortId: id, platform: short.platform, facts: finishedFacts });
+                const captionCheck = finishedFacts.captionTranscriptMatch;
+                const checkedWith = captionCheck
+                    ? `${captionCheck.ok ? 'captions checked' : 'caption text needs review'} (${captionCheck.matched}/${captionCheck.total} words match this short's passage)`
+                    : 'caption source could not be checked';
+                const finishedWith = [...(built.applied || []), checkedWith];
+                useTimelineStore.getState().updateShort?.(id, {
+                    finishedAt: Date.now(), finishedWith,
+                    captionSourceCheck: captionCheck || { ok: false, unavailable: true },
+                });
+                await get()._apply({ type: 'short_finished', shortId: id, applied: finishedWith });
             }
             if (get().run?.status !== STATUS.FINISHING) return;
             // Shorts finished in an earlier attempt (before a reload) are judged
             // from what was recorded for them; their timelines are not kept.
             const finishedCount = Object.values(get().run.finished).filter(f => !(f.applied || []).includes(REMOVED_NOTE)).length;
-            const verification = verifyShorts(get().run.criteria || {}, facts, { hasBrandKit: !!brandKit, finishedCount });
+            const completedRun = get().run;
+            const keptCount = completedRun.shortIds.filter(id => completedRun.decisions?.[id]?.decision === 'kept').length;
+            const droppedCount = completedRun.shortIds.filter(id => completedRun.decisions?.[id]?.decision === 'dropped').length;
+            const verification = verifyShorts(completedRun.criteria || {}, facts, {
+                hasBrandKit: !!brandKit, finishedCount, expectedKeptCount: keptCount, droppedCount,
+            });
             const earlier = Object.entries(get().run.finished).filter(([id, f]) => !facts.some(x => x.shortId === id) && !(f.applied || []).includes(REMOVED_NOTE));
             if (earlier.length) verification.checks.push({ id: 'resumed', ok: true, detail: `${earlier.length} short(s) finished before the reload were not re-checked` });
             await get()._apply({ type: 'finish_done', verification });

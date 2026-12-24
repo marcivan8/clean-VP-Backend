@@ -132,13 +132,13 @@ assert.equal(mixedContext.mediaBin.some(asset => asset.id === 'reference'), fals
 assert.equal(mixedContext.mediaBin.some(asset => asset.id === 'event'), true);
 assert.equal(mixedContext.mediaBin.some(asset => asset.id === 'music'), true);
 setup('reel', 'mixed');
-const referencePlan = [];
+const referencePrompts = [];
 await runAutopilot('edit it', {
     styleId: 'reel', shortTargetSeconds: 30,
-    onPlan: plan => referencePlan.push(...plan),
-    run: async () => ({ success: true, operation: 'mock_edit', commands: [{ action: 'mock' }] }),
+    // onPlan now exposes clean labels only; the real prompts go to the runner.
+    run: async (prompt) => { referencePrompts.push(prompt); return { success: true, operation: 'mock_edit', commands: [{ action: 'mock' }] }; },
 });
-assert.ok(referencePlan.some(step => /attached reference only as visual guidance/i.test(step.prompt)),
+assert.ok(referencePrompts.some(prompt => /attached reference only as visual guidance/i.test(prompt)),
     'reference guidance should reach the creative finishing step without making references source footage');
 
 // Large bins keep every editable asset addressable; references stay segregated.
@@ -162,7 +162,8 @@ const incompleteSteps = [];
 const incompleteResult = await runAutopilot('edit it', {
     styleId: 'reel', shortTargetSeconds: 30,
     onPlan: plan => incompleteSteps.push(...plan),
-    run: async () => ({ success: true, operation: 'mock_edit', commands: [{ action: 'mock' }] }),
+    // Auto reports "no measurable change" unless the timeline really changes.
+    run: async () => { useTimelineStore.getState().addTemplateClip('counter', {}, { start: 2, select: false }); return { success: true, operation: 'mock_edit', commands: [{ action: 'mock' }] }; },
 });
 assert.equal(incompleteResult.success, true);
 assert.equal(incompleteSteps[0]?.label, 'transcript', 'Reel should request words before selecting its best moment');

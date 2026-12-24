@@ -56,13 +56,19 @@ export const LEGAL = {
         fr: 'Christian Crozet, gérant de la CIJE',
     },
     lastUpdated: '2026-11-30',
-    railwayRegion: { en: 'United States', fr: 'États-Unis' },
+    railwayRegion: { en: 'US East, United States', fr: 'Est des États-Unis' },
     hostingerEntity: { en: 'Hostinger (Türkiye)', fr: 'Hostinger (Turquie)' },
     mediator: null,
     retentionDays: { free: 7, creator: 30 },
     prices: {
         creator: { en: '€19', fr: '19 €' },
         pro: { en: '€39', fr: '39 €' },
+    },
+    // Yearly = 10 x the monthly price ("2 months free"). Must match the Stripe
+    // prices with lookup keys vibed_creator_yearly / vibed_pro_yearly.
+    yearlyPrices: {
+        creator: { en: '€190', fr: '190 €', monthlyEquivalent: { en: '€15.83', fr: '15,83 €' } },
+        pro: { en: '€390', fr: '390 €', monthlyEquivalent: { en: '€32.50', fr: '32,50 €' } },
     },
 };
 

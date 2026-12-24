@@ -261,13 +261,25 @@ export function isSatisfied(commandId, situation) {
         return false;
     }
 
+    // Cleanup is intentionally re-evaluated against the current timeline on
+    // every Auto run. Its result has no durable visual "completed" flag: an
+    // edit-history entry can outlive a manual change or imported replacement.
+    // The command itself is idempotent and EditJobManager rejects a no-op, so
+    // running it is safer than trusting the ledger and silently skipping work.
+    if (isCleanupOp) return false;
+
     const ops = facts.opsApplied instanceof Set
         ? facts.opsApplied
         : new Set(Array.isArray(facts.opsApplied) ? facts.opsApplied : []);
 
     const coverage = COVERAGE[commandId];
     if (coverage) {
-        try { if (coverage(facts, situation)) return true; } catch { /* fall through to the ledger */ }
+        // A live coverage predicate is authoritative. The edit ledger survives
+        // undo in some project histories, so falling through to it here can
+        // make Auto skip captions or camera work that was just removed. If we
+        // cannot measure coverage, treat the work as outstanding and let the
+        // normal command validation decide whether it can run.
+        try { return !!coverage(facts, situation); } catch { return false; }
     }
 
     const compound = COMPOUND_OPERATIONS[commandId];

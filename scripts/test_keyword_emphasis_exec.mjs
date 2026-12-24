@@ -29,9 +29,9 @@ const setup = () => {
     tm.fromLegacyTracks([
         { id: 'track-default-video', type: 'video', name: 'V', clips: [{ id: 'v1', clipId: 'ev1', assetId: 'a', type: 'video', name: 'A.MOV', start: 0, duration: 10, offset: 0, speed: 1 }] },
         { id: 'text-1', type: 'text', name: 'Captions', clips: [
-            { id: 'c1', type: 'text', content: 'Day 14 of 30', start: 0, duration: 2 },
-            { id: 'c2', type: 'text', content: 'I want to show you this', start: 2, duration: 2 },
-            { id: 'c3', type: 'text', content: 'so yeah', start: 4, duration: 2 },
+            { id: 'c1', type: 'text', words: [{ word: 'w', start: 0, end: 0.5 }], content: 'Day 14 of 30', start: 0, duration: 2 },
+            { id: 'c2', type: 'text', words: [{ word: 'w', start: 0, end: 0.5 }], content: 'I want to show you this', start: 2, duration: 2 },
+            { id: 'c3', type: 'text', words: [{ word: 'w', start: 0, end: 0.5 }], content: 'so yeah', start: 4, duration: 2 },
         ] },
     ]);
     useTimelineStore.setState({ tracks: tm.toLegacyTracks(), duration: 10, captionEditScope: 'global' });

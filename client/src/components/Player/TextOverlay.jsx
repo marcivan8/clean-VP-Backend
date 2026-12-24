@@ -29,6 +29,7 @@ import { scaleFromDistanceRatio } from '../../utils/resizeGesture.js';
 import { computeSnap, startPosition, measureOthers } from '../../motion/SnapGuides.js';
 import { useSnapGuides } from './SnapGuidesLayer.jsx';
 import WaveformEngine from '../../services/WaveformEngine.js';
+import { isCaptionClip } from '../../timeline/captionTrack.js';
 
 // Map preset names to actual font families
 const FONT_MAP = {
@@ -145,7 +146,8 @@ function TextCompositionGroup({ group, currentTime, depth, children }) {
  * @param {string} baseColor the caption's own colour, which the highlight
  *                 blends FROM (R107 — see `highlightMixAt`)
  */
-const CaptionWords = ({ content, words, time, reveal, highlight, emphasis, baseColor }) => {
+let captionMeasureCanvas = null;
+const CaptionWords = ({ content, words, time, reveal, highlight, emphasis, baseColor, maxWidthPx, fontPx, fontFamily, fontWeight, uppercase }) => {
     const tokens = (content || '').split(' ').filter(Boolean);
     if (tokens.length === 0) return null;
 
@@ -213,6 +215,25 @@ const CaptionWords = ({ content, words, time, reveal, highlight, emphasis, baseC
                         style.borderRadius = '0.08em';
                     }
                 }
+
+                // Fit a single unusually long word to the caption's safe
+                // width. The export layout applies the same size reduction;
+                // ordinary words and their spacing are unchanged.
+                const requestedSize = Number.parseFloat(String(style.fontSize || '1').replace('em', '')) || 1;
+                const fitFontPx = (fontPx || 48) * requestedSize;
+                let fitRatio = 1;
+                if (maxWidthPx > 0 && typeof document !== 'undefined') {
+                    captionMeasureCanvas ||= document.createElement('canvas');
+                    const measure = captionMeasureCanvas.getContext('2d');
+                    if (measure) {
+                        const safeWidthPx = maxWidthPx * 0.96;
+                        measure.font = `${fontWeight || 'normal'} ${fitFontPx}px ${fontFamily || 'Inter, sans-serif'}`;
+                        const measuredWord = uppercase ? word.toLocaleUpperCase() : word;
+                        const wordWidth = measure.measureText(measuredWord).width + fitFontPx * 0.25;
+                        if (wordWidth > safeWidthPx) fitRatio = Math.max(0.1, safeWidthPx / wordWidth);
+                    }
+                }
+                if (fitRatio < 1) style.fontSize = `${fitFontPx * fitRatio}px`;
 
                 if (isActive) {
                     // Each of these is the end state multiplied by the ramp:
@@ -725,6 +746,8 @@ const TextOverlay = ({ placementFilter = 'all' }) => {
                 // most captions are static most of the time.
                 const emphasis = resolveEmphasis(clip);
                 const needsWordRender =
+                    isCaptionClip(clip, getTrackForClip(clip.id))
+                    ||
                     (Array.isArray(clip.words) && clip.words.length > 0 && highlight && highlight.mode !== 'none')
                     || motion.reveal < 1
                     || !!emphasis;
@@ -815,6 +838,11 @@ const TextOverlay = ({ placementFilter = 'all' }) => {
                                       reveal={motion.reveal}
                                       highlight={highlight}
                                       emphasis={emphasis}
+                                      maxWidthPx={(containerRef.current?.clientWidth || 0) * clampTextWidth(clip.textWidth) / 100}
+                                      fontPx={(clip.fontSize || 48) * previewScale}
+                                      fontFamily={FONT_MAP[clip.fontFamily] || FONT_MAP[clip.fontFamily?.split(',')[0]?.trim()] || 'Inter, sans-serif'}
+                                      fontWeight={clip.fontWeight || 'normal'}
+                                      uppercase={!!clip.captionStyle?.uppercase}
                                   />
                                 : content
                             }

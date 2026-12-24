@@ -344,7 +344,7 @@ section('5 · jobs/exportProcessor.js — opt-in text renderer and compositor-sa
 {
     const exp = read('jobs/exportProcessor.js');
     check('defines renderViaRevideoWorker', /async function renderViaRevideoWorker/.test(exp));
-    check('serializes waveform data in worker requests', /JSON\.stringify\(\{ baseVideoUrl, tracks, duration, aspectRatio, fps, backendUrl, audioWaveformsByAsset \}\)/.test(exp)
+    check('serializes waveform data in worker requests', /JSON\.stringify\(\{ baseVideoUrl, tracks, duration, aspectRatio, fps, backendUrl, audioWaveformsByAsset, jobId \}\)/.test(exp)
         && /audioWaveformsByAsset:\s*timeline\.audioWaveformsByAsset \|\| \{\}/.test(exp));
     check('defines resolvePublicBackendUrl (reused, not re-derived)', /function resolvePublicBackendUrl/.test(exp));
     check('useRevideo is opt-in via REVIDEO_RENDER_ENABLED', /REVIDEO_RENDER_ENABLED.*===\s*'1'/.test(exp));

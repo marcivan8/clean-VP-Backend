@@ -5,6 +5,7 @@ import useTimelineStore from '../store/useTimelineStore';
 import { getProject } from '../lib/projectsApi.js';
 import { ensureMediaSession } from '../utils/mediaSession.js';
 import { ensureEditorFonts } from '../lib/editorFonts.js';
+import { loadRokaUndoCheckpoint } from '../agent/rokaUndoCheckpoint.js';
 
 console.log('[EditorPage] Component Rendered');
 
@@ -64,6 +65,17 @@ const EditorPage = () => {
                 loadProject(project.timeline_state ?? {});
                 setProjectId(project.id);
                 setProjectName(project.name);
+                const rokaCheckpoint = loadRokaUndoCheckpoint(project.id);
+                if (rokaCheckpoint) {
+                    // loadProject clears session undo history. Reattach the
+                    // durable pre-ROKA baseline so the editor's existing Undo
+                    // control can recover the last AI edit after a reload.
+                    const hydrated = useTimelineStore.getState();
+                    useTimelineStore.setState({
+                        past: [...(hydrated.past || []), rokaCheckpoint].slice(-50),
+                        future: [],
+                    });
+                }
 
                 // Mirror into localStorage so the autosave hook reads the right state
                 try {

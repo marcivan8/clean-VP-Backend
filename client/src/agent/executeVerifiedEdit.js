@@ -3,13 +3,15 @@ import { ValidationService } from './ValidationService.js';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { isSilentNoop } from './editChangeCheck.js';
 import { reviewChangedTimelineCuts } from './timelineCutReview.js';
+import { saveResumableJob, clearResumableJob, remainingCommandsFrom } from './longFormJobMemory.js';
+import { currentAutoRunId } from './autoRunContext.js';
 
 const CUT_REVIEW_ACTIONS = new Set([
     'silence_removal', 'remove_filler_words', 'remove_repeated_takes', 'cut_segment', 'cutSegment',
     'cut_source_range', 'reorder_segment', 'reorderSegment', 'reorder_clips', 'organize_clips',
     'long_form_edit', 'longFormEdit', 'create_video_from_assets', 'smart_cleanup',
     'remove_repetition', 'removeRepetition', 'polish_short', 'repurpose_shorts', 'auto_reel',
-    'trim_clip', 'trimClip', 'split_clip', 'splitClip', 'remove_clip', 'removeClip', 'extract_short',
+    'trim_clip', 'trimClip', 'split_clip', 'splitClip', 'remove_clip', 'removeClip',
     'apply_storyboard', 'storyboard_video',
 ]);
 
@@ -19,9 +21,30 @@ export async function executeVerifiedEdit(commands, plan, { signal = null, onPro
         return { success: false, error: 'The edit plan produced no executable operations.', results: [] };
     }
     const before = useTimelineStore.getState();
+    const autoRunId = currentAutoRunId();
     const execution = await mediaExecutionEngine.execute(commands, onProgress, signal);
     if (!execution?.success) {
-        return { success: false, error: execution?.error || 'Edit execution failed.', execution, results: execution?.results || [] };
+        const results = execution?.results || [];
+        const remainingCommands = remainingCommandsFrom(commands, results);
+        const projectId = useTimelineStore.getState().projectId;
+        if (remainingCommands.length > 0) {
+            saveResumableJob({
+                projectId,
+                planId: plan?.plan_id || plan?.id || null,
+                remainingCommands,
+                failedMessage: execution?.error || 'Edit execution failed.',
+                totalSteps: commands.length,
+                runId: autoRunId,
+            });
+        } else if (!autoRunId) clearResumableJob(projectId);
+        return {
+            success: false,
+            error: execution?.error || 'Edit execution failed.',
+            execution,
+            results,
+            partialResult: execution?.partial === true || Number(execution?.completedSteps) > 0,
+            ...(remainingCommands.length ? { remainingSteps: remainingCommands.length } : {}),
+        };
     }
     // R105: "done" over an unchanged project is the worst outcome a command can
     // have (R30). Every command reported success while nothing moved is now
@@ -38,10 +61,12 @@ export async function executeVerifiedEdit(commands, plan, { signal = null, onPro
             noChange: true,
             execution,
             results: execution.results || [],
+            partialResult: false,
         };
     }
     const validation = await ValidationService.validate(plan, execution);
     if (!validation?.success) {
+        if (!autoRunId) clearResumableJob(useTimelineStore.getState().projectId);
         return {
             success: false,
             error: validation?.message || validation?.error || 'The edit ran but did not pass verification.',
@@ -58,6 +83,7 @@ export async function executeVerifiedEdit(commands, plan, { signal = null, onPro
     const editReview = shouldReviewCuts
         ? await reviewChangedTimelineCuts({ beforeTracks: before.tracks || [], signal })
         : null;
+    if (!autoRunId) clearResumableJob(useTimelineStore.getState().projectId);
     const reviewedExecution = editReview ? { ...execution, editReview } : execution;
     return { success: true, execution: reviewedExecution, validation, results: execution.results || [], ...(editReview ? { editReview } : {}) };
 }

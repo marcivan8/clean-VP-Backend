@@ -34,6 +34,10 @@ import MobileToolbar from '../components/MobileToolbar';
 import MobileAIBar from '../components/MobileAIBar';
 import useDeviceType from '../hooks/useDeviceType';
 import MixerPanel from '../components/Sidebar/MixerPanel';
+import { mediaKindForFile, validateMediaProbe } from '../utils/mediaFileValidation.js';
+import { createBackgroundVisual } from '../agent/backgroundThumbnail.js';
+import { backgroundVisualRequest } from '../agent/backgroundVisualIntent.js';
+import { isFrenchUi } from '../utils/uiLanguage.js';
 
 // R163 — the reverse also happened and went unnoticed for longer: 'interview'
 // and 'marketplace' had render branches and NO way in. 'interview' was a real
@@ -772,6 +776,7 @@ const IDELayout = ({ mode = 'editor' }) => {
     const [exportResult, setExportResult] = React.useState(null);
     // Real render progress (0-100) from the export job; null when unknown.
     const [exportProgress, setExportProgress] = React.useState(null);
+    const exportStartInFlightRef = useRef(false);
     // Mobile export sheet (MobileExportSheet); desktop keeps ExportModal.
     const [showMobileExport, setShowMobileExport] = React.useState(false);
     const [exportError, setExportError] = React.useState(null);
@@ -1245,16 +1250,22 @@ const IDELayout = ({ mode = 'editor' }) => {
             // Mobile: show "Opening your video" while the files are probed
             // (reading metadata can take seconds on a phone before the asset,
             // and its upload progress, exist).
-            const firstVideo = e.referenceMaterial ? null : files.find(f => f.type.startsWith('video'));
+            const firstVideo = e.referenceMaterial ? null : files.find(f => mediaKindForFile(f).kind === 'video');
             if (firstVideo) useAIStore.getState().setOpeningFile({ name: firstVideo.name, at: Date.now() });
 
             const processedAssets = [];
+            const rejectedFiles = [];
             // Detect the starting frame from the first upload only while the
             // timeline is empty. Later bin imports must not change the edit's
             // aspect ratio or trigger a full-timeline reframe.
             let ratioSet = false;
 
             for (const file of files) {
+                const classification = mediaKindForFile(file);
+                if (!classification.kind) {
+                    rejectedFiles.push(`${file.name}: ${classification.error}`);
+                    continue;
+                }
                 const url = URL.createObjectURL(file);
                 let metadata = { duration: 0, fps: 30, width: 0, height: 0, thumbnail: null };
 
@@ -1262,11 +1273,19 @@ const IDELayout = ({ mode = 'editor' }) => {
                     const probeResult = await probeMedia(file);
                     metadata = { ...metadata, ...probeResult };
                 } catch (err) {
-                    console.warn(`Failed to probe media for ${file.name}:`, err);
+                    URL.revokeObjectURL(url);
+                    rejectedFiles.push(`${file.name}: ${err?.message || 'The media could not be read.'}`);
+                    continue;
                 }
 
-                const isVideo = file.type.startsWith('video');
-                const isImage = file.type.startsWith('image');
+                const probeError = validateMediaProbe(classification.kind, metadata);
+                if (probeError) {
+                    URL.revokeObjectURL(url);
+                    rejectedFiles.push(`${file.name}: ${probeError}`);
+                    continue;
+                }
+                const isVideo = classification.kind === 'video';
+                const isImage = classification.kind === 'image';
                 const imageAnalysisAllowed = isImage && file.size <= 15 * 1024 * 1024;
 
                 // Set the initial aspect ratio before adding the first source so
@@ -1745,6 +1764,29 @@ const IDELayout = ({ mode = 'editor' }) => {
                                         if (thinkingCount > 0) killers.push(`${thinkingCount} thinking pauses`);
 
                                         if (killers.length > 0) {
+                                            // Put one measured cleanup proposal in the chat after
+                                            // the uploaded clip is ready. The Run button uses the
+                                            // normal edit pipeline and remains user-approved.
+                                            const longSilenceSeconds = Math.max(0, Number(deadAirSaved) || 0);
+                                            const fillerSeconds = Math.max(0, Number(fillerCount) || 0) * 0.3;
+                                            const savedSeconds = Math.round(longSilenceSeconds + fillerSeconds);
+                                            const currentSeconds = Math.max(0, Number(dur) || 0);
+                                            const afterSeconds = Math.max(0, currentSeconds - savedSeconds);
+                                            const french = isFrenchUi();
+                                            const cleanupLabel = french ? 'Supprimer les silences longs et les mots de remplissage' : 'Remove long silences and filler words';
+                                            const beforeLabel = `${Math.round(currentSeconds)} s`;
+                                            const afterLabel = `~${Math.round(afterSeconds)} s`;
+                                            if ((Number(deadAirCount) || 0) > 0 || (Number(fillerCount) || 0) > 0) {
+                                                aiStore.addLog({
+                                                    id: `upload-cleanup-proposal-${assetId}`,
+                                                    type: 'command_suggestions',
+                                                    message: french
+                                                        ? `Analyse terminée : ${deadAirCount || 0} silences longs, ${fillerCount || 0} mots de remplissage. Durée estimée : ${beforeLabel} → ${afterLabel}.`
+                                                        : `Analysis complete: ${deadAirCount || 0} long silences, ${fillerCount || 0} filler words. Estimated length: ${beforeLabel} → ${afterLabel}.`,
+                                                    commandSuggestions: [{ command: cleanupLabel, label: french ? 'Appliquer le nettoyage' : 'Apply cleanup', detail: `${beforeLabel} → ${afterLabel}` }],
+                                                    timestamp: new Date().toLocaleTimeString(),
+                                                });
+                                            }
                                             // NOTE: this used to also post its own "Scan complete —
                                             // I found: ..." ROKA chat bubble, ~3s after upload — a
                                             // third independent voice arriving after (and possibly
@@ -1871,6 +1913,9 @@ const IDELayout = ({ mode = 'editor' }) => {
 
             useAIStore.getState().setOpeningFile(null);
             addAssets(processedAssets);
+            if (rejectedFiles.length > 0) {
+                window.alert(`Some files were not imported:\n\n${rejectedFiles.slice(0, 8).join('\n')}${rejectedFiles.length > 8 ? `\n…and ${rejectedFiles.length - 8} more.` : ''}`);
+            }
             if (!e.referenceMaterial) triggerHint('first_upload');
 
             if (processedAssets.length === 1 && !e.deferTimelinePlacement && !e.referenceMaterial && !isFreshMobileCreation && !hasExistingTimelineMedia) {
@@ -2317,7 +2362,10 @@ const IDELayout = ({ mode = 'editor' }) => {
         }
     };
     const handleExportConfirm = async (settings) => {
-        await updateRokaExportOutcome('started', { settings });
+        // Lock before the outcome write: it is asynchronous and two fast
+        // clicks must not enqueue two render jobs.
+        if (exportStartInFlightRef.current || isExporting) return { ok: false, error: 'An export is already running.' };
+        exportStartInFlightRef.current = true;
         trackEvent('video_exported');
         setIsExporting(true);
         setExportResult(null);
@@ -2346,6 +2394,7 @@ const IDELayout = ({ mode = 'editor' }) => {
         };
 
         try {
+            await updateRokaExportOutcome('started', { settings });
             // Only one export path. The "cinematic" Revideo/Lambda renderer was
             // removed: it needed AWS credentials, a font layer and a webhook to
             // be configured before it worked at all, applied no colour grade
@@ -2434,8 +2483,17 @@ const IDELayout = ({ mode = 'editor' }) => {
             return { ok: false, error: err.message || 'The video export failed.' };
         } finally {
             setIsExporting(false);
+            exportStartInFlightRef.current = false;
             clearActiveExport();
         }
+    };
+
+    const handleMakeExportThumbnail = () => {
+        const prompt = 'Create a YouTube thumbnail for this video';
+        const ai = useAIStore.getState();
+        ai.addLog({ id: `user-thumbnail-${Date.now()}`, type: 'user', message: prompt, timestamp: new Date().toLocaleTimeString() });
+        const request = backgroundVisualRequest(prompt);
+        if (request) void createBackgroundVisual(request);
     };
 
     // The Planner can hand off a project selection here. Export the saved edit
@@ -2659,7 +2717,9 @@ const IDELayout = ({ mode = 'editor' }) => {
                 isOpen={showExportModal}
                 onClose={() => { setShowExportModal(false); setExportFormatOverride(null); }}
                 onExport={handleExportConfirm}
+                onMakeThumbnail={handleMakeExportThumbnail}
                 isExporting={isExporting}
+                progress={exportProgress}
                 exportResult={exportResult}
                 exportError={exportError}
                 onSaveEditingHabits={handleSaveEditingHabits}

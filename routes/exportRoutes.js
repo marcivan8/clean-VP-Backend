@@ -85,6 +85,25 @@ function buildScaleFilter(width, height) {
 
 const authMiddleware = process.env.NODE_ENV === 'production' ? authenticateUser : optionalAuth;
 
+// Render-worker progress is server-to-server only. Browser callers must not
+// be able to advance another user's export job.
+router.post('/worker-progress', async (req, res) => {
+    const secret = process.env.WORKER_SECRET;
+    const supplied = req.headers.authorization || req.headers['x-worker-secret'];
+    if (!secret || supplied !== secret) return res.status(401).json({ error: 'Unauthorized worker request' });
+    const jobId = String(req.body?.jobId || '');
+    const progress = Number(req.body?.progress);
+    if (!jobId || !Number.isFinite(progress)) return res.status(400).json({ error: 'jobId and progress are required' });
+    const job = await exportQueue.getJob(jobId);
+    if (!job) return res.status(404).json({ error: 'Export job not found' });
+    // The Revideo pass occupies the real 82–89% window. Keep this monotonic
+    // in case renderer workers report out of order.
+    const measured = 82 + Math.round(Math.max(0, Math.min(1, progress)) * 7);
+    const current = typeof job.progress === 'number' ? job.progress : 82;
+    await job.updateProgress(Math.max(current, Math.min(89, measured)));
+    res.json({ ok: true });
+});
+
 router.post('/', authMiddleware, async (req, res) => {
     try {
         const { timeline, settings = {} } = req.body;

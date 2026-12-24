@@ -63,20 +63,26 @@ async function sendEmail(type, to, data) {
 // Three tiers, cheapest first, so this keeps working when the env vars are not
 // set (a fresh deploy, a new Stripe account) instead of silently resolving every
 // subscription to "no plan" and leaving profiles.plan untouched.
-//   1. STRIPE_PRICE_CREATOR / STRIPE_PRICE_PRO     (exact price id)
+//   1. STRIPE_PRICE_<PLAN>[_YEARLY]                 (exact price id)
 //   2. the price's lookup_key                       (stable across price swaps)
 //   3. the price's own metadata.plan_key            (set on the price in Stripe)
+//
+// Each plan is sold monthly or yearly. The billing interval only changes what
+// Stripe charges and when; the PLAN (and therefore every limit in usageGate.js)
+// is the same either way. AI operations still reset on the 1st of each UTC
+// month for a yearly subscriber, because usageGate counts by calendar month,
+// not by billing period.
 const PLAN_KEYS = new Set(['creator', 'pro']);
+const INTERVALS = new Set(['month', 'year']);
 
 const PLAN_TO_PRICE_ENV = {
-    creator: process.env.STRIPE_PRICE_CREATOR,
-    pro:     process.env.STRIPE_PRICE_PRO,
+    creator: { month: process.env.STRIPE_PRICE_CREATOR,  year: process.env.STRIPE_PRICE_CREATOR_YEARLY },
+    pro:     { month: process.env.STRIPE_PRICE_PRO,      year: process.env.STRIPE_PRICE_PRO_YEARLY },
 };
 
 const PRICE_TO_PLAN = Object.fromEntries(
-    Object.entries(PLAN_TO_PRICE_ENV)
-        .filter(([, priceId]) => priceId)
-        .map(([plan, priceId]) => [priceId, plan])
+    Object.entries(PLAN_TO_PRICE_ENV).flatMap(([plan, byInterval]) =>
+        Object.values(byInterval).filter(Boolean).map(priceId => [priceId, plan]))
 );
 
 // The lookup keys set on the live prices. Prefer these over raw ids when wiring
@@ -85,11 +91,19 @@ const PRICE_TO_PLAN = Object.fromEntries(
 const LOOKUP_TO_PLAN = {
     vibed_creator_monthly: 'creator',
     vibed_pro_monthly:     'pro',
+    vibed_creator_yearly:  'creator',
+    vibed_pro_yearly:      'pro',
 };
 const PLAN_TO_LOOKUP = {
-    creator: 'vibed_creator_monthly',
-    pro:     'vibed_pro_monthly',
+    creator: { month: 'vibed_creator_monthly', year: 'vibed_creator_yearly' },
+    pro:     { month: 'vibed_pro_monthly',     year: 'vibed_pro_yearly' },
 };
+
+/** 'month' | 'year' for a subscription, from its price; null when unknown. */
+function intervalForSubscription(sub) {
+    const interval = sub?.items?.data?.[0]?.price?.recurring?.interval ?? null;
+    return INTERVALS.has(interval) ? interval : null;
+}
 
 function planForPrice(price) {
     if (!price) return null;
@@ -118,21 +132,27 @@ function planForSubscription(sub) {
 // Resolve a plan's price id, caching what the API tells us so a checkout does
 // not cost an extra round-trip per request.
 const _priceIdCache = new Map();
-async function priceIdForPlan(plan) {
-    if (PLAN_TO_PRICE_ENV[plan]) return PLAN_TO_PRICE_ENV[plan];
-    if (_priceIdCache.has(plan)) return _priceIdCache.get(plan);
+async function priceIdForPlan(plan, interval = 'month') {
+    const fromEnv = PLAN_TO_PRICE_ENV[plan]?.[interval];
+    if (fromEnv) return fromEnv;
+    const cacheKey = `${plan}:${interval}`;
+    if (_priceIdCache.has(cacheKey)) return _priceIdCache.get(cacheKey);
 
     const stripe = stripeClient();
-    const lookupKey = PLAN_TO_LOOKUP[plan];
+    const lookupKey = PLAN_TO_LOOKUP[plan]?.[interval];
     if (!stripe || !lookupKey) return null;
 
     try {
         const found = await stripe.prices.list({ lookup_keys: [lookupKey], active: true, limit: 1 });
-        const id = found?.data?.[0]?.id ?? null;
-        if (id) _priceIdCache.set(plan, id);
-        return id;
+        const price = found?.data?.[0] ?? null;
+        // Refuse a price whose interval disagrees with the one asked for: a
+        // lookup key moved onto the wrong price would otherwise bill a yearly
+        // customer monthly (or the reverse) with no error anywhere.
+        if (!price || price.recurring?.interval !== interval) return null;
+        _priceIdCache.set(cacheKey, price.id);
+        return price.id;
     } catch (err) {
-        console.error(`[StripeBilling] price lookup failed for plan=${plan}:`, err?.message || err);
+        console.error(`[StripeBilling] price lookup failed for plan=${plan} interval=${interval}:`, err?.message || err);
         return null;
     }
 }
@@ -277,14 +297,14 @@ async function resolveUser({ userId = null, stripeCustomerId = null, email = nul
         const { data: rpcId, error: lookupErr } = await supabaseAdmin
             .rpc('get_user_id_by_email', { email_param: email });
         if (lookupErr) {
-            console.error(`[StripeWebhook] Could not look up user for ${email}:`, lookupErr.message);
+            console.error('[StripeWebhook] Could not look up user by billing email:', lookupErr.message);
             return null;
         }
         if (rpcId) return { userId: rpcId, email };
     }
 
     console.warn(
-        `[StripeWebhook] No Supabase user for customer=${stripeCustomerId || 'n/a'} email=${email || 'n/a'} — skipping`
+        `[StripeWebhook] No Supabase user for customer=${stripeCustomerId || 'n/a'} — skipping`
     );
     return null;
 }
@@ -333,7 +353,7 @@ async function setPlan({ userId = null, email = null, plan, subscription = null,
         return;
     }
 
-    console.log(`[StripeWebhook] ${who.email || who.userId} → plan=${plan} (was ${previousPlan ?? 'unknown'})`);
+    console.log(`[StripeWebhook] user=${who.userId} → plan=${plan} (was ${previousPlan ?? 'unknown'})`);
 
     if (plan === 'free' || plan === previousPlan || !who.email) return;
 
@@ -384,8 +404,8 @@ async function markCancellation({ email = null, stripeCustomerId = null, subscri
 
     console.log(
         subscription
-            ? `[StripeWebhook] ${who.email || who.userId} cancellation pending — access until ${endsAt || 'period end'}`
-            : `[StripeWebhook] ${who.email || who.userId} un-cancelled — subscription continues`
+            ? `[StripeWebhook] user=${who.userId} cancellation pending — access until ${endsAt || 'period end'}`
+            : `[StripeWebhook] user=${who.userId} un-cancelled — subscription continues`
     );
 }
 
@@ -408,7 +428,7 @@ async function recordPaymentIssue({ email = null, stripeCustomerId = null, statu
         console.error(`[StripeWebhook] recordPaymentIssue failed for ${who.userId}:`, error.message);
         return;
     }
-    console.warn(`[StripeWebhook] ${who.email || who.userId} payment issue — status=${status}, plan unchanged`);
+    console.warn(`[StripeWebhook] user=${who.userId} payment issue — status=${status}, plan unchanged`);
 }
 
 // ── Subscription lookup ──────────────────────────────────────────────────────
@@ -505,13 +525,14 @@ router.get('/subscription', authenticateUser, async (req, res) => {
         if (!sub) {
             return res.json({
                 active: false, plan: 'free', cancelAtPeriodEnd: false,
-                currentPeriodEnd: null, canCancel: false,
+                currentPeriodEnd: null, canCancel: false, interval: null,
             });
         }
 
         return res.json({
             active:            ENTITLED_STATUSES.has(sub.status),
             plan:              planForSubscription(sub) ?? 'free',
+            interval:          intervalForSubscription(sub),
             status:            sub.status,
             cancelAtPeriodEnd: !!sub.cancel_at_period_end,
             // The date access actually ends. What the UI should show as
@@ -590,7 +611,7 @@ router.post('/cancel', authenticateUser, async (req, res) => {
         }
 
         const endsAt = accessEndsIso(updated);
-        console.log(`[StripeBilling] ${req.user.email} cancelled sub ${sub.id} — access until ${endsAt}`);
+        console.log(`[StripeBilling] user=${req.user.id} cancelled sub ${sub.id} — access until ${endsAt}`);
 
         // The customer.subscription.updated webhook will also record this;
         // writing it here too means the UI is correct immediately rather than
@@ -648,7 +669,7 @@ router.post('/reactivate', authenticateUser, async (req, res) => {
             });
         }
 
-        console.log(`[StripeBilling] ${req.user.email} reactivated sub ${sub.id}`);
+        console.log(`[StripeBilling] user=${req.user.id} reactivated sub ${sub.id}`);
         await markCancellation({
             email: req.user.email,
             stripeCustomerId: customerIdOf(updated.customer),
@@ -703,23 +724,27 @@ router.post('/portal', authenticateUser, async (req, res) => {
 
 // ── POST /api/stripe/checkout  ·  POST /api/checkout/create ──────────────────
 // Creates a Stripe Checkout session and returns the URL.
-// Body: { plan: 'creator' | 'pro' }
+// Body: { plan: 'creator' | 'pro', interval?: 'month' | 'year' }  (default month)
 router.post('/create',   authenticateUser, (req, res) => handleCheckout(req, res));
 router.post('/checkout', authenticateUser, (req, res) => handleCheckout(req, res));
 
 async function handleCheckout(req, res) {
     const { plan } = req.body || {};
+    const interval = req.body?.interval ?? 'month';
 
     if (!PLAN_KEYS.has(plan)) {
         return res.status(400).json({ error: `Invalid plan "${plan}". Must be "creator" or "pro".` });
+    }
+    if (!INTERVALS.has(interval)) {
+        return res.status(400).json({ error: `Invalid interval "${interval}". Must be "month" or "year".` });
     }
     if (!isStripeConfigured()) {
         return res.status(503).json({ error: 'Billing is not configured (STRIPE_SECRET_KEY missing).' });
     }
 
-    const priceId = await priceIdForPlan(plan);
+    const priceId = await priceIdForPlan(plan, interval);
     if (!priceId) {
-        return res.status(503).json({ error: `Price for plan "${plan}" is not configured in Stripe.` });
+        return res.status(503).json({ error: `Price for plan "${plan}" (${interval}ly) is not configured in Stripe.` });
     }
 
     const baseUrl = PUBLIC_URL;
@@ -742,7 +767,7 @@ async function handleCheckout(req, res) {
             success_url:  process.env.STRIPE_SUCCESS_URL || `${baseUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
             cancel_url:   process.env.STRIPE_CANCEL_URL  || `${baseUrl}/pricing`,
             allow_promotion_codes: true,
-            subscription_data: { metadata: { user_id: req.user.id, plan_key: plan } },
+            subscription_data: { metadata: { user_id: req.user.id, plan_key: plan, billing_interval: interval } },
             // automatic_tax is deliberately NOT enabled. The prices carry
             // tax_behavior: 'inclusive', so the advertised €19/€39 is what the
             // customer pays either way, and Stripe Tax collects nothing until a
@@ -750,7 +775,7 @@ async function handleCheckout(req, res) {
             // once the VAT position is confirmed.
         });
 
-        console.log(`[StripeCheckout] ${req.user.email} → plan=${plan} session=${session.id}`);
+        console.log(`[StripeCheckout] user=${req.user.id} → plan=${plan} interval=${interval} session=${session.id}`);
         return res.json({ url: session.url, checkoutUrl: session.url });
     } catch (err) {
         const detail = err?.raw ?? err?.message ?? String(err);
@@ -818,7 +843,7 @@ async function sendRenewalReceipt(invoice, plan) {
             unsubscribe_url: who?.userId ? `${PUBLIC_URL}/unsubscribe?uid=${who.userId}` : `${PUBLIC_URL}/account`,
         });
 
-        console.log(`[StripeWebhook] renewal receipt sent to ${email} (${plan || 'unknown plan'}, ${amountStr || 'amount n/a'})`);
+        console.log(`[StripeWebhook] renewal receipt sent for user=${who?.userId || 'unmatched'} (${plan || 'unknown plan'}, ${amountStr || 'amount n/a'})`);
     } catch (err) {
         console.warn('[StripeWebhook] renewal receipt failed (non-blocking):', err.message);
     }
@@ -1020,4 +1045,9 @@ module.exports._internals = {
     ENTITLED_STATUSES,
     CANCELLATION_REASONS,
     LOOKUP_TO_PLAN,
+    PLAN_TO_LOOKUP,
+    INTERVALS,
+    intervalForSubscription,
+    priceIdForPlan,
+    handleCheckout,
 };

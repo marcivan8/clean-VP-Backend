@@ -57,6 +57,7 @@ export const COMMANDS = [
         negative: ['crop', 'zoom', 'angle', 'filler'],
         destructive: true,
         requires: ['transcript'],
+        params: [{ name: 'min_duration', type: 'seconds', optional: true, description: 'Only remove silent gaps longer than this duration' }],
     },
     {
         id: 'remove_filler_words',
@@ -394,6 +395,17 @@ export const COMMANDS = [
         params: [{ name: 'targetLanguage', type: 'text', required: true }],
     },
     {
+        id: 'clear_captions',
+        category: 'text',
+        label: 'Remove all captions',
+        summary: 'Removes the full generated caption track and its transcript overlay data.',
+        phrases: ['remove captions', 'remove the captions', 'remove all captions', 'remove subtitles',
+                  'remove the subtitles', 'delete captions', 'delete subtitles', 'clear captions',
+                  'enlève les sous-titres', 'enleve les sous titres', 'supprime les sous-titres',
+                  'retire les sous-titres', 'supprimer les sous-titres', 'efface les sous-titres'],
+        destructive: true,
+    },
+    {
         // R88 (to-do A2) — keyword emphasis. Free JS rules first, LLM only for
         // the captions the rules cannot settle (utils/captionEmphasis.js).
         id: 'emphasize_keywords',
@@ -446,7 +458,8 @@ export const COMMANDS = [
         summary: 'Makes the b-roll cover the whole frame.',
         // No hyphens: the matcher tokenizes "b-roll" as "b" + "roll".
         phrases: ['full screen b roll', 'full screen broll', 'fullscreen b roll', 'make the b roll full screen',
-                  'full screen cutaway', 'b roll plein ecran', 'broll plein ecran', 'mets le b roll en plein ecran'],
+                  'full screen cutaway', 'show the guest full screen', 'show the speaker full screen', 'make the guest full screen',
+                  'guest full screen', 'speaker full screen', 'b roll plein ecran', 'broll plein ecran', 'mets le b roll en plein ecran'],
         negative: ['remove', 'undo', 'enleve', 'retire'],
         destructive: false,
     },
@@ -684,6 +697,7 @@ export const COMMANDS = [
         summary: 'Evens out loudness across clips.',
         phrases: ['normalize audio', 'normalise audio', 'fix the levels', 'even out the audio',
                   'balance the volume', 'make the audio consistent'],
+        params: [{ name: 'target', type: 'target', default: 'all', description: 'clip | all — defaults to every source in the timeline' }],
         destructive: false,
     },
     {
@@ -693,6 +707,7 @@ export const COMMANDS = [
         summary: 'Removes background hiss and hum.',
         phrases: ['remove background noise', 'denoise', 'reduce noise',
                   'remove the hiss', 'remove hum'],
+        params: [{ name: 'target', type: 'target', default: 'all', description: 'clip | all — defaults to every source in the timeline' }],
         destructive: false,
     },
     {
@@ -705,6 +720,7 @@ export const COMMANDS = [
                   'clean up the audio', 'clean the audio', 'better audio', 'better sound', 'make the voice clearer',
                   'enhance the voice', 'studio sound', 'ameliore le son', 'ameliore l audio', 'nettoie le son'],
         negative: ['music', 'musique', 'volume'],
+        params: [{ name: 'target', type: 'target', default: 'all', description: 'clip | all — defaults to every source in the timeline' }],
         destructive: false,
     },
     {
@@ -718,6 +734,31 @@ export const COMMANDS = [
                   'acoustic sync', 'align audio waveform'],
         negative: ['crop', 'zoom', 'silence', 'filler', 'music', 'broll', 'cutaways'],
         destructive: false,
+    },
+    {
+        id: 'interview_layout',
+        category: 'transform',
+        label: 'Interview speaker layout',
+        summary: 'Shows both people in a split screen, keeps a guest in a small window, or uses full-screen speaker framing.',
+        phrases: [
+            'show both interview speakers split screen', 'split the two interview speakers', 'split screen interview speakers',
+            'put the guest in a small window', 'guest in picture in picture', 'guest picture in picture',
+            'keep the guest in a corner during the interview', 'show the interview speaker full screen',
+            'full screen speaker framing', 'show each speaker full screen',
+        ],
+        params: [{ name: 'layout', type: 'enum', values: ['split', 'pip', 'fullscreen'], default: 'fullscreen' }],
+        destructive: false,
+        requires: ['transcript'],
+    },
+    {
+        id: 'set_speaker_identity',
+        category: 'edit',
+        label: 'Name interview speakers',
+        summary: 'Save the user-confirmed interviewer and guest names across the project.',
+        phrases: ['confirm speaker names', 'name the interview speakers', 'set interviewer and guest names'],
+        params: [{ name: 'identities', type: 'text', optional: true }],
+        destructive: false,
+        requires: ['transcript'],
     },
     {
         id: 'edit_multicam_interview',
@@ -793,12 +834,13 @@ export const COMMANDS = [
         phrases: ['blur this area', 'blur that area', 'blur this zone', 'blur this region',
                   'add a blur zone', 'blur the corner', 'blur the top left corner', 'blur the top right corner',
                   'blur the bottom left corner', 'blur the bottom right corner', 'blur the logo',
+                  'blur the face', 'blur the guest face', 'blur the speaker face', 'blur a face',
                   'blur the watermark', 'blur the timestamp', 'blur the text in the corner',
                   'pixelate the corner', 'pixelate the logo', 'censor the corner',
                   'floute ce coin', 'floute la zone', 'floute le logo'],
         // "blur the background" is a different command entirely (remove_background,
         // R92 -- person segmentation, not a fixed rectangle).
-        negative: ['background', 'face', 'speaker', 'subject'],
+        negative: ['background', 'speaker full screen', 'subject full screen'],
         destructive: false,
     },
     {
@@ -831,7 +873,10 @@ export const COMMANDS = [
         summary: 'Sets clip or track volume.',
         phrases: ['turn the volume', 'make it louder', 'make it quieter', 'lower the volume',
                   'raise the volume', 'set the volume'],
-        params: [{ name: 'amount', type: 'percent', default: 1.0 }],
+        params: [
+            { name: 'amount', type: 'percent', default: 1.0 },
+            { name: 'target', type: 'target', default: 'all', description: 'clip | all — defaults to all timeline video clips' },
+        ],
         destructive: false,
     },
 
@@ -1193,12 +1238,22 @@ export function extractParams(cmd, prompt) {
         if (p.type === 'percent') {
             const pct  = text.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)/);
             const mult = text.match(/(\d+(?:\.\d+)?)\s*x\b/);
-            if (pct)       value = parseFloat(pct[1]) / 100;
+            if (pct) {
+                const fraction = parseFloat(pct[1]) / 100;
+                const directional = /\b(?:louder|raise|increase|higher|more)\b/.test(text)
+                    ? 1 + fraction
+                    : /\b(?:quieter|lower|decrease|reduce|less)\b/.test(text) ? Math.max(0, 1 - fraction) : null;
+                value = /\bby\s+\d+(?:\.\d+)?\s*(?:%|percent)/.test(text) || directional !== null
+                    ? (directional ?? fraction)
+                    : fraction;
+            }
             else if (mult) value = parseFloat(mult[1]);
             else if (/\bdouble\b/.test(text)) value = 2;
             else if (/\bhalf\b/.test(text))   value = 0.5;
+            else if (/\b(?:louder|raise|increase|higher)\b/.test(text)) value = 1.25;
+            else if (/\b(?:quieter|lower|decrease|reduce)\b/.test(text)) value = 0.75;
         } else if (p.type === 'seconds') {
-            const s = text.match(/(\d+(?:\.\d+)?)\s*(?:s\b|sec\b|seconds?)/);
+            const s = text.match(/(?:longer\s+than|more\s+than|over|at\s+least|plus\s+de|sup[ée]rieur(?:e)?\s+à)?\s*(\d+(?:\.\d+)?)\s*(?:s\b|sec\b|seconds?|secondes?)/i);
             if (s) value = parseFloat(s[1]);
         } else if (p.type === 'speaker') {
             const m = text.match(/speaker[\s_]*(\d+)/);
@@ -1208,7 +1263,12 @@ export function extractParams(cmd, prompt) {
             if (/\ball\b|\bevery\b|\bwhole\b|\btous\b|\btoutes\b|\bchaque\b/.test(text)) value = 'all';
             else if (/\bthis\b|\bselected\b|\bhere\b/.test(text)) value = 'clip';
         } else if (p.type === 'enum') {
-            value = (p.values || []).find(v => text.includes(String(v).toLowerCase()) || text.includes(String(v).replace(/_/g, ' ').toLowerCase()));
+            if (p.name === 'layout') {
+                if (/\b(?:split\s*screen|split\s+the\s+two\s+speakers?)\b/.test(text)) value = 'split';
+                else if (/\b(?:picture\s+in\s+picture|pip|small\s+window|guest\s+in\s+a\s+corner)\b/.test(text)) value = 'pip';
+                else if (/\b(?:full\s*screen|full\s*frame)\b/.test(text)) value = 'fullscreen';
+            }
+            value ||= (p.values || []).find(v => text.includes(String(v).toLowerCase()) || text.includes(String(v).replace(/_/g, ' ').toLowerCase()));
         } else if (p.type === 'text') {
             const q = String(prompt || '').match(/["“]([^"”]+)["”]/);
             if (q) {

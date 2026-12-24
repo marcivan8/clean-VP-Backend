@@ -432,12 +432,24 @@ function layoutLines(ctx, tokens, looks, fontPx, maxWidth, gapMode, fontFor = nu
     const items = tokens.map((tok, i) => {
         // R173: a size-emphasised word is measured in its own, larger font,
         // and its 0.25em margin is in that font too (CSS em is the span's).
-        const size = looks[i].size || 1;
+        let size = looks[i].size || 1;
         if (size !== 1 && fontFor) ctx.font = fontFor(size);
-        const w = ctx.measureText(tok).width;
+        let w = ctx.measureText(tok).width;
         if (size !== 1 && fontFor) ctx.font = baseFont;
-        const pad = looks[i].boxed ? 0.24 * em * size : 0;
-        const ownGap = gapMode === 'margin' ? 0.25 * em * size : spaceW;
+        let pad = looks[i].boxed ? 0.24 * em * size : 0;
+        let ownGap = gapMode === 'margin' ? 0.25 * em * size : spaceW;
+        // A single word can be wider than the whole caption box (especially
+        // in 9:16 with uppercase display fonts). Shrink that token and its
+        // box/gap together so it stays inside the same safe width used above.
+        const advance = w + pad + ownGap;
+        const safeWidth = maxWidth * 0.96;
+        if (advance > safeWidth && advance > 0) {
+            const fit = Math.max(0.1, safeWidth / advance);
+            size *= fit;
+            w *= fit;
+            pad *= fit;
+            ownGap *= fit;
+        }
         return { i, tok, w, boxW: w + pad, pad, size, gap: ownGap };
     });
 

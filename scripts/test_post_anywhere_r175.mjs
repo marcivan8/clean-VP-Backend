@@ -227,7 +227,10 @@ ok(/function NewPostDialog/.test(planner) && /authFetch\('\/api\/social\/exports
 // follows the screens the page renders instead of a fixed number.
 const stylePage = read('client/src/pages/UserStylePage.jsx');
 const styleScreens = (stylePage.match(/className="vibed-style-page"/g) || []).length;
-ok(/onClick=\{\(\) => navigate\('\/dashboard'\)\}/.test(stylePage) && styleScreens >= 3 && (stylePage.match(/<BackToProjects \/>/g) || []).length === styleScreens, 'Style page: a Projects button on every state');
+// The back-to-Projects button is now the shared WorkspaceNavigation (its first
+// entry is Projects → /dashboard), rendered on every state of the page.
+const workspaceNav = read('client/src/components/WorkspaceNavigation.jsx');
+ok(/path: '\/dashboard', label: 'Projects'/.test(workspaceNav) && styleScreens >= 3 && (stylePage.match(/<WorkspaceNavigation active="\/style" \/>/g) || []).length === styleScreens, 'Style page: a Projects button on every state');
 for (const lang of ['en', 'fr']) {
     const ed = JSON.parse(read(`client/src/locales/${lang}/editor.json`)).socialPublisher;
     const da = JSON.parse(read(`client/src/locales/${lang}/dashboard.json`)).planner;

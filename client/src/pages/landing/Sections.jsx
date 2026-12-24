@@ -214,7 +214,6 @@ export const SpeedProof = () => {
 
 export const Repurpose = () => {
     const { t } = useTranslation('landing');
-    const still = useReducedMotion();
 
     return (
         <section className="vl-sec" id="features">

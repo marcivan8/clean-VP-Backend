@@ -31,7 +31,9 @@ import { authFetch }  from '../utils/authFetch.js';
 import { pollJobResult } from '../utils/jobPoller.js';
 import { stepLabel } from './stepLabels.js';
 import useTimelineStore  from '../store/useTimelineStore.js';
+import { clearRokaUndoCheckpoint, saveRokaUndoCheckpoint } from './rokaUndoCheckpoint.js';
 import { TimelineActions } from '../timeline/index.js';
+import { captionEntries } from '../timeline/captionTrack.js';
 import { getMainVideoTrackId } from '../timeline/rippleDelete.js';
 import { mediaBunnyService } from '../services/MediaBunnyService.js';
 import useAIStore from '../store/useAIStore.js';
@@ -47,6 +49,9 @@ import { mergeColorGrade, normalizeColorGradeAdjustments } from './colorGradeUti
 import { mapTranscriptToTimeline, listMainTrackSources, resolveClipSourcePath } from '../timeline/transcriptMap.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { transcriptForAssetRange } from '../timeline/assetTranscript.js';
+import { mapSourceRangesToTimeline, mergeTimelineRanges, groupSpeakerRangesByAsset } from './interviewTimelineRanges.js';
+import { identifyInterviewRolesAcrossAssets } from './interviewSpeakerIdentity.js';
+import { buildInterviewLayoutTracks } from './interviewLayouts.js';
 import { transcriptionManager } from './TranscriptionManager.js';
 // R68 — AI Animation Intelligence. `animate_automatically` applies the
 // server's resolved plan (AnimationKnowledgeGraph.js) the exact same way
@@ -56,7 +61,7 @@ import { applyPresetToClip, AUTO_ANIMATE } from '../motion/ClipAdapter.js';
 // R92 — motion written by the AI (with a rules fallback)
 import { composeMotion, planMotionFromBrief, COMPOSED } from '../motion/MotionComposer.js';
 import { normalizeMatte } from '../motion/MatteSettings.js';
-import { sfxLevel, sfxVolume, collectSfxCues, collectSceneSfxCues, mergeSfxCues, isSfxCueTooClose, sfxKindForEvent, SFX_QUERIES } from './sfxCues.js'; // R92 round A
+import { sfxLevel, sfxVolume, collectSfxCues, collectSceneSfxCues, collectChapterSfxCues, mergeSfxCues, isSfxCueTooClose, sfxKindForEvent, SFX_QUERIES } from './sfxCues.js'; // R92 round A
 import { buildStickerPlacement } from '../motion/StickerLibraryAdapter.js'; // R97
 import { brandPromptProfile } from '../motion/BrandKit.js';
 import { pickMotionTargets, layersForPrompt, scriptFor } from './composeMotionTargets.js';
@@ -64,12 +69,12 @@ import { selectAnimateMoments, sfxPlayableUrl, countMoments, CLUSTER_S } from '.
 import i18next from 'i18next';
 import { resolveRetakeSource, retakeReviewLines, makeRetakeT, findTranscript } from './retakeSource.js';
 import { clipSourceWords, buildRhythmRequest, shotsToKeyframes } from './rhythmShots.js';
-import { findBestShortWindow, findShortCandidates, findShortCandidatesFallback, rangesOutside, shortWindowPool, MIN_WINDOW_SCORE } from './shortPicker.js';
+import { findShortCandidates, rangesOutside, shortWindowPool, MIN_WINDOW_SCORE } from './shortPicker.js';
 import { PLATFORM_PROFILES, MAX_SHORT_COUNT, assignPlatforms, platformsFromText } from './PlatformProfiles.js'; // R92 round B
 // R106 — a short's length comes from the content (speech density, payoffs,
-// source length, editing style) above a one-minute floor, not from a
+// source length and editing style inside the 15–60 second default range, not from a
 // per-platform constant. See agent/shortLength.js.
-import { planShortLength, fitShortCount, MIN_SHORT_SECONDS } from './shortLength.js';
+import { planShortLength, fitShortCount } from './shortLength.js';
 import { applyReferenceMotionToTimeline, buildHybridScenePlan, fallbackShortScenePlan, polishShort } from './shortPolish.js'; // R92 round C
 import { reviewAutoFinishVisuals, reviewDesignedScene } from './autoFinishVisualReview.js';
 import { auditAutoSceneComposition, shouldRejectRenderedSceneReview } from './sceneCompositionQuality.js';
@@ -78,6 +83,9 @@ import { getReferenceStyleProfile } from './referenceStyleService.js';
 import { packSegments } from './segmentPacking.js';
 import { splitClipAtSpeakerSegments } from './virtualMulticamTimeline.js';
 import { quotaReason } from '../lib/quotaReason.js';
+import { validateFillerCutProposal } from './fillerCutGuard.js';
+import { validateSpeechCutSafety } from './speechCutGuard.js';
+import { findIntroducedTimelineIntegrityIssues, snapshotTimelineIntegrityState } from './timelineIntegrityDelta.js';
 // The Auto montage path is a core edit operation. Keep its executor on a
 // static ESM import so it cannot receive an empty namespace from a stale or
 // partially resolved lazy chunk while the Auto workflow is running.
@@ -209,6 +217,26 @@ const TIMEOUTS = {
     FFMPEG_JOB:    300000,
     VERIFICATION:  10000
 };
+
+function commandTimeoutMs(command, store = null) {
+    const sourceSeconds = (store?.tracks || [])
+        .filter(track => track.type === 'video' || track.type === 'audio')
+        .flatMap(track => track.clips || [])
+        .reduce((sum, clip) => sum + Math.max(0, Number(clip.duration) || 0), 0);
+    // Large timelines need a longer deadline for an individual analysis or
+    // render step. The budget is still local to the step and is recomputed for
+    // the next command; no earlier step consumes it.
+    const mediaBudget = Math.min(60 * 60 * 1000, 5 * 60 * 1000 + sourceSeconds * 250);
+    if (command?.action === 'fillerDetect' || command?.endpoint === '/api/audio/filler/detect') {
+        return Math.max(TIMEOUTS.FILLER_EXECUTION, mediaBudget);
+    }
+    if (command?.endpoint?.includes('/captions/transcribe')) {
+        const sources = command?.args?.sources || command?.args?.files || [];
+        const count = Array.isArray(sources) ? Math.max(1, sources.length) : 1;
+        return Math.max(mediaBudget, count * TIMEOUTS.API_CALL);
+    }
+    return Math.max(command?.endpoint ? TIMEOUTS.API_CALL : TIMEOUTS.FFMPEG_JOB, mediaBudget);
+}
 
 // ─── ExecutionJob (unchanged) ─────────────────────────────────────────────────
 
@@ -508,13 +536,10 @@ export class MediaExecutionEngine {
         // usual five-minute local edit budget on interview-length footage.
         // Keep the execution deadline beyond its poll budget so it can return
         // a result or a specific poll timeout instead of being aborted.
-        const fillerAnalysisCount = (commands || []).filter(command =>
-            command?.action === 'fillerDetect' || command?.endpoint === '/api/audio/filler/detect'
-        ).length;
         const job   = new ExecutionJob(jobId, commands, {
-            timeout: fillerAnalysisCount > 0
-                ? Math.max(TIMEOUTS.FFMPEG_JOB, fillerAnalysisCount * TIMEOUTS.FILLER_EXECUTION)
-                : TIMEOUTS.FFMPEG_JOB,
+            // Each step owns its own deadline in executeCommands. The whole
+            // playbook has no fixed wall clock that can cancel later steps.
+            timeout: 0,
             onProgress: (data) => onProgress?.(data.progress)
         });
         if (signal) signal.addEventListener('abort', () => job.cancel());
@@ -556,31 +581,60 @@ export class MediaExecutionEngine {
         const timelineSignatureBefore = chapterTimelineSignature(initialTimeline);
         const transcriptKeyBefore = chapterTranscriptKey(initialTimeline);
 
-        const isMultiStep = Array.isArray(job.commands) && job.commands.length > 1;
-        if (isMultiStep) {
-            try { useTimelineStore.getState().beginHistoryGroup?.(); } catch (_) {}
+        // A grouped in-memory Undo boundary is not enough: loadProject clears
+        // that stack on refresh. Persist the exact pre-run snapshot first, then
+        // let the normal grouped history path run. If storage rejects it, do
+        // not begin an edit that the user could not reliably recover.
+        const checkpointProjectId = initialTimeline.projectId
+            || (typeof localStorage !== 'undefined' && localStorage.getItem('vp_project_id'))
+            || 'local';
+        // Auto owns one outer checkpoint for its complete playbook. Nested
+        // command jobs must not overwrite it with a checkpoint from halfway
+        // through the Auto run, or Restore after a reload would be incomplete.
+        const hasDurableParentCheckpoint = (initialTimeline._historyGroupStack || [])
+            .some(frame => frame?.snapshot?._rokaDurableCheckpoint === true);
+        const durableCheckpoint = {
+            _timelineState: initialTimeline._timelineState,
+            currentTime: initialTimeline.currentTime,
+            activeClipId: initialTimeline.activeClipId,
+            selectedClipIds: [...(initialTimeline.selectedClipIds || [])],
+            aspectRatio: initialTimeline.aspectRatio,
+            scenes: initialTimeline.scenes,
+            editHistory: [...(initialTimeline.editHistory || [])],
+            _extraState: { captions: initialTimeline.captions, duration: initialTimeline.duration },
+        };
+        if (!hasDurableParentCheckpoint && !saveRokaUndoCheckpoint(checkpointProjectId, durableCheckpoint)) {
+            clearTimeout(job.timeoutHandle);
+            job.error = 'Could not save an undo checkpoint, so ROKA did not start this edit.';
+            job.setState(EXECUTION_STATES.FAILED);
+            job.onError({ jobId: job.id, error: job.error });
+            return { success: false, jobId: job.id, state: EXECUTION_STATES.FAILED, error: job.error, completedSteps: 0, failedSteps: job.commands.length, partial: false };
         }
 
-        job.timeoutHandle = setTimeout(() => {
-            const timeoutMinutes = Math.round(job.timeout / 60000);
-            job.error = `Execution timed out after ${timeoutMinutes} minutes`;
-            console.error(`[MediaExecutionEngine] Job ${job.id} timed out after ${timeoutMinutes} minutes`, {
-                command: job.commands?.[job.currentCommandIndex]?.action || null,
-                endpoint: job.commands?.[job.currentCommandIndex]?.endpoint || null,
-            });
-            job.abortController.abort();
-            job.setState(EXECUTION_STATES.TIMEOUT);
-        }, job.timeout);
+        // Every ROKA job is one user action, even when the planner compiled a
+        // single command. Some commands perform many store writes internally;
+        // group the whole job so one Undo always returns to the exact baseline.
+        try {
+            useTimelineStore.getState().beginHistoryGroup?.({ durableCheckpointProjectId: checkpointProjectId });
+        } catch (_) {}
 
         try {
             await this.executeCommands(job);
             clearTimeout(job.timeoutHandle);
 
             if (job.state === EXECUTION_STATES.CANCELLED || job.state === EXECUTION_STATES.TIMEOUT) {
-                if (isMultiStep) {
-                    try { useTimelineStore.getState().cancelHistoryGroup?.(); } catch (_) {}
-                }
-                return { success: false, jobId: job.id, state: job.state, error: job.error || 'Job was cancelled' };
+                // Completed commands remain applied and form one undo step.
+                // The in-flight command has its own nested group and is rolled
+                // back when its abort/error returns through executeCommands.
+                try { useTimelineStore.getState().endHistoryGroup?.(); } catch (_) {}
+                const completedSteps = job.results.filter(result => result?.success === true).length;
+                const failedSteps = Math.max(0, job.commands.length - completedSteps);
+                return {
+                    success: false, jobId: job.id, state: job.state,
+                    error: job.error || 'Job was cancelled',
+                    completedSteps, failedSteps,
+                    partial: completedSteps > 0,
+                };
             }
 
             job.setState(EXECUTION_STATES.VERIFYING);
@@ -639,7 +693,7 @@ export class MediaExecutionEngine {
                             const { VideoEditorTools } = await import('./VideoEditorTools.js');
                             const refresh = await new VideoEditorTools().refreshChapterMarkersFromStory({
                                 signal: job.signal,
-                                historyAlreadyGrouped: isMultiStep,
+                                historyAlreadyGrouped: true,
                             });
                             const summary = refresh.chaptersCreated
                                 ? `${refresh.chaptersCreated} transcript-grounded chapter marker(s) added automatically.`
@@ -655,9 +709,7 @@ export class MediaExecutionEngine {
                         }
                     }
                 }
-                if (isMultiStep) {
-                    try { useTimelineStore.getState().endHistoryGroup?.(); } catch (_) {}
-                }
+                try { useTimelineStore.getState().endHistoryGroup?.(); } catch (_) {}
                 job.setState(EXECUTION_STATES.DONE);
                 job.endTime = Date.now();
                 job.setProgress(100);
@@ -665,30 +717,74 @@ export class MediaExecutionEngine {
                 job.onComplete(ok);
                 return ok;
             } else {
-                if (isMultiStep) {
-                    try { useTimelineStore.getState().cancelHistoryGroup?.(); } catch (_) {}
-                }
+                // Failed commands have already had their own nested group
+                // rolled back. Preserve successful commands as one undoable
+                // partial result; if nothing succeeded, restore the baseline.
+                const hasCompletedStep = job.results.some(result => result?.success === true);
+                if (!hasCompletedStep && !hasDurableParentCheckpoint) clearRokaUndoCheckpoint(checkpointProjectId);
+                try {
+                    if (hasCompletedStep) useTimelineStore.getState().endHistoryGroup?.();
+                    else useTimelineStore.getState().cancelHistoryGroup?.();
+                } catch (_) {}
                 job.setState(EXECUTION_STATES.FAILED);
                 const failedResult = job.results.find(r => r.success === false);
                 job.error = failedResult?.error || failedResult?.message || 'Execution verification failed';
                 job.onError({ jobId: job.id, error: job.error });
-                return { success: false, jobId: job.id, state: EXECUTION_STATES.FAILED, error: job.error };
+                const completedSteps = job.results.filter(result => result?.success === true).length;
+                const failedSteps = Math.max(0, job.commands.length - completedSteps);
+                const partial = completedSteps > 0;
+                const message = partial
+                    ? `${completedSteps} step(s) completed and remain applied as one undoable edit; ${failedSteps} step(s) did not complete. ${job.error}`
+                    : `No edit was applied. ${job.error}`;
+                return {
+                    success: false, jobId: job.id, state: EXECUTION_STATES.FAILED,
+                    error: message, completedSteps, failedSteps, partial,
+                };
             }
         } catch (err) {
             clearTimeout(job.timeoutHandle);
-            if (isMultiStep) {
-                try { useTimelineStore.getState().cancelHistoryGroup?.(); } catch (_) {}
-            }
+            // Preserve any finished steps. Each command is independently
+            // grouped below, so a thrown command has already restored its own
+            // partial writes while prior successful steps remain undoable.
+            try { useTimelineStore.getState().endHistoryGroup?.(); } catch (_) {}
             if (job.state === EXECUTION_STATES.TIMEOUT) {
-                return { success: false, jobId: job.id, state: job.state, error: job.error || 'Execution timed out', results: job.results };
+                const completedSteps = job.results.filter(result => result?.success === true).length;
+                if (completedSteps === 0 && !hasDurableParentCheckpoint) clearRokaUndoCheckpoint(checkpointProjectId);
+                return {
+                    success: false, jobId: job.id, state: job.state,
+                    error: job.error || 'Execution timed out', results: job.results,
+                    completedSteps,
+                    failedSteps: Math.max(0, job.commands.length - completedSteps),
+                    partial: completedSteps > 0,
+                };
             }
             if (err.name === 'AbortError' || job.signal.aborted) {
-                return { success: false, jobId: job.id, state: job.state, error: 'Cancelled' };
+                const completedSteps = job.results.filter(result => result?.success === true).length;
+                if (completedSteps === 0 && !hasDurableParentCheckpoint) clearRokaUndoCheckpoint(checkpointProjectId);
+                return {
+                    success: false, jobId: job.id, state: job.state,
+                    error: completedSteps > 0
+                        ? `${completedSteps} step(s) completed and remain applied as one undoable edit. The request was cancelled.`
+                        : 'Cancelled',
+                    results: job.results, completedSteps,
+                    failedSteps: Math.max(0, job.commands.length - completedSteps),
+                    partial: completedSteps > 0,
+                };
             }
             job.setState(EXECUTION_STATES.FAILED);
+            const completedSteps = job.results.filter(result => result?.success === true).length;
+            if (completedSteps === 0) clearRokaUndoCheckpoint(checkpointProjectId);
             job.error = err.message;
             job.onError({ jobId: job.id, error: err.message });
-            return { success: false, jobId: job.id, state: EXECUTION_STATES.FAILED, error: err.message, results: job.results };
+            return {
+                success: false, jobId: job.id, state: EXECUTION_STATES.FAILED,
+                error: completedSteps > 0
+                    ? `${completedSteps} step(s) completed and remain applied as one undoable edit. ${err.message}`
+                    : err.message,
+                results: job.results, completedSteps,
+                failedSteps: Math.max(0, job.commands.length - completedSteps),
+                partial: completedSteps > 0,
+            };
         }
     }
 
@@ -716,9 +812,38 @@ export class MediaExecutionEngine {
             }
 
             let result;
+            const store = useTimelineStore.getState();
+            const deadlineMs = commandTimeoutMs(command, store);
+            const stepProgressTimer = setInterval(() => {
+                const fraction = Math.min(0.92, (Date.now() - startedAt) / deadlineMs);
+                job.setProgress(Math.max(job.progress, ((i + fraction) / Math.max(1, total)) * 90));
+            }, 5000);
+            const timelineBefore = snapshotTimelineIntegrityState(store);
+            // A failed or interrupted command must not leave half of its own
+            // edits behind. Nesting preserves successful earlier commands in
+            // the enclosing one-step ROKA history group.
+            try { useTimelineStore.getState().beginHistoryGroup?.(); } catch (_) {}
+            let stepTimer;
             try {
-                result = await this.executeCommand(command, job);
+                result = await Promise.race([
+                    this.executeCommand(command, job),
+                    new Promise((_, reject) => {
+                        stepTimer = setTimeout(() => {
+                            const minutes = Math.max(1, Math.round(deadlineMs / 60000));
+                            job.error = `This step timed out after ${minutes} minutes: ${desc}`;
+                            console.error(`[MediaExecutionEngine] Job ${job.id} step ${i + 1}/${total} timed out`, {
+                                action: command.action || command.engine,
+                                endpoint: command.endpoint || null,
+                                deadlineMs,
+                            });
+                            job.setState(EXECUTION_STATES.TIMEOUT);
+                            job.abortController.abort();
+                            reject(new Error(job.error));
+                        }, deadlineMs);
+                    }),
+                ]);
             } catch (error) {
+                try { useTimelineStore.getState().cancelHistoryGroup?.(); } catch (_) {}
                 if (label) {
                     EventBus.emit(EVENT_TYPES.EDIT_STEP, {
                         jobId: job.id, index: i, total,
@@ -730,6 +855,37 @@ export class MediaExecutionEngine {
                     });
                 }
                 throw error;
+            } finally {
+                clearTimeout(stepTimer);
+                clearInterval(stepProgressTimer);
+            }
+            let integrityIssues = [];
+            if (result?.success !== false) {
+                try {
+                    integrityIssues = findIntroducedTimelineIntegrityIssues(
+                        timelineBefore,
+                        snapshotTimelineIntegrityState(useTimelineStore.getState()),
+                    );
+                } catch (integrityError) {
+                    integrityIssues = [{
+                        type: 'integrity_check_failed',
+                        message: integrityError?.message || 'Timeline integrity check failed.',
+                    }];
+                }
+                if (integrityIssues.length > 0) {
+                    const summary = integrityIssues.map(issue => issue.message).filter(Boolean).join(' ');
+                    result = {
+                        ...(result || {}),
+                        success: false,
+                        message: `This edit step was rolled back because it introduced a timeline integrity issue. ${summary}`,
+                        timelineIntegrityIssues: integrityIssues,
+                    };
+                }
+            }
+            if (result?.success === false) {
+                try { useTimelineStore.getState().cancelHistoryGroup?.(); } catch (_) {}
+            } else {
+                try { useTimelineStore.getState().endHistoryGroup?.(); } catch (_) {}
             }
             job.results.push(result);
 
@@ -746,6 +902,9 @@ export class MediaExecutionEngine {
             }
 
             job.setProgress(((i + 1) / total) * 90);
+            // Later commands may rely on the rejected timeline change. Leave
+            // prior successful commands intact and let the job report partial.
+            if (integrityIssues.length > 0) break;
         }
         return job.results;
     }
@@ -1315,7 +1474,9 @@ export class MediaExecutionEngine {
                 assetId: asset.id || null,
                 start: Math.max(0, cue.t),
                 duration: Number(asset.duration) > 0 ? Math.min(3, Number(asset.duration)) : 1,
-                volume: sfxVolume(asset.recommended_volume, level),
+                volume: Number.isFinite(Number(cue.recommendedVolume))
+                    ? Math.max(0.08, Math.min(0.35, Number(cue.recommendedVolume)))
+                    : sfxVolume(asset.recommended_volume, level),
                 isSFX: true,
                 sfxCue: cue.kind,
                 ...(cue.purpose ? { sfxPurpose: String(cue.purpose).slice(0, 140) } : {}),
@@ -1563,6 +1724,79 @@ export class MediaExecutionEngine {
         }
 
         switch (action) {
+            case 'interview_layout': {
+                const layout = ['split', 'pip', 'fullscreen'].includes(String(args.layout || '').toLowerCase())
+                    ? String(args.layout).toLowerCase() : 'fullscreen';
+                if (layout === 'fullscreen') {
+                    const result = await this.executeStoreAction({ action: 'virtual_multicam', args: {} }, job);
+                    return { ...result, action, message: result?.success
+                        ? 'Full-screen speaker framing applied across the interview.'
+                        : result?.message };
+                }
+                const before = useTimelineStore.getState();
+                const hasScene = (before.tracks || []).some(track => track.type === 'video'
+                    && (track.clips || []).some(clip => before.sceneAnalysisByAsset?.[clip.assetId]?.mode === 'duo'));
+                if (!hasScene) {
+                    const analysis = await this.executeStoreAction({ action: 'virtual_multicam', args: {} }, job);
+                    if (!analysis?.success) return { action, success: false, message: `I couldn't identify both on-screen speakers, so I left the interview unchanged. ${analysis?.message || ''}`.trim() };
+                }
+                const current = useTimelineStore.getState();
+                const built = buildInterviewLayoutTracks(current.tracks, layout, {
+                    assets: current.assets || [],
+                    scenes: current.sceneAnalysisByAsset || {},
+                    aspectRatio: current.aspectRatio || '16:9',
+                });
+                if (!built.affected) {
+                    return { action, success: false, message: `I couldn't apply the ${layout === 'pip' ? 'picture-in-picture' : 'split-screen'} interview layout because two distinct speaker frames are not available. The edit stays unchanged.` };
+                }
+                current.beginHistoryGroup?.();
+                try {
+                    current.manager?.fromLegacyTracks?.(built.tracks);
+                    useTimelineStore.setState({ tracks: current.manager?.toLegacyTracks?.() || built.tracks });
+                    useTimelineStore.getState().endHistoryGroup?.();
+                } catch (error) {
+                    useTimelineStore.getState().cancelHistoryGroup?.();
+                    return { action, success: false, message: `The ${layout} layout could not be applied: ${error.message}` };
+                }
+                return { action, success: true, message: `${layout === 'pip' ? 'Guest picture-in-picture' : 'Two-speaker split screen'} applied to ${built.affected} interview clip${built.affected === 1 ? '' : 's'}.` };
+            }
+            case 'set_speaker_identity': {
+                const identities = args.identities && typeof args.identities === 'object' ? args.identities : {};
+                const state = useTimelineStore.getState();
+                const roles = Object.entries(state.speakerMap || {});
+                let updated = 0;
+                for (const [role, rawName] of Object.entries(identities)) {
+                    if (!['interviewer', 'guest'].includes(role)) continue;
+                    const name = String(rawName || '').trim().slice(0, 80);
+                    const speaker = roles.find(([, info]) => String(info?.role || '').toLowerCase() === role);
+                    if (!name || !speaker) continue;
+                    state.setSpeakerIdentity?.(speaker[0], { name, role });
+                    updated++;
+                }
+                return updated
+                    ? { action, success: true, message: `Saved the confirmed name${updated === 1 ? '' : 's'} across the interview. Speaker cards and later edits can now use them.` }
+                    : { action, success: false, message: 'I could not match those names to confirmed interviewer and guest roles. Run speaker identification first; the timeline was unchanged.' };
+            }
+            case 'reviewColorGrade': {
+                const fresh = useTimelineStore.getState();
+                const style = fresh.editingStyle || 'talking_head';
+                fresh.beginHistoryGroup?.();
+                let result;
+                try {
+                    const { reviewAndApplyColorGrade } = await import('./visualColorGrade.js');
+                    result = await reviewAndApplyColorGrade({
+                        direction: args.direction || '',
+                        style,
+                        signal: job?.signal || job?.abortController?.signal,
+                    });
+                    if (result?.success) fresh.endHistoryGroup?.();
+                    else fresh.cancelHistoryGroup?.();
+                } catch (error) {
+                    useTimelineStore.getState().cancelHistoryGroup?.();
+                    return { action, success: false, error: error.message };
+                }
+                return { action, ...result };
+            }
             case 'translate_captions': {
                 const language = String(args.targetLanguage || '').trim().toLowerCase();
                 if (!language) return { action, success: false, message: 'Choose a language, for example “translate captions to English”.' };
@@ -1674,11 +1908,14 @@ export class MediaExecutionEngine {
                     // Fan out to every clip on every video track — one history snapshot total
                     store._saveHistory?.();
                     const videoTracks = (store.tracks || []).filter(t => t.type === 'video');
+                    let updatedClipCount = 0;
                     for (const track of videoTracks) {
                         for (const clip of (track.clips || [])) {
                             store.updateClip(track.id, clip.id, args.updates, { skipHistory: true });
+                            updatedClipCount++;
                         }
                     }
+                    return { action, success: true, updatedClipCount, message: `Updated ${updatedClipCount} timeline clip(s).` };
                 } else {
                     this._callStore(store, 'updateClip', args.trackId, args.clipId, args.updates);
                 }
@@ -1693,6 +1930,14 @@ export class MediaExecutionEngine {
             case 'applyCaptionStyleToAll': {
                 const styled = this._callStore(store, 'applyCaptionStyleToAll', args);
                 return { action, success: styled !== false, message: styled !== false ? 'Applied caption style' : 'No caption clips to style' };
+            }
+            case 'applyCaptionTrackFormat': {
+                const result = this._callStore(store, 'applyCaptionTrackFormat', args);
+                const updated = Number(result?.updated) || 0;
+                return {
+                    action, success: updated > 0, updatedClipCount: updated,
+                    message: updated > 0 ? `Formatted all ${updated} captions.` : 'No generated captions were available to format.',
+                };
             }
             case 'trimClip':       this._callStore(store, 'trimClip', args.trackId, args.clipId, args.trimFrom, args.amount); return { action, success: true };
             // There is no `rippleDelete` on the timeline store, so this used to
@@ -2538,136 +2783,32 @@ export class MediaExecutionEngine {
                 return { action, success: true, message: `Placed ${parts.join(' and ')}.` };
             }
 
-            // ── R91: Reel style, keep the strongest 15-60 s ───────────────────
-            // R93: `args.max` (when a style sets one, e.g. Reel's 120s
-            // Instagram cap) is the hard ceiling on output length; `args.target`
-            // is only a soft scoring preference. A source video already within
-            // the cap is left at its own natural length instead of being
-            // force-trimmed down to target -- that forcing (every Reel coming
-            // out at a fixed ~22s no matter the source) was the reported bug.
+            // A short is a derived deliverable, not a destructive rewrite of
+            // the user's current edit. Reuse the same picker and Shorts-panel
+            // pipeline as repurpose_shorts, always asking it for one result.
             case 'extract_short': {
-                let st = useTimelineStore.getState();
-                let words = Array.isArray(st.captions) ? [...st.captions] : [];
-
-                // 1. Caption clips carry their words in TIMELINE time already
-                if (words.length === 0) {
-                    for (const tc of (st.tracks || []).flatMap(t => t.clips || [])) {
-                        if (!Array.isArray(tc.words) || tc.words.length === 0) continue;
-                        for (const w of tc.words) {
-                            const s0 = Number(w?.start), e0 = Number(w?.end);
-                            if (Number.isFinite(s0) && Number.isFinite(e0)) words.push({ word: w.word ?? w.text, start: s0, end: e0 });
-                        }
-                    }
-                    words.sort((a, b) => a.start - b.start);
-                }
-
-                // 2. Try transcripts in store if captions array is empty
-                if (words.length === 0 && st.transcripts && Object.keys(st.transcripts).length > 0) {
-                    try {
-                        const mapped = mapTranscriptToTimeline({ tracks: st.tracks, assets: st.assets, transcripts: st.transcripts });
-                        if (Array.isArray(mapped) && mapped.length > 0) {
-                            words = mapped;
-                            st.setCaptions?.(mapped);
-                        }
-                    } catch (err) {
-                        console.warn('[extract_short] transcript map fallback failed:', err);
-                    }
-                }
-
-                // 3. If still empty, auto-transcribe main track sources so the short can be identified
-                if (words.length === 0 && job?.signal) {
-                    const sources = listMainTrackSources(st.tracks, st.assets);
-                    if (sources.length > 0) {
-                        await this._captionMainTrackSources(sources, { language: 'auto', style: 'default' }, job, '/api/captions/generate', { skipHistory: true });
-                        st = useTimelineStore.getState();
-                        words = Array.isArray(st.captions) ? [...st.captions] : [];
-                    }
-                }
-
-                if (words.length === 0) {
-                    return { action, success: false, message: 'Picking the best moment needs a transcript. Run "add captions" first.' };
-                }
-                // R106 — a short runs a minute at minimum unless the user named
-                // a length themselves ("a 30 second short"), which `explicit`
-                // carries down from the planner. A floor nobody can override
-                // is not a default, it is a cage.
-                const explicitLen = args.explicit === true;
-                const floor = explicitLen ? 10 : MIN_SHORT_SECONDS;
-                const target = Math.min(180, Math.max(floor, Number(args.target) || MIN_SHORT_SECONDS));
-                const cap = Number.isFinite(Number(args.max)) && Number(args.max) > 0
-                    ? Math.min(180, Math.max(floor, Number(args.max)))
-                    : target;
-                const tracks = st.tracks || [];
-                const total = tracks.reduce((m, t) => Math.max(m, ...(t.clips || []).map(c => (Number(c.start) || 0) + (Number(c.duration) || 0))), 0);
-                if (total <= cap + 1) {
-                    return { action, success: true, message: `The video is already ${Math.round(total)} s, within the ${cap} s limit. Nothing was cut.` };
-                }
-                const events = await this._fetchSemanticEvents();
-                // Scored against the cap, not the (possibly much smaller)
-                // soft target: when a trim is unavoidable it should use as
-                // much of the allowed length as the content supports, not
-                // collapse to the style's typical/preferred length.
-                // R159 — same arbitration as repurpose_shorts, with one
-                // difference that matters: this path CUTS the timeline on an
-                // explicit request, so the judge can reorder the candidates
-                // but nothing here refuses to act on its say-so. A doubted
-                // pick is disclosed below instead.
-                const slot = { target: cap, min: Math.min(15, cap), max: cap };
-                const judgePool = shortWindowPool(words, { events, slots: [slot], lengthMode: 'cap', perSlot: 4, limit: 6 });
-                const shortJudge = await this._judgeShortWindows(judgePool, {
-                    editingStyle: st.editingStyle || null,
-                    duration: Math.round(total),
-                    opening: words.slice(0, 40).map(w => w?.word ?? w?.text ?? '').join(' ').trim() || null,
-                });
-                const win = findBestShortWindow(words, { events, ...slot, judgeScores: shortJudge });
-                if (!win) {
-                    return { action, success: false, message: 'No sentence-aligned moment of the right length was found in the transcript.' };
-                }
-                const ranges = rangesOutside(win, total);
-                if (ranges.length === 0) {
-                    return { action, success: true, message: 'The strongest moment already covers the whole video. Nothing was cut.' };
-                }
-                const cut = st.cutTimelineRanges(ranges);
-                if (!cut) return { action, success: false, message: 'The short could not be cut from the timeline.' };
-                const len = Math.round(Math.min(total, win.end + 0.3) - Math.max(0, win.start - 0.15));
-                const hook = win.hookEvent
-                    ? (win.hookEvent === 'VERBAL_HOOK'
-                        ? ' It opens on a hook in the words.'
-                        : ' It opens on a key moment.')
-                    : '';
-
-                // R158 — this path CUTS the timeline, so it does not refuse a
-                // weak pick (the user asked for a short). It says so instead.
-                // Without this, "Kept the strongest 60 s" read identically
-                // whether the passage was genuinely the best in the video or
-                // simply the least bad.
-                const fetchInfo = this._lastEventFetch || null;
-                // Weak on EITHER reading: the heuristic found nothing
-                // strong, or the judge read the passage and doubted it. Both
-                // deserve the same warning, and taking the better of the two
-                // would let one hide the other.
-                const weakScore = Math.min(
-                    Number.isFinite(win.baseScore) ? win.baseScore : win.score,
-                    win.score,
-                );
-                const weakPick = weakScore < MIN_WINDOW_SCORE
-                    ? ' Nothing in this video stood out strongly, so this is the best available passage rather than a clear highlight — undo if it is not the moment you wanted.'
-                    : '';
-                const eventNote = (fetchInfo && !fetchInfo.ok)
-                    ? (fetchInfo.reason === 'timeout'
-                        ? ' Moment detection timed out, so this was chosen from the words and pacing alone.'
-                        : ' Moment detection was unavailable, so this was chosen from the words and pacing alone.')
-                    : '';
-                return {
-                    action, success: true,
-                    message: `Kept the strongest ${len} s (from ${win.start.toFixed(1)} s): "${win.text.slice(0, 80)}".${hook}${weakPick}${eventNote}`,
-                    details: {
-                        score: Math.round(win.score * 100) / 100,
-                        baseScore: Number.isFinite(win.baseScore) ? Math.round(win.baseScore * 100) / 100 : null,
-                        judge: typeof win.judge === 'number' ? win.judge : null,
-                        hookEvent: win.hookEvent || null,
-                        eventsAvailable: !!(fetchInfo && fetchInfo.ok),
+                const brief = String(args.brief || args.platform || '').trim();
+                const maxSeconds = Number(args.maxSeconds) > 0
+                    ? Number(args.maxSeconds)
+                    : (Number(args.max) > 0 ? Number(args.max) : (Number(args.target) > 0 ? Number(args.target) : null));
+                const result = await this.executeStoreAction({
+                    action: 'repurpose_shorts',
+                    args: {
+                        count: 1,
+                        platforms: Array.isArray(args.platforms) ? args.platforms : platformsFromText(brief),
+                        brief,
+                        ...(maxSeconds ? { maxSeconds } : {}),
+                        ...(typeof args.runId === 'string' ? { runId: args.runId } : {}),
                     },
+                }, job);
+                if (!result || result.success === false) return result || {
+                    action, success: false, message: 'ROKA could not create the short.',
+                };
+                return {
+                    ...result,
+                    action,
+                    message: `${result.message || 'Created one short in the Shorts panel.'} The main timeline was left unchanged.`,
+                    details: { ...(result.details || {}), sourceAction: action, mainTimelineChanged: false },
                 };
             }
 
@@ -2863,6 +3004,7 @@ export class MediaExecutionEngine {
                         const semanticCues = await this._fetchSemanticSfxCues(liveAfterMotion, job?.signal);
                         const cues = mergeSfxCues(
                             semanticCues,
+                            collectChapterSfxCues(afterMotion, { level: lvl }),
                             collectSceneSfxCues(afterMotion, (liveAfterMotion.assets || []).filter(asset => !isReferenceAsset(asset)), { level: lvl }),
                             collectSfxCues(afterMotion, { level: lvl }),
                         ).filter(cue => !autoSfxTimes.some(at => Math.abs(at - cue.t) < 0.8));
@@ -2907,6 +3049,7 @@ export class MediaExecutionEngine {
                 const semanticCues = await this._fetchSemanticSfxCues(st, job?.signal, args.skillGuidance);
                 const cues = mergeSfxCues(
                     semanticCues,
+                    collectChapterSfxCues(st.tracks, { level }),
                     collectSceneSfxCues(st.tracks, (st.assets || []).filter(asset => !isReferenceAsset(asset)), { level }),
                     collectSfxCues(st.tracks, { level }),
                 );
@@ -3550,6 +3693,24 @@ export class MediaExecutionEngine {
                 // A copy: the fallbacks below must never push into the store's array.
                 let words = Array.isArray(st.captions) ? [...st.captions] : [];
 
+                // The global captions array can contain only the last clip
+                // transcribed in a multi-asset run. Rebuild the edit-clock word
+                // stream from every source transcript before selecting moments;
+                // source-keyed mapping is deterministic and follows the current
+                // timeline order/trim offsets.
+                if (st.transcripts && Object.keys(st.transcripts).length > 0) {
+                    try {
+                        const { mapTranscriptToTimeline } = await import('../timeline/transcriptMap.js');
+                        const mapped = mapTranscriptToTimeline({ tracks: st.tracks, assets: st.assets, transcripts: st.transcripts });
+                        if (mapped.length > 0) {
+                            words = mapped;
+                            st.setCaptions?.(mapped);
+                        }
+                    } catch (err) {
+                        console.warn('[repurpose_shorts] authoritative timeline transcript map failed:', err);
+                    }
+                }
+
                 // 1. Caption clips carry their words in TIMELINE time already
                 //    (toLegacyTracks applies the placement's wordShift). Titles
                 //    and other text without word timings are not speech.
@@ -3581,18 +3742,18 @@ export class MediaExecutionEngine {
                 // R101: ceiling raised from 5 to MAX_SHORT_COUNT -- EditPlanner's
                 // autoShortCount() can now legitimately ask for more than 5 on a long
                 // upload, and a direct count request should not be silently clipped.
-                const requested = Math.max(1, Math.min(MAX_SHORT_COUNT, Number(args.count) || 3));
+                const requestedRaw = Math.max(1, Math.floor(Number(args.requestedCount) || Number(args.count) || 3));
+                const requested = Math.min(MAX_SHORT_COUNT, requestedRaw);
+                const countLimitNote = requestedRaw > MAX_SHORT_COUNT
+                    ? ` The request was for ${requestedRaw}; this run supports up to ${MAX_SHORT_COUNT} shorts, so the requested count was capped at ${MAX_SHORT_COUNT}.`
+                    : '';
                 const total = (st.tracks || []).reduce((m, t) => Math.max(m, ...(t.clips || []).map(c => (Number(c.start) || 0) + (Number(c.duration) || 0))), 0);
                 if (total < 10) {
                     return { action, success: false, message: `The video is ${Math.round(total)} s long, too short to cut shorts out of.` };
                 }
 
-                // R106 — shorts run a minute at minimum. That changes how many
-                // fit: three non-overlapping minutes need better than three
-                // minutes of source. Asking for more than the material holds
-                // used to come back as "2 more could not fit without
-                // overlapping", which reads like a failure rather than
-                // arithmetic. Cut the count to what fits and say so once.
+                // R106 — the default short range is 15–60 seconds. Count is
+                // based on the planned target so windows remain non-overlapping.
                 const events = await this._fetchSemanticEvents();
                 const editingStyle = st.editingStyle || null;
 
@@ -3642,16 +3803,14 @@ export class MediaExecutionEngine {
                     });
                 }
 
-                let found = words.length > 0 ? findShortCandidates(words, { events, slots, report: pickReport, judgeScores }) : [];
-
-                let fallbackUsed = false;
-                if (found.length === 0) {
-                    found = findShortCandidatesFallback(total, { events, slots, tracks: st.tracks });
-                    fallbackUsed = true;
-                }
+                const found = words.length > 0
+                    ? findShortCandidates(words, { events, slots, report: pickReport, judgeScores })
+                    : [];
 
                 if (found.length === 0) {
-                    return { action, success: false, message: 'Could not extract suitable short windows from this timeline.' };
+                    return { action, success: false, message: words.length
+                        ? 'Could not find a complete, sentence-aligned 15–60 second passage in the transcript. No short was created; try a different range or add a transcript.'
+                        : 'Generate captions or add a transcript first. Shorts are not created from unscripted cut points because I cannot verify a complete-sentence ending.' };
                 }
                 const now = Date.now();
                 const shorts = found.map((f, i) => ({
@@ -3670,6 +3829,10 @@ export class MediaExecutionEngine {
                     judge: typeof f.judge === 'number' ? f.judge : null,
                     hookEvent: f.hookEvent || null,
                     title: String(f.text || '').slice(0, 90),
+                    // Preserve the exact passage used to select this short so
+                    // finishing cannot pick up stale captions from another clip.
+                    transcriptWords: words.filter(w => Number(w?.end) > f.start && Number(w?.start) < f.end)
+                        .map(w => ({ ...w })),
                     createdAt: now,
                     exportUrl: null,
                     thumbnailUrl: null,
@@ -3693,13 +3856,11 @@ export class MediaExecutionEngine {
                     ? ` ${requested} were asked for, but at about ${sizing.target} s each only ${count} fit in ${Math.round(total)} s of video without overlapping.`
                     : '';
                 const why = plans[0]?.plan?.floored
-                    ? ` They are under a minute: ${plans[0].plan.reasons[0]}.`
+                    ? ` They are under 15 seconds: ${plans[0].plan.reasons[0]}.`
                     : (plans[0]?.plan?.reasons?.length
                         ? ` Lengths follow the content: ${plans[0].plan.reasons.slice(0, 2).join(', and ')}.`
                         : '');
-                const transcriptNote = fallbackUsed
-                    ? (words.length ? ' (no full sentences fitted, so they follow the cuts)' : ' (there is no transcript yet, so they follow the cuts, not what is said; add captions and ask again for picks by content)')
-                    : '';
+                const transcriptNote = '';
 
                 // R158 — the same honesty the missing-transcript note above has
                 // always had, extended to the OTHER input the picker leans on.
@@ -3708,7 +3869,7 @@ export class MediaExecutionEngine {
                 // the opening words and length. That used to be invisible: a
                 // degraded pick reported the identical confident message.
                 const fetchInfo = this._lastEventFetch || null;
-                const eventNote = (!fallbackUsed && fetchInfo && !fetchInfo.ok)
+                const eventNote = (fetchInfo && !fetchInfo.ok)
                     ? (fetchInfo.reason === 'timeout'
                         ? ' Moment detection timed out, so these are picked from the words and pacing alone — ask again for a stronger pick.'
                         : ' Moment detection was unavailable, so these are picked from the words and pacing alone.')
@@ -3737,7 +3898,7 @@ export class MediaExecutionEngine {
                         : '');
                 return {
                     action, success: true,
-                    message: `Found ${shorts.length} short(s) from your current timeline edit${transcriptNote}: ${lines.join('; ')}.${trimmed}${why}${missText}${floorNote}${vetoNote}${eventNote}${judgeNote} In the Shorts tab each one exports finished with platform captions, key words and camera punch-ins. Your main edit is unchanged.`,
+                    message: `Found ${shorts.length} short(s) from your current timeline edit${transcriptNote}: ${lines.join('; ')}.${countLimitNote}${trimmed}${why}${missText}${floorNote}${vetoNote}${eventNote}${judgeNote} In the Shorts tab each one exports finished with platform captions, key words and camera punch-ins. Your main edit is unchanged.`,
                     details: {
                         count: shorts.length,
                         source: 'timeline_edit',
@@ -4046,6 +4207,29 @@ export class MediaExecutionEngine {
                 return { action, success: true, message: `Seeked to ${time}s` };
             }
 
+            case 'clear_captions': {
+                const fresh = useTimelineStore.getState();
+                const targets = captionEntries(fresh.tracks)
+                    .map(({ track, clip }) => ({ trackId: track.id, clipId: clip.id }));
+                if (!targets.length) {
+                    return { action, success: false, message: 'There are no generated captions on this timeline.' };
+                }
+                fresh.beginHistoryGroup?.();
+                try {
+                    targets.forEach(target => useTimelineStore.getState().removeClip(target.trackId, target.clipId, { skipHistory: true, only: true }));
+                    const afterClips = captionEntries(useTimelineStore.getState().tracks);
+                    if (afterClips.length) throw new Error(`Only ${targets.length - afterClips.length} of ${targets.length} captions were removed.`);
+                    // Keep the transcript word cache: only remove visible
+                    // caption placements so search, chaptering and regeneration
+                    // can still use the same source transcript.
+                    useTimelineStore.getState().endHistoryGroup?.();
+                } catch (error) {
+                    useTimelineStore.getState().cancelHistoryGroup?.();
+                    return { action, success: false, message: `Could not remove all captions: ${error.message}` };
+                }
+                return { action, success: true, message: `Removed all ${targets.length} caption clips.` };
+            }
+
             // ── Phrase-range cut — removes a source-file span from the timeline ──
             case 'cut_source_range': {
                 const srcStart = command.src_start ?? args.src_start ?? args.srcStart;
@@ -4142,213 +4326,184 @@ export class MediaExecutionEngine {
             case 'split_speakers': {
                 const spStore      = useTimelineStore.getState();
                 const uploadedPath = editableUploadPathFor(spStore);
-                const videoAsset   = (spStore.assets || []).find(a => a.type === 'video' && !isReferenceAsset(a));
+                const timelineVideoPlacements = (spStore.tracks || [])
+                    .filter(track => track.type === 'video')
+                    .flatMap(track => (track.clips || []).map(clip => ({ ...clip, _trackId: track.id })))
+                    .filter(clip => clip.assetId)
+                    .sort((a, b) => (Number(a.start) || 0) - (Number(b.start) || 0));
+                const timelineAssetIds = [...new Set(timelineVideoPlacements.map(clip => clip.assetId))];
+                const videoAssets = timelineAssetIds.map(id => (spStore.assets || []).find(asset =>
+                    asset.id === id && asset.type === 'video' && !isReferenceAsset(asset)
+                )).filter(Boolean);
 
-                if (!uploadedPath) {
-                    return { action, success: false, message: 'No uploaded file path found. Re-upload the video and try again.' };
-                }
-                if (!videoAsset) {
+                if (!videoAssets.length) {
                     return { action, success: false, message: 'No video asset in timeline.' };
                 }
 
-                // ── Destructive-work guard ──────────────────────────────────────
-                // split_speakers removes ALL clips on the video track(s) and rebuilds
-                // them from scratch with no metadata carried over — unlike silence/
-                // filler removal and re-running virtual_multicam, there's no sensible
-                // way to remap a per-speaker-track rebuild onto existing per-clip
-                // virtualCam angles / zoom-rhythm keyframes, so it just wipes them
-                // (see R16 in CLAUDE.md). Warn once and require the user to re-issue
-                // the command before actually destroying that work.
-                const DESTRUCTIVE_CONFIRM_WINDOW_MS = 2 * 60 * 1000;
-                const spVideoTracks = (spStore.tracks || []).filter(t => t.type === 'video');
-                const spExistingClips = spVideoTracks.flatMap(t => t.clips || []);
-                const spVmCount = spExistingClips.filter(c => c.virtualCam).length;
-                const spZoomCount = spExistingClips.filter(c => c.keyframes?.scale?.length).length;
-                const spHasPriorWork = spVmCount > 0 || spZoomCount > 0;
-
-                const pending = this._pendingSplitSpeakersConfirm;
-                const confirmedRecently = pending && (Date.now() - pending.ts) < DESTRUCTIVE_CONFIRM_WINDOW_MS;
-
-                if (spHasPriorWork && !confirmedRecently && !args.confirmed) {
-                    this._pendingSplitSpeakersConfirm = { ts: Date.now() };
-                    const parts = [];
-                    if (spVmCount > 0)   parts.push(`${spVmCount} multicam-tagged clip${spVmCount > 1 ? 's' : ''}`);
-                    if (spZoomCount > 0) parts.push(`${spZoomCount} zoom-rhythm clip${spZoomCount > 1 ? 's' : ''}`);
-                    return {
-                        action,
-                        success: false,
-                        message:
-                            `Splitting speakers will remove ${parts.join(' and ')} already applied to this video — ` +
-                            `it rebuilds the video track from scratch with no way to carry that work over.\n\n` +
-                            `Run "split speakers" again if you want to proceed anyway — it won't ask twice within the next couple of minutes.`,
-                    };
-                }
-                this._pendingSplitSpeakersConfirm = null; // consumed
-
                 const spLanguage = args.language || null;
-
-                // ── 1. Diarization — CACHE FIRST ──────────────────────────────
-                // This used to unconditionally queue a fresh diarize job (1–5 min)
-                // even when `detect_speakers` had just produced exactly this data.
-                // Running the atomic chain therefore paid for diarization twice.
-                // `_getDiarizationForAsset` resolves cache → speakerMap → new job,
-                // so the chain is now free and `split_by_speaker` on its own still
-                // works standalone (it falls through to queuing the job).
-                let words, speakers;
-                const spCached = await this._getDiarizationForAsset(videoAsset.id, {
-                    isPrimary: true,
-                    signal: job?.signal ?? null,
-                });
-
-                if (spCached?.words?.length) {
-                    ({ words, speakers } = spCached);
-                    console.log(`[MediaExecutionEngine] split_speakers: reusing cached diarization (${words.length} words, ${speakers.length} speaker(s)) — no job queued`);
-                } else {
-                    console.log('[MediaExecutionEngine] split_speakers: no cached diarization — queuing job…');
-                    const diarizeRes = await authFetch('/api/interview/split-speakers', {
-                        method: 'POST',
-                        body:   JSON.stringify({
-                            filename: uploadedPath,
-                            ...(spLanguage ? { language: spLanguage } : {}),
-                        }),
+                // Diarization labels restart for every source file. Analyze each
+                // unique source once, map locally identified roles to stable
+                // project-wide speaker lanes, and build every lane before any
+                // timeline mutation so a failed source never leaves a half split.
+                const speakerMapInit = {};
+                const laneByIdentity = new Map();
+                const diarizationByAsset = {};
+                for (const [assetIndex, asset] of videoAssets.entries()) {
+                    const sourcePath = resolveAssetServerPath(asset)
+                        || (assetIndex === 0 ? uploadedPath : null);
+                    if (!sourcePath) throw new Error(`No source path found for ${asset.name || asset.id}; no timeline clips were changed.`);
+                    let diar = await this._getDiarizationForAsset(asset.id, {
+                        isPrimary: assetIndex === 0,
+                        signal: job?.signal ?? null,
                     });
-                    if (!diarizeRes.ok) {
-                        const errBody = await diarizeRes.json().catch(() => ({}));
-                        throw new Error(errBody.error || `split-speakers returned ${diarizeRes.status}`);
+                    if (!diar?.words?.length) {
+                        const diarizeRes = await authFetch('/api/interview/split-speakers', {
+                            method: 'POST',
+                            body: JSON.stringify({ filename: sourcePath, ...(spLanguage ? { language: spLanguage } : {}) }),
+                        });
+                        if (!diarizeRes.ok) {
+                            const errBody = await diarizeRes.json().catch(() => ({}));
+                            throw new Error(`${asset.name || asset.id}: ${errBody.error || `split-speakers returned ${diarizeRes.status}`}`);
+                        }
+                        const { jobId } = await diarizeRes.json();
+                        if (!jobId) throw new Error(`Diarization for ${asset.name || asset.id} returned no job id.`);
+                        diar = await pollJobResult(jobId, job.signal);
+                        if (!diar?.words?.length) throw new Error(`Diarization returned no words for ${asset.name || asset.id}.`);
+                        useTimelineStore.getState().setAssetDiarization?.(asset.id, diar);
                     }
-                    const { jobId: diarizeJobId } = await diarizeRes.json();
-                    if (!diarizeJobId) throw new Error('split-speakers did not return a jobId');
-
-                    console.log(`[MediaExecutionEngine] split_speakers: polling job ${diarizeJobId}…`);
-                    const diarizeResult = await pollJobResult(diarizeJobId, job.signal);
-                    if (!diarizeResult?.words?.length) {
-                        return { action, success: false, message: 'Diarization returned no words — check that ASSEMBLYAI_API_KEY or DIARIZE_SERVICE_URL is configured.' };
-                    }
-                    ({ words, speakers } = diarizeResult);
-                    // Cache so a later multicam/angle step doesn't re-pay for it
-                    useTimelineStore.getState().setAssetDiarization?.(videoAsset.id, { words, speakers });
-                }
-                console.log(`[MediaExecutionEngine] split_speakers: ${words.length} words, ${speakers.length} speaker(s): ${speakers.join(', ')}`);
-
-                if (speakers.length < 2) {
-                    // Persist the diarization result even though there's nothing to
-                    // split. virtual_multicam reads speakerMap as its primary word
-                    // source — returning early without storing it left the compound
-                    // "split speakers + multicam" flow with no diarization data, so
-                    // multicam bailed with "needs speaker diarization" and silently
-                    // changed nothing. Solo mode works fine off a single speaker.
-                    const soloMap = {};
-                    for (const spk of speakers) {
-                        soloMap[spk] = { role: null, label: null, words: words.filter(w => w.speaker === spk) };
-                    }
-                    if (Object.keys(soloMap).length > 0) {
-                        useTimelineStore.getState().setSpeakerMap(soloMap);
-                        console.log(`[MediaExecutionEngine] split_speakers: 1 speaker — speakerMap stored for downstream commands`);
-                    }
-                    return {
-                        action,
-                        success: true,
-                        message: `Only one speaker detected in this video (${words.length} words). Nothing to split — "interview angles" will use single-speaker wide/mid/close framing, or try "make it more dynamic".`,
-                    };
+                    diarizationByAsset[asset.id] = diar;
                 }
 
-                // ── 3. Build per-speaker clip ranges ─────────────────────────
-                const videoDuration = videoAsset.duration || videoAsset.sourceDuration || 0;
-                const buildRes = await authFetch('/api/interview/build-tracks', {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        words,
-                        speakers,
-                        videoDuration,
-                        assetId: videoAsset.id,
-                    }),
-                });
-                if (!buildRes.ok) throw new Error(`build-tracks returned ${buildRes.status}`);
-                const { tracks: speakerTracks } = await buildRes.json();
-                if (!speakerTracks?.length) {
-                    return { action, success: false, message: 'build-tracks returned no tracks.' };
+                let rolesByAsset = {};
+                try {
+                    rolesByAsset = await identifyInterviewRolesAcrossAssets(authFetch, diarizationByAsset);
+                } catch (roleError) {
+                    console.warn('[MediaExecutionEngine] project-wide speaker-role analysis unavailable:', roleError.message);
                 }
+
+                for (const asset of videoAssets) {
+                    const diar = diarizationByAsset[asset.id];
+                    const localSpeakers = diar.speakers?.length
+                        ? diar.speakers
+                        : [...new Set(diar.words.map(word => word.speaker).filter(Boolean))].sort();
+                    if (!localSpeakers.length) throw new Error(`No speaker labels were returned for ${asset.name || asset.id}.`);
+
+                    const trackResponse = await authFetch('/api/interview/build-tracks', {
+                        method: 'POST',
+                        body: JSON.stringify({ words: diar.words, speakers: localSpeakers,
+                            videoDuration: asset.duration || asset.sourceDuration || 0, assetId: asset.id }),
+                    });
+                    if (!trackResponse.ok) throw new Error(`build-tracks failed for ${asset.name || asset.id}.`);
+                    const { tracks: localTracks } = await trackResponse.json();
+                    const roleBySpeaker = {};
+                    for (const speaker of localSpeakers) {
+                        const roleInfo = rolesByAsset?.[asset.id]?.[speaker];
+                        const role = roleInfo?.confidence >= 0.6 && ['interviewer', 'guest'].includes(roleInfo.role)
+                            ? roleInfo.role : null;
+                        const identity = role || `${asset.id}:${speaker}`;
+                        roleBySpeaker[speaker] = { role, identity };
+                        const label = role === 'interviewer' ? 'Interviewer'
+                            : role === 'guest' ? 'Guest'
+                                : `Speaker ${String(localSpeakers.indexOf(speaker) + 1).padStart(2, '0')} · ${asset.name || asset.id}`;
+                        if (!speakerMapInit[identity]) speakerMapInit[identity] = {
+                            assetId: null, role, label, words: [], wordsByAsset: {},
+                        };
+                        const localWords = diar.words.filter(word => word.speaker === speaker)
+                            .map(word => ({ ...word, speaker: identity, assetId: asset.id }));
+                        speakerMapInit[identity].words.push(...localWords);
+                        speakerMapInit[identity].wordsByAsset[asset.id] = localWords;
+                    }
+
+                    for (const localTrack of (localTracks || [])) {
+                        const speaker = localTrack.speaker;
+                        const mapping = roleBySpeaker[speaker];
+                        if (!mapping) continue;
+                        let lane = laneByIdentity.get(mapping.identity);
+                        if (!lane) {
+                            lane = { speaker: mapping.identity, role: mapping.role, clips: [] };
+                            laneByIdentity.set(mapping.identity, lane);
+                        }
+                        lane.clips.push(...(localTrack.clips || []).map(clip => ({ ...clip, assetId: asset.id })));
+                    }
+                    console.log(`[MediaExecutionEngine] split_speakers: ${asset.name}: ${diar.words.length} words, ${localSpeakers.length} local speaker(s)`);
+                }
+                const speakerTracks = [...laneByIdentity.values()];
+                if (!speakerTracks.length) return { action, success: false, message: 'No speaker tracks could be built. No timeline clips were changed.' };
 
                 // ── 4. Populate the timeline ──────────────────────────────────
-                // Re-read store so we have the freshest track list.
-                const freshStore     = useTimelineStore.getState();
-                const proxyUrl       = videoAsset.proxyUrl || videoAsset.url || '';
-                const existingVTrack = freshStore.tracks?.find(t => t.type === 'video');
+                // Speaker turns are in source-file time, while placements can
+                // start later on the timeline and can be trimmed or sped up.
+                // Map each turn through every placement of this source asset.
+                // Keep the original media as the continuity/audio bed: the old
+                // implementation deleted every video placement, including the
+                // other uploaded interview files, then rebuilt only this asset's
+                // turns. Gaps between speech turns and all other assets became
+                // black, and hundreds of individual mutations exhausted undo.
+                const freshStore = useTimelineStore.getState();
+                const sourcePlacements = (freshStore.tracks || [])
+                    .filter(track => track.type === 'video')
+                    .flatMap(track => (track.clips || [])
+                        .map(clip => ({ ...clip, _trackId: track.id })));
 
-                speakerTracks.forEach(({ clips: spClips }, idx) => {
-                    const label = `Speaker ${String(idx + 1).padStart(2, '0')}`;
-                    let trackId;
-
-                    if (idx === 0 && existingVTrack) {
-                        // Reuse the first video track — remove its existing clips
-                        trackId = existingVTrack.id;
-                        (existingVTrack.clips || []).forEach(c => {
-                            useTimelineStore.getState().removeClip(trackId, c.id);
+                // A split is one undoable operation regardless of turn count.
+                // The original video clips remain in place so pauses and other
+                // source assets stay visible and the source audio remains intact.
+                const timelineStore = useTimelineStore.getState();
+                timelineStore.beginHistoryGroup?.();
+                try {
+                    for (const [idx, { speaker, clips: spClips }] of speakerTracks.entries()) {
+                        const role = speakerTracks[idx]?.role || null;
+                        const label = role === 'interviewer' ? 'Interviewer'
+                            : role === 'guest' ? 'Guest'
+                                : `Speaker ${String(idx + 1).padStart(2, '0')}`;
+                        const mappedClips = spClips.flatMap(clip => mapSourceRangesToTimeline(
+                            [clip], sourcePlacements, clip.assetId,
+                        ).map(mapped => ({ ...mapped, assetId: clip.assetId })));
+                        if (!mappedClips.length) continue;
+                        const trackId = useTimelineStore.getState().addTrack('video');
+                        useTimelineStore.getState().renameTrack(trackId, label);
+                        mappedClips.forEach((clip, clipIdx) => {
+                            const asset = videoAssets.find(item => item.id === clip.assetId);
+                            const proxyUrl = asset?.proxyUrl || asset?.url || '';
+                            useTimelineStore.getState().addClip(trackId, {
+                                id: `sp${idx}-${clip.assetId}-${clipIdx}-${Date.now()}`,
+                                assetId: clip.assetId,
+                                name: `${label} · clip ${clipIdx + 1}`,
+                                type: 'video',
+                                url: proxyUrl,
+                                sourceUrl: asset?.sourceUrl || proxyUrl,
+                                offset: clip.offset,
+                                start: clip.start,
+                                duration: clip.duration,
+                                sourceDuration: asset?.duration || asset?.sourceDuration || clip.duration,
+                                // The original placement carries audio. These
+                                // visual speaker lanes must not double it.
+                                volume: 0,
+                            });
                         });
-                        useTimelineStore.getState().renameTrack(trackId, label);
-                    } else {
-                        trackId = useTimelineStore.getState().addTrack('video');
-                        // addTrack returns the id directly
-                        useTimelineStore.getState().renameTrack(trackId, label);
                     }
-
-                    // Place each speaker clip at its natural source-video position
-                    spClips.forEach((clip, clipIdx) => {
-                        useTimelineStore.getState().addClip(trackId, {
-                            id:           `sp${idx}-clip${clipIdx}-${Date.now()}`,
-                            assetId:      videoAsset.id,
-                            name:         `${label} · clip ${clipIdx + 1}`,
-                            type:         'video',
-                            url:          proxyUrl,
-                            sourceUrl:    videoAsset.sourceUrl || proxyUrl,
-                            offset:       clip.start,     // source video position
-                            start:        clip.start,     // timeline position = source position
-                            duration:     clip.duration,
-                            sourceDuration: clip.duration,
-                        });
-                    });
-                });
+                    useTimelineStore.getState().endHistoryGroup?.();
+                } catch (placementError) {
+                    useTimelineStore.getState().cancelHistoryGroup?.();
+                    throw placementError;
+                }
 
                 // ── 5. Persist speakerMap ─────────────────────────────────────
                 // Group words by speaker so ContextGenerator can include them in
                 // GPT-4o context — enabling remove_speaker and semantic_cut.
-                const speakerMapInit = {};
-                for (const spk of speakers) {
-                    speakerMapInit[spk] = {
-                        role:  null,
-                        label: null,
-                        words: words.filter(w => w.speaker === spk),
-                    };
-                }
                 useTimelineStore.getState().setSpeakerMap(speakerMapInit);
-                console.log(`[MediaExecutionEngine] speakerMap stored: ${speakers.join(', ')}`);
-
-                // ── 6. Identify speaker roles (non-blocking) ──────────────────
-                // Fire-and-forget: enriches speakerMap with role labels (interviewer/guest).
-                // Failure is safe — speakerMap still works with null roles.
-                authFetch('/api/interview/identify-speakers', {
-                    method: 'POST',
-                    body: JSON.stringify({ words, speakers }),
-                }).then(async r => {
-                    if (!r.ok) return;
-                    const roles = await r.json();
-                    const store = useTimelineStore.getState();
-                    for (const [spk, info] of Object.entries(roles)) {
-                        if (info?.role) {
-                            store.setSpeakerRole(spk, info.role, info.role === 'interviewer' ? 'Interviewer' : 'Guest');
-                        }
-                    }
-                    console.log('[MediaExecutionEngine] speaker roles identified:', JSON.stringify(roles));
-                }).catch(e => console.warn('[MediaExecutionEngine] identify-speakers failed (non-critical):', e.message));
+                console.log(`[MediaExecutionEngine] speakerMap stored: ${Object.keys(speakerMapInit).join(', ')}`);
 
                 const summary = speakerTracks
-                    .map((t, i) => `Speaker ${i + 1}: ${t.clips.length} clip${t.clips.length !== 1 ? 's' : ''}`)
+                    .map((t, i) => `${t.role === 'interviewer' ? 'Interviewer' : t.role === 'guest' ? 'Guest' : `Speaker ${i + 1}`}: ${t.clips.length} clip${t.clips.length !== 1 ? 's' : ''}`)
                     .join(' · ');
 
+                const roleCount = Object.values(rolesByAsset).reduce((count, roles) =>
+                    count + Object.values(roles || {}).filter(info => info?.confidence >= 0.6 && ['interviewer', 'guest'].includes(info?.role)).length, 0);
                 return {
                     action,
                     success: true,
-                    message: `Split into ${speakerTracks.length} speaker tracks — ${summary}. You can now say "remove the interviewer" or "cut everything the guest says".`,
+                    message: `Split into ${speakerTracks.length} speaker tracks — ${summary}. Interviewer/guest roles were inferred from dialogue across ${videoAssets.length} source clip${videoAssets.length === 1 ? '' : 's'}${roleCount ? ` (${roleCount} role assignments)` : ''}. Who is the interviewer, and who is the guest? Reply “Interviewer is [name] and guest is [name]”; I’ll save each name once for the whole interview.`,
                 };
             }
 
@@ -4387,6 +4542,9 @@ export class MediaExecutionEngine {
                 // Fallback: if role is 'interviewer' and no match, pick the speaker
                 // with fewer total words (interviewers speak less than guests on average).
                 if (!targetId && role) {
+                    if (args.requireRoleMatch) {
+                        return { action, success: false, message: `I couldn't verify who the guest is across these clips, so I left the timeline unchanged. Run speaker identification or confirm the speaker roles first.` };
+                    }
                     const sorted = Object.entries(speakerMap).sort(
                         (a, b) => (a[1].words?.length || 0) - (b[1].words?.length || 0)
                     );
@@ -4408,63 +4566,52 @@ export class MediaExecutionEngine {
                     return { action, success: true, message: `No words found for ${targetInfo.label || targetId}.` };
                 }
 
-                // Group consecutive words (gap ≤ 0.5s) into segments to cut
-                const MERGE_GAP = 0.5;
-                const segments = [];
-                let segStart = targetWords[0].start;
-                let segEnd   = targetWords[0].end;
-
-                for (let i = 1; i < targetWords.length; i++) {
-                    const w = targetWords[i];
-                    if ((w.start - segEnd) <= MERGE_GAP) {
-                        segEnd = w.end;
-                    } else {
-                        segments.push({ start: segStart, end: segEnd });
-                        segStart = w.start;
-                        segEnd   = w.end;
-                    }
-                }
-                segments.push({ start: segStart, end: segEnd });
+                // Group consecutive words (gap ≤ 0.5s) in each source clock.
+                // SPEAKER_00 labels and timestamps are local to each source
+                // asset, so joining them before mapping can merge unrelated
+                // moments from different files.
+                const wordsByAsset = targetInfo.wordsByAsset && Object.keys(targetInfo.wordsByAsset).length
+                    ? targetInfo.wordsByAsset
+                    : targetWords.reduce((groups, word) => {
+                        if (word.assetId) (groups[word.assetId] ||= []).push(word);
+                        return groups;
+                    }, {});
+                // Cut only the selected speaker's word spans. A 0.5 s merge
+                // can eat the beginning of the other person's answer when
+                // they start immediately after a question; keep the join gap
+                // narrow so answer words and their timing remain intact.
+                const sourceSegmentsByAsset = groupSpeakerRangesByAsset(wordsByAsset, 0.12);
+                const segments = Object.values(sourceSegmentsByAsset).flat();
 
                 console.log(`[MediaExecutionEngine] remove_speaker: cutting ${segments.length} segments for ${targetId} (${targetInfo.role || 'unknown role'})`);
 
-                // Apply cuts in reverse order so earlier indices stay valid
-                const videoTrack = useTimelineStore.getState().tracks?.find(t => t.type === 'video');
-                if (!videoTrack) {
+                const current = useTimelineStore.getState();
+                const videoTracks = (current.tracks || []).filter(t => t.type === 'video');
+                if (!videoTracks.length) {
                     return { action, success: false, message: 'No video track found.' };
                 }
 
-                let cutCount = 0;
-                for (const seg of [...segments].reverse()) {
-                    const clipsInRange = videoTrack.clips.filter(c =>
-                        c.start < seg.end && (c.start + c.duration) > seg.start
-                    );
-                    for (const clip of clipsInRange) {
-                        const clipEnd = clip.start + clip.duration;
-                        // Full removal
-                        if (clip.start >= seg.start && clipEnd <= seg.end) {
-                            useTimelineStore.getState().removeClip(videoTrack.id, clip.id);
-                            cutCount++;
-                        } else if (clip.start < seg.start && clipEnd > seg.end) {
-                            // Segment is in the middle — trim the clip (keep before seg)
-                            useTimelineStore.getState().updateClip(videoTrack.id, clip.id, { duration: seg.start - clip.start });
-                            cutCount++;
-                        } else if (clip.start < seg.end && clipEnd > seg.start) {
-                            // Partial overlap — trim to exclude the speaker segment
-                            if (clip.start < seg.start) {
-                                useTimelineStore.getState().updateClip(videoTrack.id, clip.id, { duration: seg.start - clip.start });
-                            } else {
-                                const newStart = seg.end;
-                                const newDur   = clipEnd - seg.end;
-                                if (newDur > 0.1) {
-                                    useTimelineStore.getState().updateClip(videoTrack.id, clip.id, { start: newStart, offset: (clip.offset || 0) + (seg.end - clip.start), duration: newDur });
-                                } else {
-                                    useTimelineStore.getState().removeClip(videoTrack.id, clip.id);
-                                }
-                                cutCount++;
-                            }
-                        }
-                    }
+                // `speakerMap` stores diarization in source-file time. Translate
+                // it through every placement of that exact asset before cutting;
+                // treating source seconds as timeline seconds cuts unrelated clips
+                // whenever the interview was assembled from several recordings.
+                const placements = videoTracks.flatMap(track =>
+                    (track.clips || []).map(clip => ({ ...clip, _trackId: track.id })));
+                const targetAssetId = targetInfo.assetId || null;
+                let cutRanges = segments;
+                if (Object.keys(sourceSegmentsByAsset).length) {
+                    cutRanges = Object.entries(sourceSegmentsByAsset).flatMap(([assetId, ranges]) =>
+                        mapSourceRangesToTimeline(ranges, placements, assetId));
+                } else if (targetAssetId) {
+                    cutRanges = mapSourceRangesToTimeline(segments, placements, targetAssetId);
+                }
+                const mergedRanges = mergeTimelineRanges(cutRanges);
+                if (!mergedRanges.length) {
+                    return { action, success: false, message: `No timeline placement matched ${targetInfo.label || targetAssetId || 'this speaker'}; nothing was removed.` };
+                }
+                const cutCount = current.cutTimelineRanges?.(mergedRanges.map(range => [range.start, range.end])) || 0;
+                if (!cutCount) {
+                    return { action, success: false, message: 'The speaker turns could not be mapped to the timeline; no clips were changed.' };
                 }
 
                 const label = targetInfo.label || targetInfo.role || targetId;
@@ -4717,6 +4864,12 @@ export class MediaExecutionEngine {
                         // source file — frames for clip 2..N came from clip 1's video.
                         // Kept only as a last-resort fallback for the legacy flow.
                         gcsPath:    asset?.gcsPath || null,
+                        // Frame analysis only needs a small preview decode. The
+                        // raw source remains the identity/profile path, while
+                        // this proxy is preferred for the sampled frames.
+                        proxyGcsPath: typeof asset?.proxyUrl === 'string'
+                            && !/^(?:blob:|data:)/i.test(asset.proxyUrl)
+                            ? asset.proxyUrl : null,
                         filePath:   asset?.gcsPath ? null : (uploadedFP || null),
                         offset:     clipOffset,
                         duration:   clip.duration ?? 0,
@@ -4909,14 +5062,6 @@ export class MediaExecutionEngine {
                 // for face-anchor detection (detectSceneLayout — GPT-4o-mini Vision).
                 const vmUploadedPath = editableUploadPathFor(vmStore);
 
-                // Speaker roles from identify-speakers (stored in speakerMap after
-                // split_speakers) — lets the backend make the interviewer the host
-                // instead of assuming diarization label order.
-                const vmRoles = {};
-                for (const [spk, info] of Object.entries(vmStore.speakerMap || {})) {
-                    if (info?.role) vmRoles[spk] = info.role;
-                }
-
                 // ── Per-asset analysis ────────────────────────────────────────
                 // Diarization and the camera-angle plan are BOTH per-source-file:
                 // their timestamps only mean anything within the file they came
@@ -4955,9 +5100,51 @@ export class MediaExecutionEngine {
                 const vmFailedAssets    = [];
                 const vmSingleSpeakerAssets = [];
 
+                // Diarize each source once, then identify roles across the
+                // complete project. Per-file role calls let SPEAKER_00 flip
+                // between interviewer and guest when clips have different
+                // turn distributions.
+                const vmDiarizationByAsset = {};
+                for (const assetId of vmAssetIds) {
+                    const assetObj = (vmStore.assets || []).find(a => a.id === assetId);
+                    try {
+                        const diar = await this._getDiarizationForAsset(assetId, {
+                            isPrimary: assetId === vmPrimaryAssetId,
+                            signal: job?.signal ?? null,
+                        });
+                        if (diar?.words?.length) vmDiarizationByAsset[assetId] = diar;
+                        else vmFailedAssets.push({ name: assetObj?.name || assetId, reason: 'no speaker data' });
+                    } catch (diarErr) {
+                        vmFailedAssets.push({ name: assetObj?.name || assetId, reason: diarErr.message || 'speaker analysis failed' });
+                    }
+                }
+                let vmRolesByAsset = {};
+                try {
+                    vmRolesByAsset = await identifyInterviewRolesAcrossAssets(authFetch, vmDiarizationByAsset);
+                } catch (roleError) {
+                    console.warn('[virtual_multicam] project-wide speaker-role analysis unavailable:', roleError.message);
+                }
+
                 for (const assetId of vmAssetIds) {
                     const assetObj  = (vmStore.assets || []).find(a => a.id === assetId);
                     const assetName = assetObj?.name || assetId;
+
+                    // Diarization labels are file-local: SPEAKER_00 can refer to
+                    // different people in two recordings. Resolve interviewer /
+                    // guest roles against THIS asset before reusing a camera plan
+                    // or asking the planner to assign close-ups.
+                    const diar = vmDiarizationByAsset[assetId] || null;
+                    if (!diar?.words?.length) {
+                        continue;
+                    }
+                    if (requireMultipleSpeakers && new Set(diar.speakers || []).size < 2) {
+                        vmSingleSpeakerAssets.push(assetName);
+                        continue;
+                    }
+
+                    const rolesForAsset = vmRolesByAsset?.[assetId] || {};
+                    const localInterviewer = Object.entries(rolesForAsset)
+                        .find(([, info]) => info?.role === 'interviewer' && Number(info.confidence ?? 0) >= 0.6)?.[0] || null;
 
                     // Reuse a cached analysis from a prior `detect_scene` run. This is
                     // what makes `apply_angle` an instant, re-runnable step instead of
@@ -4981,6 +5168,11 @@ export class MediaExecutionEngine {
                         && cachedScene.plannerVersion >= 2
                         && cachedHasVisualAnchor
                         && cachedHasCloseUps
+                        // Old cache entries were made with the global SPEAKER_00
+                        // assumption. Invalidate one when the per-asset role map
+                        // proves it framed the guest as the interviewer.
+                        && ((diar.speakers || []).length < 2
+                            || (!!localInterviewer && cachedScene.host === localInterviewer))
                         && !args.forceReanalyze) {
                         // Count voices, not the layout: 'solo' also means one
                         // person on camera with an off-camera second speaker.
@@ -4997,26 +5189,6 @@ export class MediaExecutionEngine {
                         console.log(`[virtual_multicam] "${assetName}": cached plan has no face positions — retrying visual analysis`);
                     }
 
-                    let diar = null;
-                    try {
-                        diar = await this._getDiarizationForAsset(assetId, {
-                            isPrimary: assetId === vmPrimaryAssetId,
-                            signal:    job?.signal ?? null,
-                        });
-                    } catch (diarErr) {
-                        console.warn(`[virtual_multicam] diarization failed for "${assetName}":`, diarErr.message);
-                    }
-                    if (!diar?.words?.length) {
-                        vmFailedAssets.push({ name: assetName, reason: 'no speaker data' });
-                        continue;
-                    }
-                    if (requireMultipleSpeakers && new Set(diar.speakers || []).size < 2) {
-                        vmSingleSpeakerAssets.push(assetName);
-                        continue;
-                    }
-
-                    // Roles only apply to the asset split_speakers ran on.
-                    const rolesForAsset = assetId === vmPrimaryAssetId ? vmRoles : {};
                     const filenameForAsset = assetId === vmPrimaryAssetId
                         ? (vmUploadedPath || resolveAssetServerPath(assetObj))
                         : resolveAssetServerPath(assetObj);
@@ -5026,7 +5198,7 @@ export class MediaExecutionEngine {
                         body:   JSON.stringify({
                             words:    diar.words,
                             speakers: diar.speakers,
-                            roles:    rolesForAsset,
+                            roles:    Object.fromEntries(Object.entries(rolesForAsset).map(([speaker, info]) => [speaker, info?.role || info])),
                             frames:   [],
                             filename: filenameForAsset,  // per-asset path for Vision frame extraction
                         }),
@@ -5617,20 +5789,6 @@ export class MediaExecutionEngine {
         let transcribed = 0;
         let noSpeech = 0;
 
-        // The whole job has a single 5-min budget (runJob), sized for ONE
-        // Whisper run. With several files to transcribe, give it one budget per
-        // file so a 3-file edit isn't cancelled halfway. Never shortens it.
-        const pending = sources.filter(s => !isDone(s.key)).length;
-        if (pending > 1 && job.timeoutHandle) {
-            clearTimeout(job.timeoutHandle);
-            job.timeoutHandle = setTimeout(() => {
-                console.warn(`[MediaExecutionEngine] Job ${job.id} timed out`);
-                job.cancel();
-                job.setState(EXECUTION_STATES.TIMEOUT);
-                job.error = 'Execution timed out';
-            }, pending * TIMEOUTS.API_CALL);
-        }
-
         for (const { key } of sources) if (isDone(key)) { const f = progress.find(x => x.key === key); if (f) f.state = 'done'; }
         setFile(null, null);
 
@@ -5769,10 +5927,14 @@ export class MediaExecutionEngine {
             if (val === '$uploaded_file') {
                 // Prefer server-side path; fall back to browser file name
                 let serverPath = editableUploadPathFor(store);
+                const requestedAssetId = command.args?.asset_id || command.args?.assetId || null;
+                const requestedAsset = requestedAssetId
+                    ? (store.assets || []).find(asset => asset.id === requestedAssetId && !isReferenceAsset(asset))
+                    : null;
 
                 // Fallback for page reloads where store.uploadedFilePath was lost
-                if (!serverPath && store.assets) {
-                    const videoAsset = store.assets.find(a => a.type === 'video' && !isReferenceAsset(a));
+                if ((!serverPath || requestedAsset) && store.assets) {
+                    const videoAsset = requestedAsset || store.assets.find(a => a.type === 'video' && !isReferenceAsset(a));
                     if (videoAsset) {
                         // Prefer the asset's own gcsPath field — set directly at upload
                         // time (IDELayout.jsx: updateAsset(assetId, { gcsPath })) and
@@ -5803,7 +5965,19 @@ export class MediaExecutionEngine {
 
                 const isReferenceFile = (store.assets || []).some(asset => isReferenceAsset(asset)
                     && (asset.name === store.uploadedFile?.name || asset.file?.name === store.uploadedFile?.name));
-                resolvedPayload[key] = serverPath || (!isReferenceFile ? store.uploadedFile?.name : null) || 'video.mp4';
+                resolvedPayload[key] = requestedAsset
+                    ? (requestedAsset.gcsPath || requestedAsset.serverPath || (() => {
+                        const toGcsRawPath = (url) => {
+                            if (!url) return null;
+                            if (url.startsWith('raw/') || url.startsWith('temp/')) return url;
+                            const raw = url.match(/\/(raw\/[^?#]+)/);
+                            if (raw) return raw[1];
+                            const proxy = url.match(/\/api\/proxy\/gcs-media\/proxies\/([^/]+)\/([^/?#]+)/);
+                            return proxy ? `raw/${proxy[1]}/${proxy[2]}` : null;
+                        };
+                        return toGcsRawPath(requestedAsset.sourceUrl) || toGcsRawPath(requestedAsset.proxyUrl);
+                    })() || (!isReferenceAsset(requestedAsset) ? requestedAsset.name : null) || 'video.mp4')
+                    : serverPath || (!isReferenceFile ? store.uploadedFile?.name : null) || 'video.mp4';
                 console.log(`[MediaExecutionEngine] Resolved $uploaded_file → "${resolvedPayload[key]}"`);
             }
         }
@@ -6027,6 +6201,16 @@ export class MediaExecutionEngine {
                         analyzedAssets++;
                         const segments = result?.activeSegments || [];
                         if (!segments.length || result?.removedCount === 0) continue;
+                        const speechSafety = validateSpeechCutSafety({
+                            activeSegments: segments,
+                            plannedRemovedSegments: result?.removedRanges || [],
+                            words: detected.words,
+                            toleranceSec: 0,
+                        });
+                        if (!speechSafety.valid) {
+                            failures.push(`${source.name} (${speechSafety.reason})`);
+                            continue;
+                        }
                         const applied = this._applySegmentsToTimeline(segments, 'take', null, asset.id);
                         if (applied.applied) {
                             takeCount += Number(result.removedCount) || segments.length;
@@ -6037,12 +6221,14 @@ export class MediaExecutionEngine {
                     }
                 }
                 return {
-                    engine: 'api', success: appliedAssets.length > 0 || analyzedAssets > 0, endpoint,
+                    engine: 'api', success: appliedAssets.length > 0 || (analyzedAssets > 0 && failures.length === 0), endpoint,
                     skipped: appliedAssets.length === 0,
                     message: appliedAssets.length
                         ? `Removed repeated takes from ${appliedAssets.length} of ${sources.length} recording parts (${takeCount} cut(s)).${failures.length ? ` Could not analyze: ${failures.join(', ')}.` : ''}`
                         : analyzedAssets > 0
-                            ? 'No repeated takes found in the interview recording parts.'
+                            ? failures.length
+                                ? `Repeated-take cleanup was stopped for safety: ${failures.join('; ')}.`
+                                : 'No repeated takes found in the interview recording parts.'
                             : `Repeated-take cleanup could not analyze ${failures.join(', ')}.`,
                 };
             }
@@ -6172,20 +6358,37 @@ export class MediaExecutionEngine {
                 }
                 console.log(`[MediaExecutionEngine] ✂️  fillerDetect: ${result.fillerCount} fillers removed, ${result.activeSegments.length} active segments`);
                 const fillerClipId  = command.args?.clip_id  || null;
-                const fillerAssetId = command.args?.asset_id || null;
+                const fillerAssetId = command.args?.asset_ids?.length ? command.args.asset_ids : (command.args?.asset_id || null);
 
-                // Same editorial + frame-check refinement silence-removal gets
-                // (R17 / R25) — filler cleanup used to apply the backend's cut
-                // spans raw, with no transcript-aware pause reprieve and no
-                // on-screen check at the resulting cut points.
-                let fillerSegments = result.activeSegments;
-                if (fillerSegments.length > 1) {
-                    const fillerWords = result.words?.length > 0 ? result.words : (useTimelineStore.getState().captions || []);
-                    fillerSegments = await this._refineCutsWithIntelligence(fillerSegments, fillerWords);
-                    fillerSegments = await this._refineCutPointFrames(fillerSegments, resolvedPayload?.filename || null, fillerAssetId);
+                // Filler spans are already grounded to exact word timestamps.
+                // Pause intelligence treats the short gaps around those words
+                // as conversational pauses and can merge or rewrite retained
+                // ranges, accidentally dropping long sections of the source.
+                // Keep the detector's ranges intact and validate the proposed
+                // duration loss against the spans it actually identified.
+                const fillerSafety = validateFillerCutProposal({
+                    totalDuration: result.totalDuration,
+                    activeSegments: result.activeSegments,
+                    removedSegments: result.removedSegments,
+                });
+                if (!fillerSafety.valid) {
+                    console.error(`[MediaExecutionEngine] filler removal rejected by duration guard: ${fillerSafety.reason}`);
+                    return { engine: 'api', success: false, endpoint, skipped: true, message: fillerSafety.reason };
                 }
 
-                const applied = this._applySegmentsToTimeline(fillerSegments, 'filler', fillerClipId, fillerAssetId);
+                const fillerSpeechSafety = validateSpeechCutSafety({
+                    activeSegments: result.activeSegments,
+                    plannedRemovedSegments: result.removedSegments,
+                    words: result.words?.length ? result.words : resolvedPayload?.transcript,
+                    requireWords: true,
+                    toleranceSec: 0,
+                });
+                if (!fillerSpeechSafety.valid) {
+                    console.warn(`[MediaExecutionEngine] filler removal rejected by transcript guard: ${fillerSpeechSafety.reason}`);
+                    return { engine: 'api', success: false, endpoint, skipped: true, message: fillerSpeechSafety.reason };
+                }
+
+                const applied = this._applySegmentsToTimeline(result.activeSegments, 'filler', fillerClipId, fillerAssetId);
                 if (!applied.applied) {
                     return { engine: 'api', success: false, endpoint, skipped: true, message: `Filler removal was not applied: ${applied.reason}` };
                 }
@@ -6203,23 +6406,61 @@ export class MediaExecutionEngine {
             }
 
             // ── 5. Audio denoise / normalize ──────────────────────────────
+            let audioScopeResult = null;
             if ((command.action === 'audioDenoise' || command.action === 'audioNormalize' || command.action === 'audioEnhance') && result?.url) {
                 const timelineStore = useTimelineStore.getState();
-                const videoTrack    = timelineStore.tracks?.find(t => t.type === 'video');
-                const assetId       = videoTrack?.clips?.[0]?.assetId;
+                const requestedClipId = command.args?.clip_id || command.args?.clipId || null;
+                const requestedAssetId = command.args?.asset_id || command.args?.assetId
+                    || resolvedPayload?.assetId || resolvedPayload?.asset_id || null;
+                const requestedAssetIds = new Set([
+                    ...(Array.isArray(command.args?.asset_ids) ? command.args.asset_ids : []),
+                    ...(Array.isArray(command.args?.assetIds) ? command.args.assetIds : []),
+                    ...(Array.isArray(resolvedPayload?.assetIds) ? resolvedPayload.assetIds : []),
+                    ...(requestedAssetId ? [requestedAssetId] : []),
+                ].filter(Boolean).map(String));
+                const requestedBase = String(resolvedPayload?.filename || command.args?.filename || '')
+                    .split(/[\\/]/).pop().replace(/^\d+-/, '');
+                const filenameAsset = requestedBase
+                    ? (timelineStore.assets || []).find(asset => {
+                        const name = String(asset?.name || '').split(/[\\/]/).pop().replace(/^\d+-/, '');
+                        return name && (name === requestedBase || requestedBase.endsWith(name));
+                    })
+                    : null;
+                const assetId = requestedAssetId || filenameAsset?.id || null;
+                if (!requestedAssetIds.size && assetId) requestedAssetIds.add(String(assetId));
                 if (assetId) {
-                    // Update the asset so future clip additions use the processed URL
-                    timelineStore.updateAsset(assetId, { proxyUrl: result.url });
-                    // Backfill ALL clips that reference this asset so the player
-                    // immediately reloads from the processed file (not the original).
-                    (videoTrack?.clips || []).forEach(clip => {
-                        if (clip.assetId === assetId) {
-                            timelineStore.updateClip(videoTrack.id, clip.id, { url: result.url }, { skipHistory: true });
+                    // Backfill every matching placement across every video track.
+                    // A first-track/first-clip lookup silently processed the last
+                    // asset in some multi-clip jobs while reporting success.
+                    let updatedClips = 0;
+                    for (const track of (timelineStore.tracks || []).filter(t => t.type === 'video')) {
+                        for (const clip of (track.clips || [])) {
+                            if (requestedClipId ? clip.id !== requestedClipId
+                                : !requestedAssetIds.has(String(clip.assetId))) continue;
+                            timelineStore.updateClip(track.id, clip.id, { sourceUrl: result.url }, { skipHistory: true });
+                            updatedClips++;
                         }
-                    });
-                    console.log(`[MediaExecutionEngine] ✅ Asset and ${videoTrack?.clips?.length ?? 0} clip(s) updated with processed audio`);
+                    }
+                    if (!updatedClips) {
+                        return { engine: 'api', success: false, endpoint, skipped: true,
+                            message: requestedClipId ? 'Audio processing finished, but the selected timeline clip no longer exists. Nothing was changed.' : 'Audio processing finished, but no matching timeline asset was found. Nothing was changed.' };
+                    }
+                    // A source-wide request should update the reusable asset too;
+                    // a selected-clip request changes only that placement.
+                    if (!requestedClipId) {
+                        for (const id of requestedAssetIds) timelineStore.updateAsset(id, { proxyUrl: result.url });
+                    }
+                    console.log(`[MediaExecutionEngine] ✅ Processed ${requestedAssetIds.size || 1} source asset(s) and updated ${updatedClips} timeline placement(s)`);
+                    audioScopeResult = {
+                        processedAssetId: assetId,
+                        processedAssetIds: [...requestedAssetIds],
+                        processedAssetCount: requestedAssetIds.size || 1,
+                        updatedClipCount: updatedClips,
+                        message: `Processed ${requestedAssetIds.size || 1} source asset(s) and updated ${updatedClips} timeline clip placement(s).`,
+                    };
                 } else {
-                    console.warn('[MediaExecutionEngine] No assetId found on first clip — cannot update proxy URL');
+                    console.warn('[MediaExecutionEngine] Processed audio result has no matching asset — refusing to update an unrelated first clip');
+                    return { engine: 'api', success: false, endpoint, skipped: true, message: 'Audio processing finished, but no matching timeline asset was found. Nothing was changed.' };
                 }
             }
 
@@ -6241,6 +6482,15 @@ export class MediaExecutionEngine {
                         endpoint,
                         error: 'No repeated takes found — nothing was changed. The transcript had no segments similar enough to be a re-take.',
                     };
+                }
+                const retakeSpeechSafety = validateSpeechCutSafety({
+                    activeSegments: takeSegs,
+                    plannedRemovedSegments: result?.removedRanges || [],
+                    words: resolvedPayload?.words,
+                    toleranceSec: 0,
+                });
+                if (!retakeSpeechSafety.valid) {
+                    return { engine: 'api', success: false, endpoint, skipped: true, message: retakeSpeechSafety.reason };
                 }
                 // Show what was found before cutting (approval sheet / dialog).
                 if (Array.isArray(result?.groups) && result.groups.length > 0) {
@@ -6327,6 +6577,18 @@ export class MediaExecutionEngine {
                     );
                 }
 
+                // Pause classification and frame nudging can move boundaries
+                // into speech. Reject the proposal before touching the timeline
+                // if any transcript word is outside the kept intervals.
+                const speechWords = result.words?.length > 0
+                    ? result.words
+                    : (resolvedPayload?.transcript?.length > 0 ? resolvedPayload.transcript : (useTimelineStore.getState().captions || []));
+                const speechSafety = validateSpeechCutSafety({ activeSegments, words: speechWords, requireWords: true, toleranceSec: 0 });
+                if (!speechSafety.valid) {
+                    console.warn(`[MediaExecutionEngine] silence cleanup rejected by transcript guard: ${speechSafety.reason}`);
+                    return { engine: 'api', success: false, endpoint, skipped: true, message: speechSafety.reason };
+                }
+
                 if (!activeSegments || activeSegments.length === 0) {
                     console.warn('[MediaExecutionEngine] ⚠️  silenceDetect returned no activeSegments — nothing to cut');
                 } else {
@@ -6356,7 +6618,7 @@ export class MediaExecutionEngine {
                 }
             }
 
-            return { engine: 'api', success: true, endpoint, result };
+            return { engine: 'api', success: true, endpoint, result, ...(audioScopeResult || {}) };
 
         } catch (err) {
             clearTimeout(timeoutId);
@@ -6395,17 +6657,20 @@ export class MediaExecutionEngine {
         const cached = store.diarizationByAsset?.[assetId];
         if (cached?.words?.length) return cached;
 
-        // The asset split_speakers already ran on — reuse those words for free.
-        if (isPrimary) {
-            const spWords = Object.entries(store.speakerMap || {})
-                .flatMap(([spk, info]) => (info?.words || []).map(w => ({ ...w, speaker: w.speaker || spk })))
-                .sort((a, b) => a.start - b.start);
-            if (spWords.length > 0) {
-                const speakers = [...new Set(spWords.map(w => w.speaker).filter(Boolean))].sort();
-                const data = { words: spWords, speakers };
-                store.setAssetDiarization?.(assetId, data);
-                return data;
-            }
+        // A prior speaker split can seed the cache, but only with words from
+        // this exact source file. Speaker labels/timestamps restart per asset;
+        // flattening the whole map here assigned other recordings' turns to
+        // this asset (and could invert host/guest on reused SPEAKER_00 labels).
+        const mappedSpeakerWords = Object.entries(store.speakerMap || {}).flatMap(([spk, info]) => {
+            const assetWords = info?.wordsByAsset?.[assetId]
+                || (info?.words || []).filter(word => word.assetId === assetId);
+            return assetWords.map(word => ({ ...word, speaker: word.speaker || spk }));
+        }).sort((a, b) => a.start - b.start);
+        if (mappedSpeakerWords.length > 0) {
+            const speakers = [...new Set(mappedSpeakerWords.map(word => word.speaker).filter(Boolean))].sort();
+            const data = { words: mappedSpeakerWords, speakers };
+            store.setAssetDiarization?.(assetId, data);
+            return data;
         }
 
         const asset = (store.assets || []).find(a => a.id === assetId);
@@ -6484,31 +6749,32 @@ export class MediaExecutionEngine {
 
             // ── Get decisions: GPT endpoint first, heuristics as fallback ──────
             const decisionByIdx = {};
+            const localDecision = p => {
+                const endsMidSentence = p.before && !/[.!?…]\s*$/.test(p.before.trim());
+                if (p.dur > 2.5) return 'cut';
+                if (endsMidSentence && p.dur < 1.5) return 'shorten';
+                if (p.dur >= 1.5) return 'shorten';
+                return 'keep';
+            };
             try {
-                // The server caps each classification request. Batch here and
-                // require valid indexed decisions; omitted/invalid items stay.
-                for (let offset = 0; offset < pauses.length; offset += 120) {
-                    const batch = pauses.slice(offset, offset + 120);
-                    const resp = await authFetch('/api/interview/classify-pauses', {
-                        method: 'POST',
-                        body: JSON.stringify({ pauses: batch.map(({ i, dur, before, after }) => ({ i, dur, before, after })) }),
-                    });
-                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-                    const { decisions = [], fallback } = await resp.json();
-                    decisions.forEach(d => {
-                        if (Number.isInteger(d?.i) && ['cut', 'keep', 'shorten'].includes(d.action)) decisionByIdx[d.i] = d.action;
-                    });
-                    console.log(`[MediaExecutionEngine] pause intelligence batch: ${decisions.length}/${batch.length} decisions (${fallback ? 'editorial heuristics' : 'from GPT'})`);
-                }
+                // One bounded model call keeps a long interview from paying the
+                // 20s provider timeout repeatedly for every 120 pauses. The
+                // remaining pauses use the same conservative local fallback.
+                const batch = pauses.slice(0, 120);
+                const resp = await authFetch('/api/interview/classify-pauses', {
+                    method: 'POST',
+                    body: JSON.stringify({ pauses: batch.map(({ i, dur, before, after }) => ({ i, dur, before, after })) }),
+                });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const { decisions = [], fallback } = await resp.json();
+                decisions.forEach(d => {
+                    if (Number.isInteger(d?.i) && ['cut', 'keep', 'shorten'].includes(d.action)) decisionByIdx[d.i] = d.action;
+                });
+                for (const p of pauses) if (!decisionByIdx[p.i]) decisionByIdx[p.i] = localDecision(p);
+                console.log(`[MediaExecutionEngine] pause intelligence: ${decisions.length}/${batch.length} model decisions (${fallback ? 'editorial heuristics' : 'from GPT'}), ${pauses.length - batch.length} local decisions`);
             } catch (apiErr) {
                 console.warn(`[MediaExecutionEngine] classify-pauses unavailable (${apiErr.message}) — using conservative local decisions`);
-                for (const p of pauses) {
-                    const endsMidSentence = p.before && !/[.!?…]\s*$/.test(p.before.trim());
-                    if (p.dur > 2.5) decisionByIdx[p.i] = 'cut';
-                    else if (endsMidSentence && p.dur < 1.5) decisionByIdx[p.i] = 'shorten';
-                    else if (p.dur >= 1.5) decisionByIdx[p.i] = 'shorten';
-                    else decisionByIdx[p.i] = 'keep';
-                }
+                for (const p of pauses) decisionByIdx[p.i] = localDecision(p);
             }
 
             // ── Apply decisions: merge segments across kept pauses ─────────────
@@ -6603,6 +6869,17 @@ export class MediaExecutionEngine {
                 points.push({ id: `head_${i}`, t: sorted[i + 1].start, seg: i + 1, edge: 'start' });
             }
             if (points.length === 0) return sorted;
+
+            const span = Math.max(...points.map(point => point.t)) - Math.min(...points.map(point => point.t));
+            // This pass decodes the whole span between the earliest and latest
+            // cut. On long-form edits that can mean 20 minutes of source decode
+            // for at most 80 useful boundary checks. Transcript word protection
+            // still runs after this method; skip frame nudging when its cost is
+            // disproportionate to the edit.
+            if (span > 120) {
+                console.info(`[MediaExecutionEngine] skipping cut-frame review across ${span.toFixed(0)}s; speech boundaries remain protected`);
+                return sorted;
+            }
 
             const capped = points.slice(0, 80); // matches the endpoint's own cap
 
@@ -6730,12 +7007,13 @@ export class MediaExecutionEngine {
         // baseClips = the full list of clips to remove before inserting segments
         let baseClip, baseClips;
 
-        if (targetAssetId) {
+        if (Array.isArray(targetAssetId) ? targetAssetId.length > 0 : targetAssetId) {
+            const targetAssetIds = new Set((Array.isArray(targetAssetId) ? targetAssetId : [targetAssetId]).map(String));
             // Per-asset mode: replace ALL clips that share this assetId.
             // This correctly handles timelines where a previous silence removal
             // already exploded one original clip into N small segments.
             baseClips = allVideoClips
-                .filter(c => c.assetId === targetAssetId)
+                .filter(c => targetAssetIds.has(String(c.assetId)))
                 .sort((a, b) => a.start - b.start);
             if (baseClips.length === 0) {
                 console.warn(`[MediaExecutionEngine] _applySegmentsToTimeline: no clips found for asset "${targetAssetId}" — skipping`);

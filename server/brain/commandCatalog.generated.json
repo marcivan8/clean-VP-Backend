@@ -4,6 +4,7 @@
   "$doNotEdit": true,
   "resources": [
     "assets",
+    "audioTrack",
     "blurZone",
     "brandKit",
     "captionClips",
@@ -183,8 +184,8 @@
       "execution": "This Brain response is advisory only; do not claim Auto ran or report an edit as complete."
     }
   },
-  "commandCount": 74,
-  "registryDeclaredCount": 72,
+  "commandCount": 77,
+  "registryDeclaredCount": 75,
   "supplementCount": 2,
   "commands": [
     {
@@ -305,6 +306,12 @@
           "name": "amount",
           "type": "percent",
           "default": 1
+        },
+        {
+          "name": "target",
+          "type": "target",
+          "default": "all",
+          "description": "clip | all — defaults to all timeline video clips"
         }
       ],
       "effects": "May update timeline or project state.",
@@ -323,7 +330,8 @@
       "label": "Align audio by waveform",
       "summary": "Synchronizes separate audio and video tracks using acoustic cross-correlation.",
       "requires": [
-        "clips"
+        "clips",
+        "audioTrack"
       ],
       "prefers": [],
       "provides": [],
@@ -348,7 +356,14 @@
       ],
       "prefers": [],
       "provides": [],
-      "inputs": [],
+      "inputs": [
+        {
+          "name": "target",
+          "type": "target",
+          "default": "all",
+          "description": "clip | all — defaults to every source in the timeline"
+        }
+      ],
       "effects": "May update timeline or project state.",
       "cost": "local",
       "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
@@ -369,7 +384,14 @@
       ],
       "prefers": [],
       "provides": [],
-      "inputs": [],
+      "inputs": [
+        {
+          "name": "target",
+          "type": "target",
+          "default": "all",
+          "description": "clip | all — defaults to every source in the timeline"
+        }
+      ],
       "effects": "May update timeline or project state.",
       "cost": "local",
       "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
@@ -390,7 +412,14 @@
       ],
       "prefers": [],
       "provides": [],
-      "inputs": [],
+      "inputs": [
+        {
+          "name": "target",
+          "type": "target",
+          "default": "all",
+          "description": "clip | all — defaults to every source in the timeline"
+        }
+      ],
       "effects": "May update timeline or project state.",
       "cost": "local",
       "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
@@ -618,6 +647,33 @@
       "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success."
     },
     {
+      "id": "set_speaker_identity",
+      "executes": "set_speaker_identity",
+      "phrase": "name the interview speakers",
+      "category": "edit",
+      "registryDeclared": true,
+      "label": "Name interview speakers",
+      "summary": "Save the user-confirmed interviewer and guest names across the project.",
+      "requires": [
+        "transcript"
+      ],
+      "prefers": [],
+      "provides": [],
+      "inputs": [
+        {
+          "name": "identities",
+          "type": "text",
+          "optional": true
+        }
+      ],
+      "effects": "May update timeline or project state.",
+      "cost": "local",
+      "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
+      "destructive": false,
+      "readOnly": false,
+      "macro": null
+    },
+    {
       "id": "silence_removal",
       "executes": "silence_removal",
       "phrase": "Remove silences",
@@ -631,7 +687,14 @@
       ],
       "prefers": [],
       "provides": [],
-      "inputs": [],
+      "inputs": [
+        {
+          "name": "min_duration",
+          "type": "seconds",
+          "optional": true,
+          "description": "Only remove silent gaps longer than this duration"
+        }
+      ],
       "effects": "Removes or shortens existing material.",
       "cost": "local",
       "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
@@ -887,6 +950,27 @@
       "cost": "local",
       "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
       "destructive": false,
+      "readOnly": false,
+      "macro": null
+    },
+    {
+      "id": "clear_captions",
+      "executes": "clear_captions",
+      "phrase": "Remove all captions",
+      "category": "text",
+      "registryDeclared": true,
+      "label": "Remove all captions",
+      "summary": "Removes the full generated caption track and its transcript overlay data.",
+      "requires": [
+        "captionClips"
+      ],
+      "prefers": [],
+      "provides": [],
+      "inputs": [],
+      "effects": "Removes or shortens existing material.",
+      "cost": "local",
+      "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
+      "destructive": true,
       "readOnly": false,
       "macro": null
     },
@@ -1593,6 +1677,39 @@
           "type": "target",
           "default": "all",
           "description": "clip | all | selection"
+        }
+      ],
+      "effects": "May update timeline or project state.",
+      "cost": "local",
+      "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
+      "destructive": false,
+      "readOnly": false,
+      "macro": null
+    },
+    {
+      "id": "interview_layout",
+      "executes": "interview_layout",
+      "phrase": "show the interview speaker full screen",
+      "category": "transform",
+      "registryDeclared": true,
+      "label": "Interview speaker layout",
+      "summary": "Shows both people in a split screen, keeps a guest in a small window, or uses full-screen speaker framing.",
+      "requires": [
+        "clips",
+        "transcript"
+      ],
+      "prefers": [],
+      "provides": [],
+      "inputs": [
+        {
+          "name": "layout",
+          "type": "enum",
+          "values": [
+            "split",
+            "pip",
+            "fullscreen"
+          ],
+          "default": "fullscreen"
         }
       ],
       "effects": "May update timeline or project state.",

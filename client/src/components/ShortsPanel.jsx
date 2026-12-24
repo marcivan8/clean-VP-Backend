@@ -475,7 +475,7 @@ export default function ShortsPanel({ onExport }) {
                     const strength = pickStrength(short.score);
                     return (
                         <li key={short.id} className={`shorts-panel-card ${isPreviewing ? 'is-previewing' : ''}`}>
-                            <div className="flex gap-2">
+                            <div className="relative flex gap-2 pr-9">
                                 {/* 9:16 picture of the short; click to preview it in the player */}
                                 <button type="button" onClick={() => handlePreview(short)}
                                     aria-label={isPreviewing ? t('shortsPanel.previewStop') : t('shortsPanel.preview')}
@@ -553,8 +553,8 @@ export default function ShortsPanel({ onExport }) {
                                         </button>
                                         <button type="button" onClick={() => handleRemove(short)}
                                             aria-label={t('shortsPanel.remove')} title={t('shortsPanel.remove')}
-                                            className="ml-auto p-1 rounded text-muted-foreground hover:bg-white/10">
-                                            <Trash2 className="w-3 h-3" />
+                                            className="absolute right-0 top-0 inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground hover:bg-white/10 hover:text-foreground">
+                                            <Trash2 className="w-4 h-4" />
                                         </button>
                                     </div>
                                 </div>

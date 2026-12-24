@@ -35,7 +35,7 @@ app.post('/render', async (req, res) => {
     try {
         const { renderVideo } = await import('@revideo/renderer');
 
-        const { baseVideoUrl = '', tracks = [], duration = 10, fps = 30, aspectRatio = '16:9', backendUrl = '', audioWaveformsByAsset = {} } = req.body;
+        const { baseVideoUrl = '', tracks = [], duration = 10, fps = 30, aspectRatio = '16:9', backendUrl = '', audioWaveformsByAsset = {}, jobId } = req.body;
 
         if (!baseVideoUrl) {
             return res.status(400).json({ error: 'baseVideoUrl is required' });
@@ -55,6 +55,26 @@ app.post('/render', async (req, res) => {
         const outFile = `render_${Date.now()}.mp4`;
         const outputPath = path.join(outDir, outFile);
 
+        const progressUrl = jobId && backendUrl ? `${backendUrl.replace(/\/$/, '')}/api/render/worker-progress` : null;
+        let lastProgressSent = -1;
+        let lastProgressAt = 0;
+        let progressPost = Promise.resolve();
+        const reportProgress = (value, force = false) => {
+            if (!progressUrl || !WORKER_SECRET) return;
+            const progress = Math.max(0, Math.min(1, Number(value) || 0));
+            const now = Date.now();
+            if (!force && progress - lastProgressSent < 0.02 && now - lastProgressAt < 1000) return;
+            lastProgressSent = progress;
+            lastProgressAt = now;
+            progressPost = fetch(progressUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: WORKER_SECRET },
+                body: JSON.stringify({ jobId, progress }),
+            }).then(response => {
+                if (!response.ok) console.warn(`[worker] progress update rejected: ${response.status}`);
+            }).catch(error => console.warn(`[worker] progress update failed: ${error.message}`));
+        };
+
         console.log(`🎬 Render start: ${duration}s, ${width}x${height}, ${tracks.length} text/overlay track(s)`);
 
         // R69 FOLLOW-UP — verified via a real end-to-end render in a
@@ -73,6 +93,7 @@ app.post('/render', async (req, res) => {
                 outDir,
                 dimensions: [width, height],
                 logProgress: true,
+                progressCallback: (_worker, progress) => reportProgress(progress),
                 range: [0, duration],
                 // Point @revideo/ffmpeg at the SYSTEM ffmpeg/ffprobe (installed
                 // in the Dockerfile) instead of its own bundled static
@@ -106,6 +127,9 @@ app.post('/render', async (req, res) => {
                 },
             },
         });
+
+        reportProgress(1, true);
+        await progressPost;
 
         if (!fs.existsSync(outputPath)) {
             return res.status(500).json({ error: 'Render completed but output file not found' });

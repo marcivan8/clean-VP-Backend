@@ -42,6 +42,7 @@ import {
     duplicateProject,
 } from '../lib/projectsApi.js';
 import useTimelineStore from '../store/useTimelineStore.js';
+import { contentEndOf } from '../timeline/contentEnd.js';
 import { useUserPlan } from '../hooks/useUserPlan.js';
 import { isCloudId } from '../lib/designProjects.js';
 import { atLimit, planLimitLabel, getProjectLimit } from '../lib/planLimits.js';
@@ -58,7 +59,7 @@ function blankProjectSkeleton() {
         version: '1.2',
         timestamp: Date.now(),
         tracks: [],
-        duration: 60,
+        duration: 0,
         aspectRatio: '16:9',
         zoomLevel: 10,
         pacingSegments: [],
@@ -70,6 +71,11 @@ function blankProjectSkeleton() {
         assets: [],
         uploadedFilePath: null,
     };
+}
+
+function projectDurationFromTimeline(project) {
+    const timeline = project?.timeline_state || project?.timelineState || {};
+    return contentEndOf(timeline.tracks || [], 0);
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -365,7 +371,7 @@ function ProjectCard({ project, onOpen, onRename, onDuplicate, onDelete, isMobil
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span className="caption" style={{ fontSize: 12 }}>
-                        {formatDuration(project.duration)}
+                        {formatDuration(projectDurationFromTimeline(project))}
                     </span>
                     <span className="caption" style={{ marginLeft: 'auto', fontSize: 12 }}>
                         {formatDate(project.updated_at, t, i18n.language)}
@@ -380,12 +386,20 @@ function ProjectCard({ project, onOpen, onRename, onDuplicate, onDelete, isMobil
 
 function NewProjectModal({ onClose, onCreate, modalWidth }) {
     const [name, setName]       = useState('');
+    const [files, setFiles]     = useState([]);
     const [loading, setLoading] = useState(false);
     const { t } = useTranslation('dashboard');
 
+    const acceptFiles = (picked) => {
+        const next = Array.from(picked || []).filter(file => /^(video|audio|image)\//i.test(file.type));
+        if (!next.length) return;
+        setFiles(next);
+        if (!name.trim()) setName(next[0].name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim());
+    };
+
     async function handleCreate() {
         setLoading(true);
-        await onCreate(name.trim() || t('newModal.namePlaceholder'));
+        await onCreate(name.trim() || t('newModal.namePlaceholder'), files);
         setLoading(false);
     }
 
@@ -398,6 +412,8 @@ function NewProjectModal({ onClose, onCreate, modalWidth }) {
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}
             onClick={e => e.target === e.currentTarget && onClose()}
+            onDragOver={e => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); }}
+            onDrop={e => { if (e.dataTransfer?.files?.length) { e.preventDefault(); acceptFiles(e.dataTransfer.files); } }}
         >
             <div
                 className="card"
@@ -414,6 +430,12 @@ function NewProjectModal({ onClose, onCreate, modalWidth }) {
                         {t('newModal.title')}
                     </h2>
                 </div>
+
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '18px 16px', border: '1px dashed var(--glass-stroke)', borderRadius: 'var(--r-md)', background: 'var(--bg-3)', cursor: 'pointer' }}>
+                    <span style={{ color: 'var(--fg)', fontSize: 14, fontWeight: 600 }}>{t('newModal.dropMedia')}</span>
+                    <span style={{ color: 'var(--fg-4)', fontSize: 12 }}>{files.length ? t('newModal.selectedFiles', { count: files.length }) : t('newModal.mediaTypes')}</span>
+                    <input type="file" accept="video/*,audio/*,image/*" multiple className="sr-only" onChange={event => acceptFiles(event.target.files)} />
+                </label>
 
                 {/* Name */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -649,17 +671,17 @@ function PlanLimitModal({ plan, onClose, onUpgrade, modalWidth }) {
                 </div>
 
                 {/* Actions */}
-                <div style={{ display: 'flex', gap: 10 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, width: '100%' }}>
                     <button
                         className="btn btn-ghost"
-                        style={{ flex: 1, height: 40, fontSize: 14 }}
+                        style={{ flex: '1 1 175px', minWidth: 0, minHeight: 48, height: 'auto', padding: '10px 14px', fontSize: 14, lineHeight: 1.25, whiteSpace: 'normal' }}
                         onClick={onClose}
                     >
                         {t('limitModal.maybeLater')}
                     </button>
                     <button
                         className="btn btn-primary"
-                        style={{ flex: 2, height: 40, fontSize: 14 }}
+                        style={{ flex: '1 1 175px', minWidth: 0, minHeight: 48, height: 'auto', padding: '10px 14px', fontSize: 14, lineHeight: 1.25, whiteSpace: 'normal' }}
                         onClick={onUpgrade}
                     >
                         {t('limitModal.upgradeTo', { plan: nextPlan })}
@@ -832,7 +854,7 @@ export default function DashboardPage() {
         }
     }
 
-    async function handleCreate(name) {
+    async function handleCreate(name, files = []) {
         // Double-check limit (guards against race where projects loaded after click)
         if (atLimit(plan, projects.length)) {
             setShowNew(false);
@@ -845,6 +867,17 @@ export default function DashboardPage() {
 
         const id = await createProject(name, skeleton);
         if (!id) { alert('Failed to create project — please try again.'); return; }
+
+        if (files.length) {
+            setPendingNewVideo(id, files);
+            loadProject(skeleton);
+            setProjectId(id);
+            setProjectName(name);
+            try { localStorage.setItem('vp_autosave', JSON.stringify(skeleton)); } catch { /* the project still opens */ }
+            setShowNew(false);
+            navigate(`/editor/${id}`);
+            return;
+        }
 
         // On phones, project naming comes first. Keep the project context while
         // the person chooses media on the dedicated short-creation screen; once
@@ -1177,7 +1210,7 @@ export default function DashboardPage() {
                             onMouseEnter={e => e.currentTarget.style.color = 'var(--fg)'}
                             onMouseLeave={e => e.currentTarget.style.color = 'var(--fg-3)'}
                         >
-                            Style
+                            {t('yourStyleShort', 'ROKA’s memory')}
                         </button>
                     </div>
 
@@ -1359,7 +1392,7 @@ export default function DashboardPage() {
                     {MARKET_ENABLED && <button onClick={() => { setMobileMenuOpen(false); navigate('/marketplace'); }} style={{ textAlign: 'left', padding: '10px 14px', background: 'none', border: 'none', color: 'var(--fg)', fontSize: 14 }}>Marketplace</button>}
                     <button onClick={() => { setMobileMenuOpen(false); navigate('/design'); }} style={{ textAlign: 'left', padding: '10px 14px', background: 'none', border: 'none', color: 'var(--fg)', fontSize: 14 }}>Design Studio</button>
                     <button onClick={() => { setMobileMenuOpen(false); navigate('/planner'); }} style={{ textAlign: 'left', padding: '10px 14px', background: 'none', border: 'none', color: 'var(--fg)', fontSize: 14 }}>{t('planner.title', 'Planner')}</button>
-                    <button onClick={() => { setMobileMenuOpen(false); navigate('/style'); }} style={{ textAlign: 'left', padding: '10px 14px', background: 'none', border: 'none', color: 'var(--fg)', fontSize: 14 }}>Style</button>
+                    <button onClick={() => { setMobileMenuOpen(false); navigate('/style'); }} style={{ textAlign: 'left', padding: '10px 14px', background: 'none', border: 'none', color: 'var(--fg)', fontSize: 14 }}>{t('yourStyle', 'ROKA’s memory')}</button>
                     <button onClick={() => { setMobileMenuOpen(false); navigate('/account'); }} style={{ textAlign: 'left', padding: '10px 14px', background: 'none', border: 'none', color: 'var(--fg-3)', fontSize: 14 }}>Billing</button>
                 </div>
             )}
@@ -1558,7 +1591,7 @@ export default function DashboardPage() {
                         >
                             <span style={{ fontSize: isMobile ? 22 : 28, lineHeight: 1 }}>+</span>
                             <span style={{ fontFamily: 'var(--f-mono)', fontSize: isMobile ? 9 : 11, letterSpacing: '0.10em', textTransform: 'uppercase' }}>
-                                {t('quickAdd')}
+                                {t('quickAdd', 'Add a project')}
                             </span>
                         </button>
 

@@ -5,7 +5,7 @@
  * Triggered by APPROVAL_REQUIRED events - NEVER POLLS.
  */
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import useDeviceType from '../hooks/useDeviceType';
 import { useTranslation } from 'react-i18next';
 import { useApprovalDialog } from '../hooks/useApprovalDialog.js';
@@ -18,6 +18,7 @@ import RokaMark from './Assistant/RokaMark.jsx';
  */
 export function ApprovalDialog() {
     const { t } = useTranslation('editor');
+    const [selectedStepIds, setSelectedStepIds] = useState([]);
     const {
         isOpen,
         approval,
@@ -33,8 +34,14 @@ export function ApprovalDialog() {
     } = useApprovalDialog();
     const { isMobile } = useDeviceType();
 
-    // On mobile, MobileRokaApproval (a bottom sheet) answers approvals instead.
-    if (!isOpen || isMobile) return null;
+    useEffect(() => {
+        setSelectedStepIds((approval?.planSteps || []).map((step) => step.id));
+    }, [approval?.jobId]);
+
+    // ROKA edit plans are approved inline in chat at every viewport size, so
+    // the video stays visible. This dialog is reserved for legacy approvals
+    // that do not carry a structured plan checklist.
+    if (!isOpen || isMobile || Array.isArray(approval?.planSteps)) return null;
 
     return (
         <div className="approval-dialog-overlay">
@@ -63,8 +70,35 @@ export function ApprovalDialog() {
                         </div>
                     )}
 
-                    {/* Actions being approved */}
-                    {actions && (
+                    {/* Plain language plan with per-action approval */}
+                    {Array.isArray(approval?.planSteps) && approval.planSteps.length > 0 ? (
+                        <div className="approval-actions-preview">
+                            <h4>{t('approvalDialog.actionsToBePerformed')}</h4>
+                            <div className="space-y-2">
+                                {approval.planSteps.map((step) => {
+                                    const checked = selectedStepIds.includes(step.id);
+                                    return (
+                                        <label key={step.id} className="flex items-start gap-2.5 rounded-lg p-2 cursor-pointer" style={{ background: 'rgba(255,255,255,0.035)' }}>
+                                            <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                onChange={(event) => setSelectedStepIds((current) => event.target.checked
+                                                    ? [...current, step.id]
+                                                    : current.filter((id) => id !== step.id))}
+                                                style={{ marginTop: 3, accentColor: 'var(--accent)' }}
+                                                aria-label={`${step.number}. ${step.label}`}
+                                            />
+                                            <span className="min-w-0">
+                                                <span className="font-semibold">{step.number}. {step.label}</span>
+                                                {step.detail && <span className="ml-1 opacity-75">— {step.detail}</span>}
+                                                {step.explanation && <span className="block mt-0.5 opacity-70">{step.explanation}</span>}
+                                            </span>
+                                        </label>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    ) : actions && (
                         <div className="approval-actions-preview">
                             <h4>{t('approvalDialog.actionsToBePerformed')}</h4>
                             <code>{actions}</code>
@@ -95,8 +129,8 @@ export function ApprovalDialog() {
                     </button>
                     <button
                         className="approval-btn approve"
-                        onClick={approve}
-                        disabled={isProcessing}
+                        onClick={() => approve(Array.isArray(approval?.planSteps) ? selectedStepIds : null)}
+                        disabled={isProcessing || (Array.isArray(approval?.planSteps) && selectedStepIds.length === 0)}
                     >
                         <CheckCircle size={18} />
                         {t('approvalDialog.approve')}

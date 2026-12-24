@@ -234,7 +234,7 @@ try {
     const sequence = await renderTemplateFrames({ kind: 'rich-text', params: graphic }, {
         durationSec: 1,
         fps: 4,
-        widthPx: graphic.w,
+        widthPx: 400,
         tmpDir,
         name: 'headline',
         canvasModule: Canvas,
@@ -242,6 +242,23 @@ try {
     assert.equal(sequence.frames, 4);
     assert.equal(sequence.files.length, 4);
     assert.ok(sequence.files.every(file => fs.statSync(file).size > 100), 'export frames should contain rasterized text');
+
+    // Match TemplateCanvas's logical-canvas scale and timestamp at a smaller
+    // output size. This catches the historical failure mode where titles were
+    // visible in preview but exported at a different scale or animation phase.
+    const previewW = 400;
+    const previewH = Math.round(previewW * graphic.h / graphic.w);
+    const previewFrame = Canvas.createCanvas(previewW, previewH);
+    const previewCtx = previewFrame.getContext('2d');
+    previewCtx.scale(previewW / graphic.w, previewH / graphic.h);
+    drawRichTextFrame(previewCtx, graphic, 0.25, {
+        width: graphic.w,
+        height: graphic.h,
+        duration: 1,
+        globalTime: 0.25,
+    });
+    assert.deepEqual(fs.readFileSync(sequence.files[1]), previewFrame.toBuffer('image/png'),
+        'preview and export render the same title pixels at the same time and output dimensions');
 
     const pathSequence = await renderTemplateFrames({ kind: 'rich-text', params: pathGraphic }, {
         durationSec: 1,

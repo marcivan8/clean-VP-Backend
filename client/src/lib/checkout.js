@@ -6,15 +6,15 @@
 import { supabase } from './supabaseClient.js';
 import { captureEvent } from './posthog.js';
 
-export async function startCheckout(plan) {
+export async function startCheckout(plan, interval = 'month') {
     try {
-        captureEvent('checkout_started', { plan: plan || 'unknown' });
+        captureEvent('checkout_started', { plan: plan || 'unknown', interval });
         const { data: { session } } = await supabase.auth.getSession();
         if (!session) { window.location.href = '/auth'; return false; }
         const res = await fetch('/api/checkout/create', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-            body: JSON.stringify({ plan }),
+            body: JSON.stringify({ plan, interval }),
         });
         if (!res.ok) {
             console.error('[checkout] failed:', await res.text());

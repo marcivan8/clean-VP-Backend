@@ -20,11 +20,20 @@ import { recipeFromText } from '../motion/StyleRecipes.js';
 import { getEditingStyle, stylePacing, zoomStyleFromText } from './EditingStyles.js';
 import { activeSkillContext } from './EditingSkills.js';
 import { buildAssetManifest } from './AssetManifest.js';
+import { resolveClipSourcePath } from '../timeline/transcriptMap.js';
+
+const REQUESTABLE_FILLER_PHRASES = ['en fait', 'du coup', 'tu vois', 'tu sais', 'you know', 'i mean', 'kind of', 'sort of'];
+function extractRequestedFillers(prompt = '') {
+    const text = String(prompt).toLocaleLowerCase();
+    if (!/\b(?:remove|cut|delete|enl[eè]ve|retire|supprime|coupe)\b/i.test(text)) return [];
+    return REQUESTABLE_FILLER_PHRASES.filter(phrase => new RegExp(`\\b${phrase.split(' ').join('\\s+')}\\b`, 'i').test(text));
+}
 
 export const ACTIONS = {
     COMPUTE_SPLIT_TIMESTAMP: 'compute_split_timestamp',
     COMPUTE_TRIM_BOUNDS: 'compute_trim_bounds',
     COMPUTE_SEGMENT_RANGE: 'compute_segment_range',
+    CUT_SEGMENT: 'cut_segment',
     VALIDATE_CLIP_EXISTS: 'validate_clip_exists',
     VALIDATE_TRACK_EXISTS: 'validate_track_exists',
     GET_PLAYHEAD_POSITION: 'get_playhead_position',
@@ -75,9 +84,12 @@ export function colorLookQuery(constraints, originalPrompt = '') {
 import { sfxQueryFromText } from './sfxCues.js'; // R92 round A
 import { stickerQueryFromText } from './stickerQuery.js'; // R97
 import { zoneFromText } from './zoneQuery.js'; // R99
-import { platformsFromText, shortCountFromText, autoShortCount, getPlatformProfile } from './PlatformProfiles.js'; // R92 round B
-// R106 — the one-minute floor for anything presented as a "short".
+import { platformsFromText, shortCountFromText, requestedShortCountFromText, autoShortCount, getPlatformProfile, MAX_SHORT_COUNT } from './PlatformProfiles.js'; // R92 round B
+// R106 — 15-second default floor for anything presented as a "short".
 import { MIN_SHORT_SECONDS } from './shortLength.js';
+import { uiLanguage } from '../utils/uiLanguage.js';
+import { contractFor, deriveResources } from './CapabilityGraph.js';
+import { COMMANDS } from './CommandRegistry.js';
 
 export class EditPlanner {
 
@@ -137,6 +149,8 @@ export class EditPlanner {
                     const sourceResolution = this.prepareMediaBinSource(planned.plan, intent, state);
                     if (sourceResolution?.clarification) return sourceResolution.clarification;
                     planned.plan = this.attachEditorialBrief(sourceResolution?.plan || planned.plan, intent, state);
+                    const preflight = this.preflightPlan(planned.plan, state, intent);
+                    if (preflight) return preflight;
                 }
                 return planned;
             }
@@ -146,6 +160,8 @@ export class EditPlanner {
             if (sourceResolution?.clarification) return sourceResolution.clarification;
             this.attachEditorialBrief(sourceResolution?.plan || plan, intent, state);
             const finalPlan = sourceResolution?.plan || plan;
+            const preflight = this.preflightPlan(finalPlan, state, intent);
+            if (preflight) return preflight;
             console.log(`[AG_DEBUG] [EditPlanner] Plan generated successfully. Steps: ${finalPlan.steps.length}`);
             return { success: true, plan: finalPlan };
 
@@ -154,6 +170,33 @@ export class EditPlanner {
             console.error('[EditPlanner] Error:', error);
             return { success: false, error: error.message };
         }
+    }
+
+    /** Refuse a plan before execution when its declared command prerequisites
+     * are absent. Producers earlier in the same plan satisfy later steps. */
+    static preflightPlan(plan, state, intent = null) {
+        const have = deriveResources(state);
+        const failures = [];
+        for (const step of Array.isArray(plan?.steps) ? plan.steps : []) {
+            const commandId = COMMANDS.find(command => command.id === step?.action || command.executes === step?.action)?.id || step?.action;
+            const contract = contractFor(commandId);
+            if (!contract) continue; // API-owned/non-registry steps keep their own validation.
+            const missing = contract.requires.filter(resource => !have.has(resource));
+            if (step?.target === 'clip' && (!have.has('selection') || !step.clip_id)) missing.push('selection');
+            if (missing.length) failures.push({ action: step.action, missing });
+            for (const resource of contract.provides) have.add(resource);
+        }
+        if (!failures.length) return null;
+        const names = { clips: 'a video on the timeline', assets: 'a source asset in the Media Bin', transcript: 'a transcript', captionClips: 'captions on the timeline', diarization: 'speaker detection', audioTrack: 'a separate audio track', selection: 'a selected clip' };
+        const details = failures.map(({ action, missing }) => `${action} needs ${missing.map(resource => names[resource] || resource).join(' and ')}`);
+        return {
+            success: true,
+            status: 'clarification_needed',
+            message: `I haven't run this edit because ${details.join('; ')}. Add the missing input or ask me to create it first.`,
+            questions: [{ question: `Can you provide ${[...new Set(failures.flatMap(item => item.missing))].map(resource => names[resource] || resource).join(', ')} before I run ${failures.map(item => item.action).join(', ')}?`, parameter: 'missing_prerequisites', type: 'text' }],
+            preflight: { failures },
+            originalIntent: intent,
+        };
     }
 
     /**
@@ -179,7 +222,7 @@ export class EditPlanner {
             'add_motion_component', 'design_scene', 'compose_motion', 'apply_motion_effect_stack',
             'apply_motion_expression', 'add_text_overlay', 'add_text', 'remove_repetition',
             'long_form_edit', 'build_from_rushes', 'split_speakers', 'edit_multicam_interview',
-            'place_contextual_broll', 'place_contextual_illustrations', 'apply_lut', 'clear_lut',
+            'place_contextual_broll', 'place_contextual_illustrations', 'apply_lut', 'clear_lut', 'enhance_audio',
             'emphasize_keywords', 'add_transition', 'add_transitions_to_sections',
         ]);
         if (!plan.steps.some(step => sourceDependentActions.has(step.action))) return null;
@@ -389,7 +432,7 @@ export class EditPlanner {
             case 'set_clip_speed': return this.planSpeedChange(planId, clip, track, constraints);
             case 'set_aspect_ratio': return this.planAspectRatio(planId, constraints);
             case 'silence_removal': return this.planSilenceRemoval(planId, constraints);
-            case 'remove_filler_words': return this.planFillerRemoval(planId);
+            case 'remove_filler_words': return this.planFillerRemoval(planId, constraints, intent.originalPrompt || '');
             case 'audio_denoise':
             case 'denoise_audio': return this.planAudioDenoise(planId, constraints);
             case 'normalize_audio': return this.planNormalizeAudio(planId, constraints);
@@ -409,6 +452,11 @@ export class EditPlanner {
                 args: { targetLanguage: constraints?.target_language || constraints?.targetLanguage },
                 reason: 'Translate every generated caption while preserving its timing and styling',
             }]);
+            case 'clear_captions': return this.planSingleStep(planId, 'clear_captions', 'Remove all generated captions');
+            case 'format_caption_track': return this.buildPlan(planId, 'format_caption_track', [{
+                step_id: 'step_1', action: 'format_caption_track', args: constraints || {},
+                reason: `Apply the requested color and position to all ${constraints?.color ? 'captions' : 'caption lines'}`,
+            }]);
             case 'locate_visual_targets': return this.planLocateVisualTargets(planId, constraints);
             case 'search_uploaded_assets': return this.planSearchUploadedAssets(planId, constraints);
             case 'apply_target_ranges': return this.planApplyTargetRanges(planId, constraints);
@@ -423,7 +471,7 @@ export class EditPlanner {
             case 'undo_action': return this.planUndo(planId);
             case 'redo_action': return this.planRedo(planId);
             case 'analyze_structure': return this.planAnalyzeStructure(planId, constraints);
-            case 'long_form_edit': return this.planLongFormEdit(planId, constraints);
+            case 'long_form_edit': return this.planLongFormEdit(planId, { ...constraints, originalPrompt: intent.originalPrompt || '' });
             case 'build_from_rushes': return this.planLongFormEdit(planId, { ...constraints, editMode: 'FULL_BUILD' });
             case 'find_hook': return this.planFindHook(planId);
             case 'place_contextual_broll': return this.planPlaceContextualBroll(planId);
@@ -444,36 +492,33 @@ export class EditPlanner {
                 ]);
             }
             case 'extract_short': {
-                // R91: "a 30 second short" → 30; otherwise the style's target (Reel: 22, Instagram Reels' own 15-30s ideal).
+                // R91/S7: "a 30 second short" → 30; otherwise keep the
+                // current style/platform sizing, but create a Shorts-panel
+                // deliverable and leave the main edit untouched.
                 const m = String(intent.originalPrompt || '').match(/(\d{2,3})\s*(?:s\b|sec|second|seconde)/i);
                 const activeStyle = getEditingStyle(useTimelineStore.getState().editingStyle);
                 const styleTarget = activeStyle?.targetDuration;
-                // R93: a style can cap how long the output is ALLOWED to be
-                // (Reel: 120s, Instagram's own ceiling) without forcing every
-                // short down to that number -- MediaExecutionEngine's
-                // extract_short keeps the source video's own length whenever
-                // it already fits under this cap, and only trims to it when
-                // the source runs longer.
+                // R93: a style can cap how long the output is allowed to be.
                 const styleMax = activeStyle?.maxDuration;
                 // R92 round B: "a short for TikTok" → the middle of TikTok's sweet spot.
                 const named = getPlatformProfile(platformsFromText(intent.originalPrompt)[0]);
-                // R106 — a short runs a minute at minimum, so the platform's
-                // attention-span midpoint (TikTok's was 27 s) is no longer the
-                // target. `shortForm.min` is the floor the Shorts panel uses;
-                // this path trims the main edit but produces the same kind of
-                // artefact, and leaving it at 27 s while the panel makes 90 s
-                // would be two answers to one question.
+                // Shorts default to 15–60 seconds; the picker chooses the
+                // exact sentence-aligned window from the transcript.
                 const platformTarget = named ? (named.shortForm?.min || MIN_SHORT_SECONDS) : null;
                 // An explicit number in the request ("a 30 second short") is an
                 // exact ask and wins over the floor as well as over the style's
                 // cap. A minimum the user cannot override is not a default.
                 const target = m
                     ? Math.min(180, Math.max(10, Number(m[1])))
-                    : Math.max(MIN_SHORT_SECONDS, platformTarget || styleTarget || MIN_SHORT_SECONDS);
-                const max = m ? target : Math.max(target, styleMax || target);
-                return this.buildPlan(planId, 'extract_short', [
-                    { step_id: 'step_1', action: 'extract_short', args: { target, max, explicit: Boolean(m) }, reason: max > target ? `Keep the strongest moment, up to ${max} s` : `Keep the strongest ${target} s as a short` },
-                ]);
+                    : Math.max(MIN_SHORT_SECONDS, platformTarget || styleTarget || 30);
+                const max = m ? target : 60;
+                const requestedPlatforms = platformsFromText(intent.originalPrompt);
+                const platform = requestedPlatforms[0] || null;
+                return this.buildPlan(planId, 'extract_short', [{
+                    step_id: 'step_1', action: 'extract_short',
+                    args: { target, max, explicit: Boolean(m), ...(platform ? { platform } : {}), brief: intent.originalPrompt || '' },
+                    reason: `Create one ${platform ? `${platform} ` : ''}short in the Shorts panel; keep the main edit unchanged${max > target ? ` and target up to ${max} s` : ` at about ${target} s`}`,
+                }]);
             }
             case 'remove_background': {
                 // R92: the look comes from the words; the Background panel tunes it.
@@ -509,18 +554,21 @@ export class EditPlanner {
                 const text = intent.originalPrompt || '';
                 const platforms = platformsFromText(text);
                 const requested = shortCountFromText(text);
+                const requestedRaw = requestedShortCountFromText(text);
                 const total = (useTimelineStore.getState().tracks || [])
                     .reduce((m, t) => Math.max(m, ...(t.clips || []).map(c => (Number(c.start) || 0) + (Number(c.duration) || 0))), 0);
                 const count = /\b(?:one|a|1)\s+(?:for\s+)?each\b/.test(text.toLowerCase()) && platforms.length
                     ? platforms.length
                     : Math.max(requested ?? autoShortCount(total), platforms.length || 0);
                 return this.buildPlan(planId, 'repurpose_shorts', [
-                    { step_id: 'step_1', action: 'repurpose_shorts', args: { count, platforms }, reason: `Find ${count} short(s) for ${platforms.length ? platforms.join(', ') : 'TikTok, Reels and YouTube Shorts'}` },
+                    { step_id: 'step_1', action: 'repurpose_shorts', args: { count, platforms, ...(requestedRaw != null && requestedRaw > count ? { requestedCount: requestedRaw } : {}) }, reason: `Find ${count} short(s) for ${platforms.length ? platforms.join(', ') : 'TikTok, Reels and YouTube Shorts'}${requestedRaw != null && requestedRaw > count ? ` (limit: ${MAX_SHORT_COUNT})` : ''}` },
                 ]);
             }
             case 'enhance_audio': {
+                const audioState = this.audioTargetState(state, constraints);
+                const steps = this._buildPerAssetSteps(audioState, 'enhance_audio', { target: constraints?.target || 'all' });
                 return this.buildPlan(planId, 'enhance_audio', [
-                    { step_id: 'step_1', action: 'enhance_audio', reason: 'Enhance the voice: less noise, even level, standard loudness' },
+                    ...(steps.length ? steps : [{ step_id: 'step_1', action: 'enhance_audio', target: constraints?.target || 'all' }]),
                 ]);
             }
             case 'add_sticker': {
@@ -826,6 +874,12 @@ export class EditPlanner {
             }
             case 'layout_split_screen':       return this.planSingleStep(planId, 'layout_split_screen', 'Split screen: speaker top, b-roll bottom');
             case 'layout_picture_in_picture': return this.planSingleStep(planId, 'layout_picture_in_picture', 'Picture in picture');
+            case 'interview_layout': return this.buildPlan(planId, 'interview_layout', [
+                { step_id: 'step_1', action: 'interview_layout', args: { layout: constraints?.layout || 'fullscreen' }, reason: 'Apply the requested two-speaker interview composition' },
+            ]);
+            case 'set_speaker_identity': return this.buildPlan(planId, 'set_speaker_identity', [
+                { step_id: 'step_1', action: 'set_speaker_identity', args: { identities: constraints?.identities || {} }, reason: 'Save the user-confirmed speaker names for this interview' },
+            ]);
             case 'layout_fullscreen':         return this.planSingleStep(planId, 'layout_fullscreen', 'Full-screen cutaway');
             case 'emphasize_keywords': return this.planSingleStep(planId, 'emphasize_keywords', 'Highlight the key word of each caption');
             case 'clear_keywords':     return this.planSingleStep(planId, 'clear_keywords', 'Remove key word highlights from the captions');
@@ -990,13 +1044,16 @@ export class EditPlanner {
     }
 
     static planCutSegment(planId, constraints) {
-        if (!constraints.start || !constraints.end) return this.errorPlan(planId, 'No time range specified for segment cut');
+        if (!Number.isFinite(Number(constraints.start)) || !Number.isFinite(Number(constraints.end)) || Number(constraints.end) <= Number(constraints.start)) {
+            return this.errorPlan(planId, 'No valid time range specified for segment cut');
+        }
         return this.buildPlan(planId, 'cut_segment', [
-            { step_id: 'step_1', action: ACTIONS.COMPUTE_SEGMENT_RANGE, start: constraints.start, end: constraints.end, output: 'segment_info' },
-            { step_id: 'step_2', action: ACTIONS.SPLIT_CLIP, at_time: constraints.start, reason: 'segment_start' },
-            { step_id: 'step_3', action: ACTIONS.SPLIT_CLIP, at_time: constraints.end, reason: 'segment_end' },
-            { step_id: 'step_4', action: ACTIONS.REMOVE_CLIP, use_computed: 'segment_info', reason: 'remove_cut_segment' },
-            { step_id: 'step_5', action: ACTIONS.RIPPLE_DELETE, at_time: constraints.start, reason: 'close_gap' }
+            // The old five-step plan emitted split commands but compileRemoveClip
+            // could not resolve its use_computed reference, so the actual cut
+            // was silently omitted. The timeline store already provides one
+            // atomic, history-aware range cut that removes the span and ripples
+            // every track together.
+            { step_id: 'step_1', action: ACTIONS.CUT_SEGMENT, start: constraints.start, end: constraints.end }
         ]);
     }
 
@@ -1064,14 +1121,20 @@ export class EditPlanner {
             .flatMap(t => (t.clips || []))
             .sort((a, b) => a.start - b.start);
 
-        // Deduplicate by assetId (or sourceUrl as fallback)
+        // Deduplicate by the canonical source path before the editor asset id.
+        // Imports can create multiple asset records for one source recording,
+        // while proxy URLs may carry a different query token per placement.
+        // A cleanup job must run once per file, never once per timeline clip.
         const assetMap = new Map();
         for (const clip of allClips) {
-            const key = clip.assetId || clip.sourceUrl || clip.id;
+            const canonicalPath = resolveClipSourcePath(clip, state.assets);
+            const normalizedUrl = (clip.sourceUrl || clip.url || '').split(/[?#]/)[0];
+            const key = canonicalPath || normalizedUrl || clip.assetId || clip.id;
             if (!assetMap.has(key)) {
                 const asset = state.assets?.find(a => a.id === clip.assetId);
-                assetMap.set(key, { firstClip: clip, asset });
+                assetMap.set(key, { firstClip: clip, asset, canonicalPath, assetIds: new Set() });
             }
+            if (clip.assetId) assetMap.get(key).assetIds.add(clip.assetId);
         }
 
         const uniqueAssets = [...assetMap.values()];
@@ -1089,8 +1152,11 @@ export class EditPlanner {
             return null;
         };
 
-        return uniqueAssets.map(({ firstClip, asset }, i) => {
-            const filePath = toGcsRawPath(asset?.sourceUrl)
+        return uniqueAssets.map(({ firstClip, asset, canonicalPath, assetIds }, i) => {
+            const groupedAssetIds = [...assetIds];
+            const filePath = toGcsRawPath(canonicalPath)
+                || toGcsRawPath(asset?.gcsPath)
+                || toGcsRawPath(asset?.sourceUrl)
                 || toGcsRawPath(firstClip.sourceUrl)
                 || toGcsRawPath(asset?.proxyUrl)
                 || null;
@@ -1099,8 +1165,15 @@ export class EditPlanner {
                 step_id: `step_${i + 1}`,
                 action,
                 ...extraFields,
-                asset_id:  firstClip.assetId || null, // replace ALL clips of this asset
+                asset_id:  firstClip.assetId || null, // primary identity for older API consumers
+                asset_ids: groupedAssetIds.length > 1 ? groupedAssetIds : undefined,
                 file_path: filePath,                  // source file to send to backend
+                target_asset_count: uniqueAssets.length,
+                target_clip_count: allClips.filter(clip => state._audioScopeClipId
+                    ? clip.id === state._audioScopeClipId
+                    : ((groupedAssetIds.length && groupedAssetIds.includes(clip.assetId))
+                        || (!firstClip.assetId && resolveClipSourcePath(clip, state.assets) === canonicalPath))).length,
+                ...(state._audioScopeClipId ? { clip_id: state._audioScopeClipId } : {}),
             };
         });
     }
@@ -1133,34 +1206,57 @@ export class EditPlanner {
             ]);
         }
 
-        // Single asset — drop the asset_id / file_path so the executor uses the
-        // simpler $uploaded_file path (avoids issues with missing proxy URLs).
+        // Keep explicit source identity even for one asset. `$uploaded_file`
+        // may point at a stale/last imported file in a multi-asset project.
         if (steps.length === 1) {
-            return this.buildPlan(planId, 'silence_removal', [
-                { step_id: 'step_1', action: ACTIONS.SILENCE_REMOVAL, threshold: constraints.threshold || '-30dB', min_duration: pace.min_duration, padding: pace.padding }
-            ]);
+            return this.buildPlan(planId, 'silence_removal', steps);
         }
 
         return this.buildPlan(planId, 'silence_removal', steps);
     }
 
-    static planFillerRemoval(planId) {
+    static planFillerRemoval(planId, constraints = {}, originalPrompt = '') {
         const state = useTimelineStore.getState();
-        const steps = this._buildPerAssetSteps(state, 'remove_filler_words');
+        const requestedFillers = extractRequestedFillers(originalPrompt);
+        const steps = this._buildPerAssetSteps(state, 'remove_filler_words', {
+            ...(requestedFillers.length ? { requested_fillers: requestedFillers } : {}),
+        });
 
-        if (steps.length <= 1) {
+        if (steps.length === 0) {
             return this.buildPlan(planId, 'remove_filler_words', [{ step_id: 'step_1', action: 'remove_filler_words' }]);
         }
 
         return this.buildPlan(planId, 'remove_filler_words', steps);
     }
 
-    static planAudioDenoise(planId, constraints) {
-        return this.buildPlan(planId, 'denoise_audio', [{ step_id: 'step_1', action: 'denoise_audio', strength: constraints?.strength || 0.7 }]);
+    static planAudioDenoise(planId, constraints = {}) {
+        const state = this.audioTargetState(useTimelineStore.getState(), constraints);
+        const steps = this._buildPerAssetSteps(state, 'denoise_audio', { strength: constraints.strength || 0.7, target: constraints.target || 'all' });
+        return this.buildPlan(planId, 'denoise_audio', steps.length ? steps : [{ step_id: 'step_1', action: 'denoise_audio', strength: constraints.strength || 0.7, target: constraints.target || 'all' }]);
     }
 
-    static planNormalizeAudio(planId, constraints) {
-        return this.buildPlan(planId, 'normalize_audio', [{ step_id: 'step_1', action: 'normalize_audio', target_lufs: constraints?.target_lufs || -14 }]);
+    static planNormalizeAudio(planId, constraints = {}) {
+        const state = this.audioTargetState(useTimelineStore.getState(), constraints);
+        const steps = this._buildPerAssetSteps(state, 'normalize_audio', { target_lufs: constraints.target_lufs || -14, target: constraints.target || 'all' });
+        return this.buildPlan(planId, 'normalize_audio', steps.length ? steps : [{ step_id: 'step_1', action: 'normalize_audio', target_lufs: constraints.target_lufs || -14, target: constraints.target || 'all' }]);
+    }
+
+    /** Resolve explicit single-clip audio scope; all is the safe default. */
+    static audioTargetState(state, constraints = {}) {
+        if (constraints.target !== 'clip' && constraints.scope !== 'clip') return state;
+        const selected = new Set([state?.activeClipId, ...(state?.selectedClipIds || [])].filter(Boolean).map(String));
+        const tracks = state?.tracks || [];
+        const chosen = tracks.filter(track => track.type === 'video').flatMap(track => track.clips || [])
+            .find(clip => selected.has(String(clip.id)) || selected.has(String(clip.clipId)));
+        if (!chosen) return { ...state, manager: null, tracks: [] };
+        return {
+            ...state,
+            manager: null,
+            _audioScopeClipId: chosen.id,
+            tracks: tracks.map(track => ({ ...track, clips: track.type === 'video'
+                ? (track.clips || []).filter(clip => clip.id === chosen.id)
+                : [] })),
+        };
     }
 
     static planAutoCaptions(planId, constraints) {
@@ -1207,8 +1303,16 @@ export class EditPlanner {
     }
 
     static planVolumeAdjust(planId, clip, constraints) {
+        const state = useTimelineStore.getState();
+        const allClips = (state.tracks || []).filter(track => track.type === 'video')
+            .reduce((count, track) => count + (track.clips || []).length, 0);
+        const candidateClipId = clip?.id || state.activeClipId || state.selectedClipIds?.[0] || null;
+        const selectedClipId = (state.tracks || []).filter(track => track.type === 'video')
+            .some(track => (track.clips || []).some(item => item.id === candidateClipId)) ? candidateClipId : null;
+        const targetClipId = constraints?.target === 'clip' ? selectedClipId : '$ALL_CLIPS';
         return this.buildPlan(planId, 'adjust_volume', [
-            { step_id: 'step_1', action: ACTIONS.ADJUST_VOLUME, clip_id: clip?.id, volume: constraints.volume, normalize: constraints.normalize || false }
+            { step_id: 'step_1', action: ACTIONS.ADJUST_VOLUME, clip_id: targetClipId, volume: constraints.volume ?? constraints.amount, normalize: constraints.normalize || false,
+              target_count: constraints?.target === 'clip' ? 1 : allClips, target: constraints?.target || 'all' }
         ]);
     }
 
@@ -1232,8 +1336,8 @@ export class EditPlanner {
         ]);
     }
 
-    /** A detailed grade uses renderer-backed per-clip controls; a look-only
-     * request still searches the curated LUT library instead of inventing a LUT. */
+    /** A detailed grade uses renderer-backed controls; a look-only request
+     * inspects the actual footage unless the user explicitly asks for a LUT. */
     static planColorGrade(planId, clip, constraints, originalPrompt = '') {
         const supported = ['brightness', 'contrast', 'saturation', 'saturate', 'hueRotate', 'temperature', 'tint', 'exposure', 'highlights', 'shadows', 'vibrance', 'wheels', 'curves', 'selective'];
         const supplied = constraints?.adjustments && typeof constraints.adjustments === 'object'
@@ -1252,12 +1356,25 @@ export class EditPlanner {
                 }
             ]);
         }
+        const lutId = constraints?.lutId || constraints?.lut_id || null;
+        const explicitlyRequestsLut = /\blut\b/i.test(String(originalPrompt || ''));
+        if (!explicitlyRequestsLut && !lutId) {
+            return this.buildPlan(planId, 'visual_color_grade', [
+                {
+                    step_id: 'step_1',
+                    action: 'visual_color_grade',
+                    direction: originalPrompt,
+                    target: constraints?.target || 'all',
+                    reason: 'Inspect representative video frames and apply a restrained, scene-aware grade',
+                },
+            ]);
+        }
         const query = colorLookQuery(constraints, originalPrompt);
         return this.buildPlan(planId, 'color_grade', [
             {
                 step_id: 'step_1',
                 action: 'apply_lut',
-                lut_id: constraints?.lutId || constraints?.lut_id || null,
+                lut_id: lutId,
                 query,
                 apply_to_all: false,
                 reason: `Apply a "${query}" colour look to the video`,
@@ -1328,8 +1445,7 @@ export class EditPlanner {
                     threshold: '-30dB', min_duration: pace.min_duration, padding: pace.padding,
                     reason: 'Remove dead air and long pauses',
                 });
-                // Single asset: omit asset_id / file_path (use $uploaded_file fallback)
-                if (silenceSteps.length <= 1) {
+                if (silenceSteps.length === 0) {
                     steps.push({ step_id: `step_${steps.length + 1}`, action: 'silence_removal', threshold: '-30dB', min_duration: pace.min_duration, padding: pace.padding, reason: 'Remove dead air and long pauses' });
                 } else {
                     silenceSteps.forEach(s => { s.step_id = `step_${steps.length + 1}`; steps.push(s); });
@@ -1340,10 +1456,12 @@ export class EditPlanner {
             const wantsFiller = actions.length === 0 || actions.some(a =>
                 a === 'remove_filler_words' || a === 'filler');
             if (wantsFiller) {
+                const requestedFillers = extractRequestedFillers(constraints.originalPrompt || '');
                 const fillerSteps = this._buildPerAssetSteps(state, 'remove_filler_words', {
                     reason: 'Remove ums, uhs, and filler phrases',
+                    ...(requestedFillers.length ? { requested_fillers: requestedFillers } : {}),
                 });
-                if (fillerSteps.length <= 1) {
+                if (fillerSteps.length === 0) {
                     steps.push({ step_id: `step_${steps.length + 1}`, action: 'remove_filler_words', reason: 'Remove ums, uhs, and filler phrases' });
                 } else {
                     fillerSteps.forEach(s => { s.step_id = `step_${steps.length + 1}`; steps.push(s); });
@@ -1563,8 +1681,21 @@ export class EditPlanner {
 
     static planApplyLUT(planId, constraints, originalPrompt = '') {
         const lutId       = constraints?.lutId || constraints?.lut_id || null;
-        // "apply a lut" with no description used to compile to nothing (a
-        // validation error, no edit). Same default look as colour grade.
+        const explicitlyRequestsLut = /\blut\b/i.test(String(originalPrompt || ''));
+        // A look request (including "cinematic") is a visual judgment task:
+        // inspect the footage and grade it. Use a library LUT only when the
+        // user explicitly asks for a LUT or supplies a LUT id.
+        if (!explicitlyRequestsLut && !lutId) {
+            return this.buildPlan(planId, 'visual_color_grade', [
+                {
+                    step_id: 'step_1',
+                    action: 'visual_color_grade',
+                    direction: originalPrompt,
+                    target: constraints?.target || 'all',
+                    reason: 'Inspect representative video frames and apply a restrained, scene-aware grade',
+                },
+            ]);
+        }
         const query       = constraints?.query || (lutId ? '' : colorLookQuery(constraints, originalPrompt));
         const applyToAll  = constraints?.target === 'all';
         return this.buildPlan(planId, 'apply_lut', [
@@ -1815,7 +1946,7 @@ export class EditPlanner {
             // FIX: replaced fetch() with authFetch()
             const response = await authFetch('/api/ai/generate-plan', {
                 method: 'POST',
-                body: JSON.stringify({ intent, context }),
+                body: JSON.stringify({ intent, context, responseLanguage: uiLanguage() }),
                 signal: controller.signal
             });
 

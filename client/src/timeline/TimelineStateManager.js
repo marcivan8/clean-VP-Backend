@@ -746,6 +746,7 @@ export class TimelineStateManager {
             // Process queued actions
             const queue = [...this.transactionQueue];
             this.transactionQueue = [];
+            const stateBeforeQueue = this.state;
 
             for (const { action, options } of queue) {
                 const newState = this._reduce(this.state, action, options.source || EVENT_SOURCES.USER);
@@ -754,8 +755,14 @@ export class TimelineStateManager {
                 }
             }
 
-            // Commit history transaction
-            this.history.commitTransaction(label);
+            // Dispatches are queued while a transaction is open, so `record()`
+            // never sees them. Commit the reduced final state directly; when
+            // every queued action was a no-op, close without adding history.
+            if (this.state !== stateBeforeQueue) {
+                this.history.commitTransaction(label, this.state);
+            } else {
+                this.history.rollbackTransaction();
+            }
 
             // Resume and flush events
             this.events.resume();

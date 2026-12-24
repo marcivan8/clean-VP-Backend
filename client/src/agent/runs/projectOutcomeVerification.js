@@ -31,7 +31,9 @@ export function projectOutcomeCompletion(output, { auto = false } = {}) {
         };
     }
 
-    const partial = output?.success && auto && report?.status === 'partial';
+    const partial = output?.partialResult === true
+        || output?.execution?.partial === true
+        || (output?.success && auto && report?.status === 'partial');
     const reason = partial
         ? 'Auto applied only part of its playbook. Review the completed and skipped steps before continuing.'
         : output?.message || (output?.success
@@ -39,7 +41,8 @@ export function projectOutcomeCompletion(output, { auto = false } = {}) {
             : 'The request could not be completed.');
     return {
         status: 'blocked', stage: output?.requiresClarification ? 'clarification' : 'blocked',
-        progress: 0, result: { message: output?.message || null, ...details },
+        progress: 0, result: { message: output?.message || null, ...details, partialResult: partial,
+            remainingSteps: Number(output?.remainingSteps) || undefined },
         stopReason: reason, retrySafe: !partial && output?.partialResult !== true,
     };
 }

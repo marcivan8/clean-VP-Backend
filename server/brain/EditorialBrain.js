@@ -612,6 +612,18 @@ Platform:       ${platform} ${loudnessNote}
 Completion:     ${ctx.completionScore || 0}/100
 Edits applied:  ${(ctx.editsDone || []).join(', ') || 'none'}
 ${ledgerSection(ctx.editLedger)}
+${ctx.timelineTranscript ? `
+═══════════════════════════════════════════════
+TIMECODED TRANSCRIPT ACROSS THE EDITED PROJECT
+═══════════════════════════════════════════════
+${ctx.timelineTranscript}
+
+This evidence is sampled across the complete assembled timeline, not just the
+last clip. For questions about the project, highlights, quotes, or where a topic
+appears, search all available excerpts, answer from evidence, and cite the
+matching timeline timecode(s) exactly as [MM:SS] or [HH:MM:SS]. Do not invent a
+timecode when the transcript does not support one.` : ''}
+
 Effect coverage: camera angles on ${ctx.effects?.multicamClips ?? 0}/${ctx.effects?.totalVideoClips ?? 0} clips (${Math.round((ctx.multicamCoverage || 0) * 100)}%), zoom rhythm on ${ctx.effects?.zoomRhythmClips ?? 0}/${ctx.effects?.totalVideoClips ?? 0} clips (${Math.round((ctx.rhythmCoverage || 0) * 100)}%), ${ctx.effects?.speakerCount ?? 0} speaker(s) diarized across ${ctx.effects?.videoTrackCount ?? 0} video track(s)
 VIDEO QUALITY CHECK (measured evidence; unknown means do not guess):
 ${(() => {

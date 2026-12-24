@@ -14,6 +14,32 @@ function isCaptionTrack(track) {
     return track?.type === 'text' && track.id !== 'track-short-title' && !/title|cta/i.test(String(track.id || ''));
 }
 
+function normalizedWords(value) {
+    return String(value || '').toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+}
+
+/** Check rendered caption words against this short's own selected passage. */
+export function captionTranscriptMatch(built) {
+    const source = (Array.isArray(built?.words) ? built.words : [])
+        .flatMap(w => normalizedWords(w?.word ?? w?.text));
+    const captionClips = (Array.isArray(built?.tracks) ? built.tracks : [])
+        .filter(isCaptionTrack).flatMap(t => t.clips || []);
+    const captions = captionClips.flatMap(c => normalizedWords(c?.content ?? c?.text
+        ?? (Array.isArray(c?.words) ? c.words.map(w => w?.word ?? w?.text).join(' ') : '')));
+    if (!source.length || !captions.length) return null;
+    let cursor = 0;
+    let matched = 0;
+    for (const token of captions) {
+        const found = source.indexOf(token, cursor);
+        if (found >= 0) {
+            matched += 1;
+            cursor = found + 1;
+        }
+    }
+    const ratio = matched / captions.length;
+    return { matched, total: captions.length, ratio, ok: ratio >= 0.9 };
+}
+
 /** Facts about one finished short. Exported for the test. */
 export function shortFacts(built, brand) {
     const tracks = Array.isArray(built?.tracks) ? built.tracks : [];
@@ -26,13 +52,18 @@ export function shortFacts(built, brand) {
         try { json = JSON.stringify(tracks).toLowerCase(); } catch { json = ''; }
         branded = json.includes(accent);
     }
-    return { duration: Number(built?.duration) || 0, captions: captionClips.length, branded };
+    return {
+        duration: Number(built?.duration) || 0,
+        captions: captionClips.length,
+        branded,
+        captionTranscriptMatch: captionTranscriptMatch(built),
+    };
 }
 
 /**
  * @param {object} criteria  goal.criteria after the plan was approved
  * @param {Array<{shortId:string, platform:string, facts:{duration:number, captions:number, branded:boolean|null}}>} results
- * @param {{ hasBrandKit?: boolean, finishedCount?: number }} [ctx]
+ * @param {{ hasBrandKit?: boolean, finishedCount?: number, expectedKeptCount?: number, droppedCount?: number }} [ctx]
  * @returns {{ met: boolean, checks: Array<{id:string, ok:boolean, detail:string}> }}
  */
 export function verifyShorts(criteria = {}, results = [], ctx = {}) {
@@ -42,9 +73,13 @@ export function verifyShorts(criteria = {}, results = [], ctx = {}) {
     const add = (id, ok, detail) => checks.push({ id, ok: !!ok, detail });
 
     if (criteria.count != null) {
-        add('count', n >= criteria.count, n >= criteria.count
-            ? `${n} short${n === 1 ? '' : 's'} finished, as asked`
-            : `${n} of the ${criteria.count} asked for were finished`);
+        const expected = Number.isFinite(Number(ctx.expectedKeptCount))
+            ? Math.max(0, Number(ctx.expectedKeptCount)) : criteria.count;
+        const droppedNote = Number(ctx.droppedCount) > 0
+            ? `; ${Number(ctx.droppedCount)} dropped short${Number(ctx.droppedCount) === 1 ? '' : 's'} excluded from this check` : '';
+        add('count', n >= expected, n >= expected
+            ? `${n} kept short${n === 1 ? '' : 's'} finished${droppedNote}`
+            : `${n} of the ${expected} kept shorts were finished${droppedNote}`);
     } else {
         add('count', n > 0, `${n} short${n === 1 ? '' : 's'} finished`);
     }
@@ -66,6 +101,15 @@ export function verifyShorts(criteria = {}, results = [], ctx = {}) {
         add('captions', captioned.length === 0, captioned.length === 0 ? 'no captions, as asked' : `${captioned.length} short(s) still carry captions`);
     }
 
+    const checkedCaptions = results.filter(r => r.facts.captionTranscriptMatch);
+    if (checkedCaptions.length) {
+        const mismatched = checkedCaptions.filter(r => r.facts.captionTranscriptMatch.ok !== true);
+        add('caption_source', mismatched.length === 0,
+            mismatched.length === 0
+                ? `captions were checked against each short's selected speech passage (${checkedCaptions.length} checked)`
+                : `${mismatched.length} short${mismatched.length === 1 ? '' : 's'} has captions that do not match its selected speech passage`);
+    }
+
     if (criteria.brand) {
         if (!ctx.hasBrandKit) {
             add('brand', false, 'no brand kit is set for this project, so there were no brand colours to apply');
@@ -85,4 +129,4 @@ export function verifyShorts(criteria = {}, results = [], ctx = {}) {
     return { met: checks.every(c => c.ok), checks };
 }
 
-export default { verifyShorts, shortFacts };
+export default { verifyShorts, shortFacts, captionTranscriptMatch };

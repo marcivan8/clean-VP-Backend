@@ -10,6 +10,8 @@
  * (WorkflowController), so they never fold into its undo step.
  */
 import useTimelineStore from '../store/useTimelineStore.js';
+import { saveRokaUndoCheckpoint, clearRokaUndoCheckpoint } from './rokaUndoCheckpoint.js';
+import { clearResumableJob } from './longFormJobMemory.js';
 import useAIStore from '../store/useAIStore.js';
 import { editJobManager } from './EditJobManager.js';
 import { buildAutopilotSteps, getEditingStyle, hasSingleAngleInterviewSource, inferEditingStyle } from './EditingStyles.js';
@@ -18,17 +20,54 @@ import { decide } from './EditPolicy.js';
 import { selectPrimaryNarrationAsset } from './PrimarySourceSelector.js';
 import { authFetch } from '../utils/authFetch.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
+import { reviewAndApplyColorGrade } from './visualColorGrade.js';
+import { uiLanguage } from '../utils/uiLanguage.js';
+import { timelineFacts, hasMeasuredTimelineChange } from './EditRecap.js';
 
-const STEP_LABEL = {
-    captions: 'captions', transcript: 'transcript', short: 'best moment kept', vertical: 'vertical 9:16', request: 'your request', montage: 'visual montage', storyboard: 'motion storyboard', creative: 'ROKA creative direction', speaker_cards: 'speaker introduction cards', motion: 'semantic motion and sound', grade: 'color grade',
-    silences: 'silences removed', fillers: 'filler words removed', audio: 'audio levelled',
-    multicam: 'virtual camera angles', speaker_analysis: 'speaker detection',
-    broll: 'b-roll placed',
-    // Steps the policy adds because the playbook needed them first.
-    prerequisite: 'groundwork',
-};
 const STYLE_NAME = { vlog: 'Vlog', talking_head: 'Talking head', interview: 'Interview', podcast: 'Podcast', reel: 'Reel' };
-
+const STEP_LABELS = {
+    captions: ['captions', 'sous-titres'], transcript: ['transcript', 'transcription'], short: ['best moment kept', 'meilleur passage conservé'], vertical: ['vertical 9:16', 'format vertical 9:16'], request: ['your request', 'votre demande'], montage: ['visual montage', 'séquence vidéo'], storyboard: ['motion storyboard', 'storyboard animé'], creative: ['ROKA creative direction', 'direction créative ROKA'], speaker_cards: ['speaker introduction cards', 'fiches de présentation des intervenants'], motion: ['motion and sound', 'animation et son'], grade: ['color grade', 'étalonnage des couleurs'], silences: ['silences removed', 'silences supprimés'], fillers: ['filler words removed', 'hésitations supprimées'], audio: ['audio levelled', 'niveaux audio ajustés'], multicam: ['virtual camera angles', 'angles de caméra virtuels'], speaker_analysis: ['speaker analysis', 'analyse des intervenants'], broll: ['B-roll added', 'plans de coupe ajoutés'], prerequisite: ['preparation', 'préparation'], cleanup: ['video cleanup', 'nettoyage de la vidéo'],
+};
+const STEP_ID_TO_KEY = { auto_captions: 'captions', long_form_edit: 'cleanup', silence_removal: 'silences', remove_filler_words: 'fillers', normalize_audio: 'audio', virtual_multicam: 'multicam', speaker_intro_cards: 'speaker_cards', apply_lut: 'grade', color_grade: 'grade', extract_short: 'short', set_aspect_ratio: 'vertical', polish_short: 'creative' };
+const stepLabel = key => STEP_LABELS[STEP_ID_TO_KEY[key] || key]?.[uiLanguage() === 'fr' ? 1 : 0] || (uiLanguage() === 'fr' ? 'autre étape' : 'other step');
+const styleName = id => uiLanguage() === 'fr' ? ({ vlog: 'vlog', talking_head: 'face caméra', interview: 'interview', podcast: 'podcast', reel: 'Reel' }[id] || 'vidéo') : (STYLE_NAME[id] || 'Video');
+const isFrench = () => uiLanguage() === 'fr';
+const policySkipLabel = skip => `${stepLabel(skip?.id)}${isFrench() ? ' (déjà effectué)' : ' (already applied)'}`;
+function safeStepReason(message) {
+    const text = String(message || '').replace(/\s+/g, ' ').trim();
+    if (!text) return '';
+    if (uiLanguage() !== 'fr') {
+        if (/no speaker cards|speaker names have been confirmed/i.test(text)) return 'Please confirm each speaker’s name before I add their introduction cards.';
+        if (/blocked: source montage did not complete|waiting for the source montage/i.test(text)) return 'The main video edit was not created, so later steps could not run.';
+        if (/timed out|exceeded.*time|after \d+ minutes?/i.test(text)) return 'This step took too long to finish.';
+        if (/validation failed|could not verify|verification failed/i.test(text)) return 'I could not verify the result of this step.';
+        if (/needs clarification|need.*details|more details/i.test(text)) return 'I need one more detail before I can finish this step.';
+        if (/already applied|already done|nothing to redo/i.test(text)) return 'This step was already complete.';
+        return text
+            .replace(/\bapply_lut\b/gi, 'colour grade')
+            .replace(/\basset[-_ ]?id\b/gi, 'media item')
+            .replace(/\basset-[a-z0-9-]+\b/gi, 'media item')
+            .replace(/\bASSISTANT\.EDITAPPLIED\b/gi, 'edit applied')
+            .replace(/\bsource montage\b/gi, 'main video edit')
+            .replace(/\b(?:auto_captions|long_form_edit|silence_removal|remove_filler_words|normalize_audio|virtual_multicam|speaker_intro_cards|color_grade|extract_short|set_aspect_ratio|polish_short)\b/gi, match => ({
+                auto_captions: 'captions', long_form_edit: 'video cleanup', silence_removal: 'silence removal',
+                remove_filler_words: 'filler removal', normalize_audio: 'audio levelling', virtual_multicam: 'camera switching',
+                speaker_intro_cards: 'speaker introduction cards', color_grade: 'colour grade', extract_short: 'short creation',
+                set_aspect_ratio: 'frame format', polish_short: 'short finishing',
+            }[match.toLowerCase()] || 'editing step'));
+    }
+    if (/no speaker cards|speaker names have been confirmed/i.test(text)) return 'confirmez les noms des intervenants avant de créer leurs fiches';
+    if (/blocked: source montage did not complete|waiting for the source montage/i.test(text)) return 'la séquence vidéo principale n’a pas été créée';
+    if (/timed out|exceeded.*time|after \d+ minutes?/i.test(text)) return 'le délai de cette étape a été dépassé';
+    if (/validation failed|could not verify|verification failed/i.test(text)) return 'le résultat n’a pas pu être vérifié';
+    if (/needs clarification|need.*details|more details/i.test(text)) return 'ROKA a besoin d’une précision pour continuer';
+    if (/already applied|already done|nothing to redo/i.test(text)) return 'cette étape était déjà effectuée';
+    return 'cette étape n’a pas pu être appliquée';
+}
+const describeSkipped = (label, reason = '') => {
+    const safeReason = safeStepReason(reason);
+    return `${label}${safeReason ? ` (${safeReason})` : ''}`;
+};
 let stopRequested = false;
 let running = false;
 export function stopAutopilot() { stopRequested = true; }
@@ -42,6 +81,10 @@ function requestText(value) {
         if (typeof value[key] === 'string' && value[key].trim()) return value[key].trim();
     }
     return '';
+}
+
+function isColorGradeRequest(value) {
+    return /\b(?:color|colour)\s*[- ]?grade(?:d|ing)?\b|\bcolor\s*correct(?:ion)?\b|\bgrade\s+(?:this|the|my)\s+(?:video|footage|clip|project)\b/i.test(String(value || ''));
 }
 
 function detectedSpeakerCount(state) {
@@ -77,7 +120,7 @@ function progress(message) {
 export async function runAutopilot(request, opts = {}) {
     request = requestText(request);
     if (!request) {
-        return { success: false, operation: 'auto_edit', message: 'I could not read the Auto edit request. Please send it again as text.' };
+        return { success: false, operation: 'auto_edit', message: isFrench() ? 'Je n’ai pas compris la demande de montage automatique. Pouvez-vous la renvoyer en texte ?' : 'I could not read the Auto edit request. Please send it again as text.' };
     }
     const store = useTimelineStore.getState();
     // A style named in the prompt is explicit creative direction. It should
@@ -140,9 +183,12 @@ export async function runAutopilot(request, opts = {}) {
                     // main source. If this source has no verified transcript yet,
                     // the normal Auto prerequisite will generate it.
                     live.setTimelineTranscript?.(sourceWords);
-                    progress(primarySource.confidence === 'analysis'
-                        ? `Mobile edit: ${primarySource.asset.name || 'Primary video'} selected as the narration source from media analysis; supporting footage stays available for contextual cutaways.`
-                        : `Mobile edit: ${primarySource.asset.name || 'First uploaded video'} selected as the narration source. Other footage stays in the media bin for contextual cutaways.`);
+                    const sourceDisplayName = primarySource.asset.name || (isFrench() ? 'Vidéo principale' : 'Primary video');
+                    progress(isFrench()
+                        ? `${sourceDisplayName} a été choisi comme source principale. Les autres vidéos restent disponibles pour des plans de coupe.`
+                        : primarySource.confidence === 'analysis'
+                            ? `Mobile edit: ${sourceDisplayName} selected as the narration source from media analysis; supporting footage stays available for contextual cutaways.`
+                            : `Mobile edit: ${sourceDisplayName} selected as the narration source. Other footage stays in the media bin for contextual cutaways.`);
                 }
             }
         }
@@ -230,22 +276,24 @@ export async function runAutopilot(request, opts = {}) {
             respectStyle: false,
         });
 
-        if (decision.steps.length > 0) {
-            // Carry each original step's `key` across so the progress UI keeps
-            // its labels; a prompt the policy inserted has no original key.
-            const keyByPrompt = new Map(steps.map(step => [step.prompt, step.key]));
-            steps = decision.steps.map(st => ({
-                key: keyByPrompt.get(st.prompt) || (st.inserted ? 'prerequisite' : 'request'),
-                prompt: st.prompt,
-            }));
-            policySkipped = decision.skipped || [];
+        // Carry each original step's `key` across so the progress UI keeps
+        // its labels; a prompt the policy inserted has no original key.
+        const keyByPrompt = new Map(steps.map(step => [step.prompt, step.key]));
+        steps = (decision.steps || []).map(st => ({
+            key: keyByPrompt.get(st.prompt) || (st.inserted ? 'prerequisite' : 'request'),
+            prompt: st.prompt,
+        }));
+        policySkipped = decision.skipped || [];
 
-            if (decision.inserted.length > 0) {
-                progress(`Auto: ${decision.inserted.join(', ')} needed first — added to the plan.`);
-            }
-            for (const skip of policySkipped) {
-                progress(`Auto: skipping ${skip.id} — ${skip.reason}`);
-            }
+        if (decision.inserted.length > 0) {
+            progress(isFrench()
+                ? `Étapes préalables ajoutées au plan : ${decision.inserted.map(stepLabel).join(', ')}.`
+                : `Auto: ${decision.inserted.map(stepLabel).join(', ')} needed first — added to the plan.`);
+        }
+        for (const skip of policySkipped) {
+            progress(isFrench()
+                ? `${stepLabel(skip.id)} ignoré : cette étape est déjà effectuée.`
+                : `Auto skipped ${stepLabel(skip.id)} because it is already complete.`);
         }
     } catch (err) {
         // A planning fault must never block an Auto run: fall back to the
@@ -255,8 +303,6 @@ export async function runAutopilot(request, opts = {}) {
         policySkipped = [];
     }
 
-    if (steps.length === 0) steps = originalSteps;
-
     // Mobile creation applies the user's additional direction after the
     // style-default plan so the user's explicit instruction remains a separate
     // operation and cannot be mistaken for a style default.
@@ -265,13 +311,15 @@ export async function runAutopilot(request, opts = {}) {
     try {
         opts.onPlan?.(steps.map((step, index) => ({
             index,
-            label: STEP_LABEL[step.key] || step.key,
-            prompt: step.prompt,
+            label: stepLabel(step.key),
+            // Progress UI needs a user-facing action label, not the internal
+            // playbook prompt that is passed to the planner/executor.
+            prompt: stepLabel(step.key),
         })));
     } catch (err) {
         console.warn('[StyleAutopilot] progress plan callback failed:', err);
     }
-    const intro = chosen && getEditingStyle(chosen) ? '' : 'No style picked, so Talking head was used. ';
+    const intro = chosen && getEditingStyle(chosen) ? '' : isFrench() ? 'Aucun style choisi : le style face caméra a été utilisé. ' : 'No style picked, so Talking head was used. ';
 
     stopRequested = false;
     running = true;
@@ -282,21 +330,42 @@ export async function runAutopilot(request, opts = {}) {
     const skipped = [];
     const stepReports = [];
     let lastJobId = null;
-    store.beginHistoryGroup();
+    const beforeAuto = useTimelineStore.getState();
+    const historyBeforeAuto = beforeAuto.past;
+    const checkpointProjectId = beforeAuto.projectId || 'local';
+    const autoCheckpoint = {
+        _timelineState: beforeAuto._timelineState,
+        currentTime: beforeAuto.currentTime,
+        activeClipId: beforeAuto.activeClipId,
+        selectedClipIds: [...(beforeAuto.selectedClipIds || [])],
+        aspectRatio: beforeAuto.aspectRatio,
+        scenes: beforeAuto.scenes,
+        editHistory: [...(beforeAuto.editHistory || [])],
+        _extraState: { captions: beforeAuto.captions, duration: beforeAuto.duration },
+    };
+    if (!saveRokaUndoCheckpoint(checkpointProjectId, autoCheckpoint)) {
+        running = false;
+        endAutoRun();
+        return { success: false, message: isFrench() ? 'Le montage automatique n’a pas démarré, car l’état précédent n’a pas pu être sauvegardé pour la restauration.' : 'Auto did not start because its previous edit could not be saved for Restore.', report: {
+            id: `auto-${Date.now()}`, createdAt: new Date().toISOString(), styleId,
+            request: String(request || '').slice(0, 240), status: 'failed', steps: [],
+        } };
+    }
+    store.beginHistoryGroup({ durableCheckpointProjectId: checkpointProjectId });
     try {
         for (let i = 0; i < steps.length; i++) {
             if (stopRequested) {
                 const remaining = steps.slice(i);
-                skipped.push(...remaining.map(s => `${STEP_LABEL[s.key] || s.key} (stopped)`));
-                stepReports.push(...remaining.map(s => ({ key: s.key, label: STEP_LABEL[s.key] || s.key, status: 'stopped' })));
+                skipped.push(...remaining.map(s => describeSkipped(stepLabel(s.key), uiLanguage() === 'fr' ? 'arrêtée' : 'stopped')));
+                stepReports.push(...remaining.map(s => ({ key: s.key, label: stepLabel(s.key), status: 'stopped' })));
                 for (let stoppedIndex = i; stoppedIndex < steps.length; stoppedIndex++) {
-                    try { opts.onStep?.({ index: stoppedIndex, state: 'failed', label: STEP_LABEL[steps[stoppedIndex].key] || steps[stoppedIndex].key, message: 'Stopped' }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
+                    try { opts.onStep?.({ index: stoppedIndex, state: 'failed', label: stepLabel(steps[stoppedIndex].key), message: uiLanguage() === 'fr' ? 'Arrêtée.' : 'Stopped.' }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
                 }
                 break;
             }
             const step = steps[i];
-            progress(`Auto ${i + 1}/${steps.length}: ${step.prompt}`);
-            try { opts.onStep?.({ index: i, state: 'running', label: STEP_LABEL[step.key] || step.key }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
+            progress(uiLanguage() === 'fr' ? `Étape ${i + 1}/${steps.length} : ${stepLabel(step.key)}.` : `Step ${i + 1}/${steps.length}: ${stepLabel(step.key)}.`);
+            try { opts.onStep?.({ index: i, state: 'running', label: stepLabel(step.key) }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
             let res = null;
             try {
                 const commandParameters = step.key === 'multicam'
@@ -304,7 +373,17 @@ export async function runAutopilot(request, opts = {}) {
                     : step.key === 'montage' && ['interview', 'podcast'].includes(styleId)
                         ? { preserveSourceOrder: true }
                         : undefined;
-                res = await run(step.prompt, commandParameters ? { commandParameters } : undefined);
+                const visualGrade = step.key === 'grade' || (step.key === 'request' && isColorGradeRequest(step.prompt));
+                if (visualGrade) {
+                    progress(isFrench() ? 'Analyse des images représentatives et choix d’un étalonnage adapté.' : 'Reviewing representative video frames and choosing a grade for the footage.');
+                    res = await (opts.reviewAndApplyColorGrade || reviewAndApplyColorGrade)({
+                        style: styleId,
+                        direction: step.key === 'grade' ? `${step.prompt}\nUser direction: ${request}` : step.prompt,
+                        signal: opts.signal,
+                    });
+                } else {
+                    res = await run(step.prompt, commandParameters ? { commandParameters } : undefined);
+                }
             } catch (err) {
                 console.error('[StyleAutopilot] step failed:', step.key, err);
                 res = { success: false, message: err.message };
@@ -316,13 +395,14 @@ export async function runAutopilot(request, opts = {}) {
             if (res?.requiresClarification) {
                 // Full auto: nobody answers questions mid-run. Drop that step.
                 try { if (res.jobId) editJobManager.cancelJob(res.jobId); } catch (err) { console.error('[StyleAutopilot] cancel failed:', err); }
-                const label = STEP_LABEL[step.key] || step.key;
+                const label = stepLabel(step.key);
                 const reason = String(res.message || res.originalIntent?.reason || 'The edit planner needs more detail.')
                     .replace(/\s+/g, ' ')
                     .slice(0, 180);
-                skipped.push(`${label} (needs clarification: ${reason})`);
-                stepReports.push({ key: step.key, label, status: 'skipped', message: reason });
-                try { opts.onStep?.({ index: i, state: 'failed', label, message: reason }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
+                const displayReason = safeStepReason(reason) || reason;
+                skipped.push(describeSkipped(label, isFrench() ? reason : `needs clarification: ${reason}`));
+                stepReports.push({ key: step.key, label, status: 'skipped', message: displayReason });
+                try { opts.onStep?.({ index: i, state: 'failed', label, message: displayReason }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
                 if (step.key === 'montage') {
                     // Later style/edit steps depend on the source montage being
                     // on the timeline. Continuing after the source step asks
@@ -330,9 +410,9 @@ export async function runAutopilot(request, opts = {}) {
                     // failure that hides the real blocker.
                     for (let j = i + 1; j < steps.length; j++) {
                         const dependent = steps[j];
-                        const dependentLabel = STEP_LABEL[dependent.key] || dependent.key;
-                        const message = 'Waiting for the source montage to be created.';
-                        skipped.push(`${dependentLabel} (blocked: source montage did not complete)`);
+                        const dependentLabel = stepLabel(dependent.key);
+                        const message = uiLanguage() === 'fr' ? 'La séquence vidéo principale n’a pas été créée.' : 'Waiting for the source montage to be created.';
+                        skipped.push(describeSkipped(dependentLabel, message));
                         stepReports.push({ key: dependent.key, label: dependentLabel, status: 'blocked', message });
                         try { opts.onStep?.({ index: j, state: 'failed', label: dependentLabel, message }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
                     }
@@ -340,13 +420,13 @@ export async function runAutopilot(request, opts = {}) {
                 }
                 continue;
             }
-            const label = STEP_LABEL[step.key] || step.key;
+            const label = stepLabel(step.key);
             if (res?.success) done.push(label);
-            else skipped.push(`${label}${res?.message ? ` (${String(res.message).slice(0, 90)})` : ''}`);
+            else skipped.push(describeSkipped(label, res?.message ? String(res.message).slice(0, 90) : ''));
             const sceneQualityWarning = step.key === 'finish' && res?.details?.visualQuality?.status === 'needs_review'
                 ? (Array.isArray(res.details.visualQuality.reasons) ? res.details.visualQuality.reasons : []).join(' ')
                 : '';
-            if (sceneQualityWarning) skipped.push(`Scene composition needs review: ${sceneQualityWarning}`);
+            if (sceneQualityWarning) skipped.push(uiLanguage() === 'fr' ? 'La composition graphique doit être vérifiée.' : `Scene composition needs review: ${sceneQualityWarning}`);
             const details = step.key === 'finish' && res?.details && typeof res.details === 'object'
                 ? {
                     ...(Array.isArray(res.details.applied) ? { applied: res.details.applied.slice(0, 12) } : {}),
@@ -387,7 +467,7 @@ export async function runAutopilot(request, opts = {}) {
                 key: step.key,
                 label,
                 status: sceneQualityWarning ? 'needs_review' : res?.success ? 'complete' : 'skipped',
-                ...(res?.message ? { message: String(res.message).slice(0, 240) } : {}),
+                    ...(res?.message ? { message: safeStepReason(res.message) || String(res.message).slice(0, 240) } : {}),
                 ...(details ? { details } : {}),
             });
             try {
@@ -395,7 +475,7 @@ export async function runAutopilot(request, opts = {}) {
                     index: i,
                     state: res?.success ? 'done' : 'failed',
                     label,
-                    message: res?.message || null,
+                    message: safeStepReason(res?.message) || res?.message || null,
                 });
             } catch (err) {
                 console.warn('[StyleAutopilot] progress callback failed:', err);
@@ -403,9 +483,9 @@ export async function runAutopilot(request, opts = {}) {
             if (step.key === 'montage' && !res?.success) {
                 for (let j = i + 1; j < steps.length; j++) {
                     const dependent = steps[j];
-                    const dependentLabel = STEP_LABEL[dependent.key] || dependent.key;
-                    const message = 'Waiting for the source montage to be created.';
-                    skipped.push(`${dependentLabel} (blocked: source montage did not complete)`);
+                    const dependentLabel = stepLabel(dependent.key);
+                    const message = uiLanguage() === 'fr' ? 'La séquence vidéo principale n’a pas été créée.' : 'Waiting for the source montage to be created.';
+                    skipped.push(describeSkipped(dependentLabel, message));
                     stepReports.push({ key: dependent.key, label: dependentLabel, status: 'blocked', message });
                     try { opts.onStep?.({ index: j, state: 'failed', label: dependentLabel, message }); } catch (err) { console.warn('[StyleAutopilot] progress callback failed:', err); }
                 }
@@ -418,7 +498,29 @@ export async function runAutopilot(request, opts = {}) {
         endAutoRun();
     }
 
-    const name = STYLE_NAME[styleId];
+    const afterAuto = useTimelineStore.getState();
+    const autoChanged = hasMeasuredTimelineChange(timelineFacts(beforeAuto), timelineFacts(afterAuto));
+    if (!autoChanged) {
+        // Auto may include preparatory steps that do not alter the timeline.
+        // Do not turn their optimistic tool responses into an edit-success
+        // card when the project itself remained unchanged.
+        done.splice(0, done.length);
+        const noChangeMessage = isFrench()
+            ? 'Aucun changement mesurable n’a été appliqué à la timeline.'
+            : 'No measurable change was applied to the timeline.';
+        skipped.push(noChangeMessage);
+        for (const step of stepReports) {
+            if (step.status === 'complete') {
+                step.status = 'skipped';
+                step.message = noChangeMessage;
+            }
+        }
+    }
+    const autoUndoCommitted = afterAuto.past !== historyBeforeAuto
+        && afterAuto.past?.at(-1)?._rokaDurableCheckpoint === true
+        && String(afterAuto.past.at(-1)?._rokaCheckpointProjectId || '') === String(checkpointProjectId);
+
+    const name = styleName(styleId);
     const report = {
         id: `auto-${Date.now()}`,
         createdAt: new Date().toISOString(),
@@ -427,6 +529,8 @@ export async function runAutopilot(request, opts = {}) {
         status: done.length > 0 ? (skipped.length ? 'partial' : 'complete') : 'failed',
         steps: stepReports,
     };
+    if (report.status !== 'partial') clearResumableJob(checkpointProjectId);
+    if (!autoUndoCommitted) clearRokaUndoCheckpoint(checkpointProjectId);
     try {
         const current = useTimelineStore.getState();
         current.setAutoEditReports?.([...(current.autoEditReports || []), report]);
@@ -438,10 +542,13 @@ export async function runAutopilot(request, opts = {}) {
         // saying "could not apply anything" for it would be wrong.
         if (skipped.length === 0 && policySkipped.length > 0) {
             return {
-                success: true,
+                success: false,
+                noChange: true,
                 operation: 'auto_edit',
                 jobId: lastJobId,
-                message: `${intro}Auto edit (${name}): everything in this playbook is already applied. Nothing to redo.`,
+                message: isFrench()
+                    ? `${intro}Le montage ${name} est déjà à jour. Aucun nouveau changement n’a été appliqué.`
+                    : `${intro}Auto edit (${name}) is already up to date. No new changes were applied.`,
                 details: { styleId, done: [], skipped: policySkipped, report },
             };
         }
@@ -449,15 +556,17 @@ export async function runAutopilot(request, opts = {}) {
             success: false,
             operation: 'auto_edit',
             jobId: lastJobId,
-            message: `${intro}Auto edit (${name}) could not apply anything. Skipped: ${[...skipped, ...policySkipped.map(sk => sk.id)].join('; ')}.`,
+            message: isFrench()
+                ? `${intro}ROKA n’a appliqué aucune modification. Étapes non terminées : ${[...skipped, ...policySkipped.map(policySkipLabel)].join(' ; ')}.`
+                : `${intro}Auto edit (${name}) could not apply anything. Skipped: ${[...skipped, ...policySkipped.map(policySkipLabel)].join('; ')}.`,
             details: { styleId, done: [], skipped: [...skipped, ...policySkipped], report },
         };
     }
     // Work the policy dropped because it was already done is reported too:
     // "nothing to do" has to be legible, or a short Auto run looks broken.
-    const alreadyDone = policySkipped.map(sk => `${sk.id} (${sk.reason})`);
+    const alreadyDone = policySkipped.map(policySkipLabel);
     const skippedAll = [...skipped, ...alreadyDone];
-    const skippedText = skippedAll.length ? ` Skipped: ${skippedAll.join('; ')}.` : '';
+    const skippedText = skippedAll.length ? (isFrench() ? ` Étapes ignorées : ${skippedAll.join(' ; ')}.` : ` Skipped: ${skippedAll.join('; ')}.`) : '';
 
     // Option A: land paused at the beginning for user review (prevents conflicting with Revideo preview reload)
     const freshStore = useTimelineStore.getState();
@@ -468,7 +577,9 @@ export async function runAutopilot(request, opts = {}) {
         success: true,
         operation: 'auto_edit',
         jobId: lastJobId,
-        message: `${intro}Auto edit (${name}) done: ${done.join(', ')}. One undo reverts it.${skippedText}`,
+        message: isFrench()
+            ? `${intro}Montage ${name} terminé. Une seule annulation rétablit l’état précédent.${skippedText}`
+            : `${intro}Auto edit (${name}) complete. One undo reverts it.${skippedText}`,
         details: { styleId, done, skipped: skippedAll, report },
     };
 }

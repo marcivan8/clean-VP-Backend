@@ -120,6 +120,12 @@ class ContextEngine {
 
             // Captions
             transcriptPreview:    captionContext.transcriptPreview,
+            // Full-edit transcript excerpts with timeline timecodes, supplied by
+            // the client after mapping verified per-source words through each
+            // main-track clip. Keep separate from the tiny generic preview.
+            timelineTranscript: typeof state.timelineTranscript === 'string'
+                ? state.timelineTranscript.slice(0, 18000)
+                : '',
             speakingPace:         captionContext.speakingPace,
             videoQuality,
             topicSentences:       captionContext.topicSentences,

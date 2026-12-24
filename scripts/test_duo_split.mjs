@@ -58,8 +58,8 @@ const frames = DS.duoSplitFrames({ ...DS.duoAnchorsFromScene(scene), sourceAspec
     const bot = where(frames.bottom, scene.layout.anchors[1].anchor);
     assert.ok(Math.abs(top.x - 0.5) < 0.01 && Math.abs(bot.x - 0.5) < 0.01, JSON.stringify({ top, bot }));
     assert.ok(Math.abs(top.y - 0.42) < 0.01 && Math.abs(bot.y - 0.42) < 0.01, JSON.stringify({ top, bot }));
-    assert.equal(DS.duoSplitFrames({ ...DS.duoAnchorsFromScene(scene), sourceAspect: 9 / 16, frameAspect: FA }), null);
-    ok('host and guest are centred, 42% down their half, at the same size; a narrow source is refused');
+    assert.ok(DS.duoSplitFrames({ ...DS.duoAnchorsFromScene(scene), sourceAspect: 9 / 16, frameAspect: FA }), 'portrait sources can still fill speaker halves with cover cropping');
+    ok('host and guest are centred, 42% down their half, at the same size; portrait sources are supported');
 }
 
 // ── Preview CSS and export filter move the picture by the same amount ────
@@ -132,6 +132,45 @@ const short = { start: 1, end: 9, platform: 'tiktok' };
     }
     assert.deepEqual(alternatingCaptions.map(c => c.y), [72, DUO_CAPTION_Y, 72], 'captions follow the single/split/single picture rhythm');
     ok('multicam shorts reframe single-speaker close-ups to portrait, alternate with split wide shots, and place captions for each layout');
+
+    // A close-up crop must follow the person who is actually speaking, even
+    // when the main edit is a single uncut source clip. A missing speaker ID
+    // in a multi-person analysis must not silently borrow the other person's
+    // anchor and report it as subject-aware framing.
+    const speakerScene = {
+        mode: 'duo',
+        layout: { anchors: [
+            { speaker: 'SPEAKER_00', anchor: { cx: 0.27, cy: 0.4, h: 0.2 } },
+            { speaker: 'SPEAKER_01', anchor: { cx: 0.74, cy: 0.43, h: 0.2 } },
+        ] },
+        segments: [{ start: 0, end: 12, speaker: 'speaker_01' }],
+    };
+    const focused = buildShortTimeline([
+        { id: 'focused-track', type: 'video', clips: [{ id: 'focused', type: 'video', assetId: 'speaker-asset', start: 0, duration: 12, offset: 0 }] },
+    ], { start: 4, end: 8 }, {
+        assets: [{ id: 'speaker-asset', type: 'video', width: 1920, height: 1080 }],
+        sceneAnalysisByAsset: { 'speaker-asset': speakerScene }, duo: false,
+        profile: { aspectRatio: '9:16', captionY: 72 },
+    });
+    const focusedCrop = focused.tracks[0].clips[0].virtualCam;
+    assert.equal(focusedCrop.speaker, 'speaker_01');
+    assert.equal(focusedCrop.subjectAware, true);
+    assert.ok(Math.abs(focusedCrop.cropX + focusedCrop.cropW / 2 - 0.74) < 0.005,
+        `the crop should follow the active right-side speaker: ${JSON.stringify(focusedCrop)}`);
+
+    const unknownSpeaker = buildShortTimeline([
+        { id: 'unknown-track', type: 'video', clips: [{ id: 'unknown', type: 'video', assetId: 'speaker-asset', start: 0, duration: 12, offset: 0, virtualCam: { speaker: 'SPEAKER_99', reframe: '9:16' } }] },
+    ], { start: 4, end: 8 }, {
+        assets: [{ id: 'speaker-asset', type: 'video', width: 1920, height: 1080 }],
+        sceneAnalysisByAsset: { 'speaker-asset': speakerScene }, duo: false,
+        profile: { aspectRatio: '9:16', captionY: 72 },
+    });
+    const unknownCrop = unknownSpeaker.tracks[0].clips[0].virtualCam;
+    assert.equal(unknownCrop.speaker, 'SPEAKER_99');
+    assert.equal(unknownCrop.subjectAware, false, 'unknown IDs must not claim speaker-aware framing');
+    assert.ok(Math.abs(unknownCrop.cropX + unknownCrop.cropW / 2 - 0.5) < 0.005,
+        'an unmatched multi-person speaker should get the neutral fallback, never the other speaker crop');
+    ok('short close-ups follow the matching active speaker; unknown speaker IDs use an honest neutral fallback');
 
     const { positionDuoCaptions } = await import('../client/src/agent/shortTimeline.js');
     const moved = [{ type: 'text', clips: [{ id: 'kept', start: 2, duration: 1, style: 'subtitle', content: 'Clear of the hook', x: 40, y: 61 }] }];

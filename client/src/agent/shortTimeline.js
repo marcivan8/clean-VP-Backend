@@ -30,6 +30,44 @@ function isCaptionClip(clip, track) {
         || clip?.style === 'subtitle' || String(clip?.clipId || clip?.id || '').startsWith('caption-'));
 }
 
+function speakerKey(value) {
+    return value == null ? '' : String(value).trim().toLocaleLowerCase();
+}
+
+/** Use cached interview face anchors for clips that do not yet have a crop. */
+function cropFromSceneAnalysis(clip, scenes, assets, frameAspect) {
+    const scene = scenes?.[clip?.assetId];
+    const anchors = (scene?.layout?.anchors || []).filter(row =>
+        Number.isFinite(Number(row?.anchor?.cx)) && Number.isFinite(Number(row?.anchor?.cy)));
+    if (!anchors.length) return null;
+    const sourceStart = Number(clip.offset) || 0;
+    const speed = Number(clip.speed) > 0 ? Number(clip.speed) : 1;
+    const sourceEnd = sourceStart + (Number(clip.duration) || 0) * speed;
+    const speaking = (scene.segments || [])
+        .map(segment => ({
+            segment,
+            overlap: Math.max(0, Math.min(sourceEnd, Number(segment?.end) || 0)
+                - Math.max(sourceStart, Number(segment?.start) || 0)),
+        }))
+        .filter(row => row.overlap > 0)
+        .sort((a, b) => b.overlap - a.overlap)[0]?.segment;
+    const speaker = clip.virtualCam?.speaker || speaking?.speaker || null;
+    const key = speakerKey(speaker);
+    // Speaker IDs are local to each diarization run. Match the ID emitted by
+    // that asset's scene analysis, ignoring harmless case/whitespace drift.
+    // In a multi-person scene, never substitute the other person's anchor:
+    // that turns a missing identity match into a confidently wrong crop.
+    const row = (key && anchors.find(item => speakerKey(item.speaker) === key))
+        || (!key && (scene.mode === 'solo' || anchors.length === 1) ? anchors[0] : null);
+    if (!row?.anchor) return null;
+    const sourceAspect = sourceAspectOf(clip, assets);
+    const crop = fillFrameCrop({
+        bboxTrack: [{ t: sourceStart, cx: Number(row.anchor.cx) }],
+        sourceStart, duration: sourceEnd - sourceStart, sourceAspect, frameAspect,
+    });
+    return crop?.crop ? { ...crop.crop, subjectAware: true, faceAware: true, speaker } : null;
+}
+
 /** Shift clip-local keyframes when a short trims the head of a clip. */
 function shiftKeyframes(keyframes, head, duration) {
     if (!keyframes || typeof keyframes !== 'object') return keyframes;
@@ -163,9 +201,26 @@ export function buildShortTimeline(tracks, short, opts = {}) {
                 if (ce > lastVideoEnd) { lastVideoEnd = ce; lastVideo = c; }
                 const key = `${track.id}::${c.id}`;
                 if (cropByKey.has(key)) {
-                    const crop = cropByKey.get(key);
-                    if (crop) { c.virtualCam = crop; reframed += 1; }
+                    let crop = cropByKey.get(key);
+                    // The shared crop planner returns a centred fallback when
+                    // no bbox track exists. Prefer a cached face/speaker
+                    // anchor before accepting that non-subject-aware crop.
+                    if (!crop?.subjectAware) {
+                        const sceneCrop = cropFromSceneAnalysis(c, opts.sceneAnalysisByAsset, opts.assets, frameAspect);
+                        if (sceneCrop) crop = { ...sceneCrop, reframe: aspectRatio };
+                    }
+                    if (crop) { c.virtualCam = { ...(c.virtualCam || {}), ...crop }; reframed += 1; }
                     else delete c.virtualCam;
+                } else {
+                    // Reframe around the person who speaks in this source
+                    // interval when a scene pass already found their face.
+                    // This covers wide camera shots as well as multicam crops;
+                    // without an anchor, keep the safe full-height fallback.
+                    const sceneCrop = cropFromSceneAnalysis(c, opts.sceneAnalysisByAsset, opts.assets, frameAspect);
+                    if (sceneCrop) {
+                        c.virtualCam = { ...(c.virtualCam || {}), ...sceneCrop, reframe: aspectRatio };
+                        reframed += 1;
+                    }
                 }
                 // Multicam crops were authored for the main project's frame
                 // shape (often 16:9). Keep their speaker choice, but rebuild

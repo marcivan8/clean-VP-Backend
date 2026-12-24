@@ -1,6 +1,7 @@
 {
   "home": "Vibed home",
   "title": "Projects",
+  "quickAdd": "Add a project",
   "loading": "Loading projects…",
   "count": "{{count}} project",
   "count_other": "{{count}} projects",
@@ -9,8 +10,8 @@
   "search": "Search projects…",
   "newProject": "New project",
   "newProjectShort": "New",
-  "yourStyle": "Your Style",
-  "yourStyleShort": "Style",
+  "yourStyle": "ROKA’s memory",
+  "yourStyleShort": "ROKA memory",
   "signout": "Sign out",
   "formatDate": {
     "justNow": "Just now",
@@ -31,6 +32,10 @@
     "title": "Name your project",
     "nameLabel": "Project name",
     "namePlaceholder": "Untitled project",
+    "dropMedia": "Drop media here or choose files",
+    "mediaTypes": "Video, audio, or image files",
+    "selectedFiles_one": "{{count}} file selected · opens directly in the editor",
+    "selectedFiles_other": "{{count}} files selected · opens directly in the editor",
     "cancel": "Cancel",
     "creating": "Creating…",
     "create": "Create"
@@ -101,6 +106,7 @@
   "planner": {
     "title": "Planner",
     "subtitle": "Every scheduled and published post, across all your projects.",
+    "tiktokNote": "TikTok can be selected as a calendar filter, but direct publishing is not connected. Export your video and upload it in TikTok.",
     "back": "Projects",
     "prev": "Previous month",
     "next": "Next month",

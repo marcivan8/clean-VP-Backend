@@ -337,6 +337,46 @@ function getAIClient(opts = {}) {
 
     const OpenAI = require('openai');
     const client = new OpenAI(config);
+    // R199: when a hosted secondary provider hits quota or has a transient
+    // outage, retry that single request through OpenAI if an OpenAI key is
+    // configured. Keep local/mock providers untouched and never recurse when
+    // OpenAI itself is the primary provider.
+    // A Jest mock is left alone: wrapping would replace chat.completions.create
+    // and hide the jest.fn that tests/ai.test.js programs.
+    const createIsJestMock = typeof client.chat?.completions?.create?.mockResolvedValueOnce === 'function';
+    if (!createIsJestMock && ['openai', 'groq', 'gemini'].includes(provider)) {
+        const primaryCreate = client.chat.completions.create.bind(client.chat.completions);
+        const quota = require('./aiProviderQuotaMonitor');
+        client.chat.completions.create = async (payload = {}, options) => {
+            void quota.recordAIRequest(provider);
+            try {
+                const completion = await primaryCreate(payload, options);
+                void quota.recordAITokens(provider, completion?.usage?.total_tokens);
+                return completion;
+            } catch (primaryError) {
+                if (provider === 'openai' || !env.OPENAI_API_KEY) throw primaryError;
+                const { isRetryableProviderError } = require('./aiProviderFallback');
+                if (!isRetryableProviderError(primaryError)) throw primaryError;
+                const fallback = getAIClient({ capability, provider: 'openai', timeout, maxRetries });
+                if (!fallback) throw primaryError;
+                const model = String(payload.model || '');
+                const defaultModels = { motion: 'gpt-4o-mini', brain: 'gpt-4o-mini', judge: 'gpt-4o-mini', design: 'gpt-4o', vision: 'gpt-4o-mini' };
+                const fallbackModel = env[`AI_OPENAI_${String(capability).toUpperCase()}_FALLBACK_MODEL`]
+                    || (model.startsWith('gpt-') ? model : defaultModels[capability] || 'gpt-4o-mini');
+                console.warn(`[AIProvider] ${provider} ${model || capability} failed transiently; retrying once with OpenAI ${fallbackModel}`);
+                try {
+                    void quota.recordAIRequest('openai');
+                    const completion = await fallback.chat.completions.create({ ...payload, model: fallbackModel }, options);
+                    void quota.recordAITokens('openai', completion?.usage?.total_tokens);
+                    return completion;
+                } catch (fallbackError) {
+                    fallbackError.message = `Primary ${provider} request failed (${primaryError.status || primaryError.message}); OpenAI fallback also failed (${fallbackError.status || fallbackError.message})`;
+                    fallbackError.primaryError = primaryError;
+                    throw fallbackError;
+                }
+            }
+        };
+    }
     // R176b: AI calls made inside an agent run step are recorded under the
     // run's trace (and counted for its cost). Outside a run this is a no-op.
     // Not under Jest (NODE_ENV=test): the wrapper replaces chat.completions.create,
@@ -675,6 +715,25 @@ function describeAIError(err) {
     return `[${status ?? '?'}] ${realMessage}`;
 }
 
+/** Actionable user-safe summary that does not blame the user's connection. */
+function userFacingAIError(err, fallback = 'The AI service could not complete this request.') {
+    const status = Number(err?.status ?? err?.statusCode ?? err?.response?.status);
+    const detail = describeAIError(err).replace(/^\[[^\]]+\]\s*/, '');
+    if (status === 429 || err?.code === 'insufficient_quota' || /quota|rate.?limit|resource exhausted/i.test(detail)) {
+        return `The AI provider reached a usage limit. ${fallback} Try again after the limit resets or configure another provider. (${detail.slice(0, 180)})`;
+    }
+    if ([502, 503, 504, 529].includes(status) || /high demand|overloaded|temporarily unavailable/i.test(detail)) {
+        return `The AI provider is temporarily busy. ${fallback} Try again shortly. (${detail.slice(0, 180)})`;
+    }
+    if (status === 401 || status === 403) {
+        return `The AI provider rejected its configured credentials. ${fallback} An administrator needs to check the provider configuration.`;
+    }
+    if (/fetch failed|econnreset|enotfound|socket hang up|network error/i.test(detail)) {
+        return `The server could not reach the AI provider. ${fallback} This is a provider connection issue; the user's connection may be fine.`;
+    }
+    return `${fallback} (${detail.slice(0, 180)})`;
+}
+
 /**
  * Execute a chat completion with Gemini, trying high-capacity fallback models
  * if the primary model hits 503 (high demand), 404 (model deprecated), or 429 (rate limit).
@@ -740,6 +799,7 @@ module.exports = {
     effectiveProvider,
     resolveModel,
     describeAIError,
+    userFacingAIError,
     createGeminiChatCompletionWithFailover,
     mockBodyFor,
     VALID_PROVIDERS,

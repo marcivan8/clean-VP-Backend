@@ -95,7 +95,7 @@ export default function BrandKitPanel() {
                     value={draft.name || ''}
                     onChange={event => update('name', event.target.value)}
                     maxLength={60}
-                    className="w-full rounded-md border border-border bg-secondary/60 px-3 py-2 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary"
+                    className="w-full min-w-0 box-border rounded-md border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-400 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30"
                     placeholder={t('brandKit.namePlaceholder', 'My Brand')}
                 />
             </label>

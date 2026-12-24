@@ -13,6 +13,7 @@ import useAIStore from '../store/useAIStore.js';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { aiWaitReason } from '../utils/uploadStatus.js';
 import { workflowController } from './WorkflowController.js';
+import { isNewTaskWhileClarifying } from './clarificationRouting.js';
 
 export { aiWaitReason };
 
@@ -95,7 +96,7 @@ function drainOnce(t) {
 export function submitRokaPrompt(text, t) {
     const ai = useAIStore.getState();
     ai.addLog({ id: 'user-' + Date.now(), type: 'info', message: `You: ${text}`, timestamp: new Date().toLocaleTimeString() });
-    if (workflowController.getState() === 'clarifying') {
+    if (workflowController.getState() === 'clarifying' && !isNewTaskWhileClarifying(text)) {
         workflowController.submitClarification({ answer: text });
         return;
     }
