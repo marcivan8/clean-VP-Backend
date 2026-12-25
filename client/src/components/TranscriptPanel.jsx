@@ -69,7 +69,6 @@ const TranscriptPanel = () => {
     const [speakerNameDrafts, setSpeakerNameDrafts] = useState({});
     const isSelecting = useRef(false);
 
-    const speakerIds = Object.keys(speakerColors);
     const speakerDisplayName = (speakerId) => {
         const saved = speakerMap?.[speakerId];
         if (saved?.name || saved?.label) return saved.name || saved.label;
@@ -101,6 +100,10 @@ const TranscriptPanel = () => {
         return Object.fromEntries(speakers.map((s, i) => [s, SPEAKER_PALETTE[i % SPEAKER_PALETTE.length]]));
     }, [displayWords]);
 
+    // Keep this derived value after speakerColors is initialized. Reading it
+    // above its declaration throws during render (temporal dead zone) and
+    // takes the entire editor to its recovery screen whenever Transcript opens.
+    const speakerIds = Object.keys(speakerColors);
     const hasSpeakers = Object.keys(speakerColors).length > 0;
 
     // ── Playhead tracking ─────────────────────────────────────────────────────
