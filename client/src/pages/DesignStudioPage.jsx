@@ -36,6 +36,7 @@ import { useUserPlan } from '../hooks/useUserPlan.js';
 import ProFeatureLock from '../components/ProFeatureLock.jsx';
 import { createDesignProject, loadDesign, saveDesign, isCloudId } from '../lib/designProjects.js';
 import { updateProject } from '../lib/projectsApi.js';
+import { listProjects } from '../lib/projectsApi.js';
 import useAIStore from '../store/useAIStore.js';
 import { buildLocalVariations, applyVariationPatches } from '../design-studio/designVariations.js';
 import { authFetch } from '../utils/authFetch.js';
@@ -128,7 +129,7 @@ function VariationPreview({ layers, format }) {
 export default function DesignStudioPage({ overlay = false, onClose = null } = {}) {
     const { plan, loading, trialActive } = useUserPlan();
     const surface = (content) => overlay
-        ? <div data-design-studio-overlay="true" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#F1F5F9' }}>{content}</div>
+        ? <div data-design-studio-overlay="true" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#0B0D12' }}>{content}</div>
         : content;
     if (loading) return surface(<DesignStudioLoading message="Checking your Design Studio access…" />);
     if (plan !== 'pro' && !trialActive) return surface(<ProFeatureLock feature="designStudio" required="pro" />);
@@ -139,9 +140,9 @@ function DesignStudioLoading({ message = 'Opening Design Studio…' }) {
     return (
         <div role="status" aria-live="polite" aria-busy="true" style={{
             minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            padding: 24, background: '#F1F5F9', color: '#334155', fontFamily: 'var(--f-sans, Geist, sans-serif)',
+            padding: 24, background: '#0B0D12', color: '#F4F6FB', fontFamily: 'var(--f-sans, Geist, sans-serif)',
         }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '16px 20px', borderRadius: 14, background: '#FFFFFF', border: '1px solid #DCE5EC', boxShadow: '0 12px 32px rgba(15, 23, 42, .08)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '16px 20px', borderRadius: 14, background: '#151923', border: '1px solid #303747', boxShadow: '0 12px 32px rgba(0, 0, 0, .3)' }}>
                 <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: '#0B9DB2', boxShadow: '0 0 0 5px rgba(11, 157, 178, .12)' }} />
                 <span style={{ fontSize: 14, fontWeight: 600 }}>{message}</span>
             </div>
@@ -206,7 +207,9 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
         return () => { cancelled = true; };
     }, [projectId, navigate, location.state]);
 
-    if (state.status === 'new') return <NewDesignDialog initialPrompt={rokaPrompt} rokaRunId={rokaRunId} rokaStepId={rokaStepId} rokaProjectId={rokaProjectId} routeState={location.state} onCancel={onClose} />;
+    if (state.status === 'new') return rokaPrompt
+        ? <NewDesignDialog initialPrompt={rokaPrompt} rokaRunId={rokaRunId} rokaStepId={rokaStepId} rokaProjectId={rokaProjectId} routeState={location.state} onCancel={onClose} />
+        : <DesignStudioHome onClose={onClose} />;
     if (state.status === 'ready') return <DesignStudioEditor key={projectId} projectId={projectId} projectName={state.name} sourceProjectId={rokaProjectId} onClose={onClose} />;
     if (state.status === 'error') {
         return (
@@ -224,11 +227,41 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
     return <DesignStudioLoading message="Loading your design…" />;
 }
 
+function DesignStudioHome({ onClose }) {
+    const navigate = useNavigate();
+    const [projects, setProjects] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [createFormat, setCreateFormat] = useState(null);
+    useEffect(() => {
+        let live = true;
+        listProjects().then(rows => { if (live) setProjects(rows.filter(row => row.isDesign)); })
+            .finally(() => { if (live) setLoading(false); });
+        return () => { live = false; };
+    }, []);
+    return (
+        <div style={{ minHeight: '100vh', padding: '72px clamp(18px, 5vw, 72px) 48px', background: '#0b0d12', color: '#f4f6fb', fontFamily: 'var(--f-sans)' }}>
+            <WorkspaceNavigation active="/design" />
+            <header style={{ maxWidth: 1180, margin: '0 auto 34px', display: 'flex', justifyContent: 'space-between', alignItems: 'end', gap: 20 }}>
+                <div><p style={{ margin: '0 0 8px', color: '#aeb8c8', font: '11px var(--f-mono)', letterSpacing: '.14em', textTransform: 'uppercase' }}>ROKA · Design Studio</p><h1 style={{ margin: 0, fontSize: 'clamp(28px, 4vw, 42px)', letterSpacing: '-.04em' }}>Your designs</h1></div>
+                <button type="button" className="vl-action-primary" onClick={() => setCreateFormat('thumbnail')} style={{ minHeight: 44, padding: '0 20px' }}>New design</button>
+            </header>
+            <main style={{ maxWidth: 1180, margin: 'auto', display: 'grid', gap: 34 }}>
+                <section aria-labelledby="designs-heading"><h2 id="designs-heading" style={{ fontSize: 15, margin: '0 0 14px' }}>Saved designs</h2>
+                    {loading ? <p style={{ color: '#b5bdcb' }}>Loading saved designs…</p> : projects.length ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 14 }}>{projects.map(item => <button key={item.id} type="button" onClick={() => navigate(`/design?projectId=${encodeURIComponent(item.id)}`)} style={{ textAlign: 'left', overflow: 'hidden', padding: 0, borderRadius: 14, color: '#f4f6fb', background: '#151923', border: '1px solid #303747', cursor: 'pointer' }}><div style={{ aspectRatio: item.aspect_ratio?.replace(':', '/'), background: '#202635' }}>{item.thumbnail_url && <img src={item.thumbnail_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}</div><span style={{ display: 'block', padding: '12px 14px', fontWeight: 600 }}>{item.name}</span></button>)}</div> : <p style={{ color: '#b5bdcb' }}>Your saved designs will appear here.</p>}
+                </section>
+                <section aria-labelledby="templates-heading"><h2 id="templates-heading" style={{ fontSize: 15, margin: '0 0 14px' }}>Start from a format</h2><div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 12 }}>{FORMAT_PRESETS.slice(0, 8).map(format => <button key={format.id} type="button" onClick={() => setCreateFormat(format.id)} style={{ minHeight: 112, padding: 16, textAlign: 'left', borderRadius: 14, color: '#f4f6fb', background: 'linear-gradient(145deg,#171c28,#11141c)', border: '1px solid #303747', cursor: 'pointer' }}><span style={{ display: 'block', fontWeight: 650, marginBottom: 8 }}>{format.label}</span><span style={{ color: '#aeb8c8', font: '11px var(--f-mono)' }}>{format.res}</span></button>)}</div></section>
+            </main>
+            {createFormat && <NewDesignDialog initialFormat={createFormat} modal onCancel={() => setCreateFormat(null)} />}
+            {onClose && <button type="button" onClick={onClose} aria-label="Close Design Studio" style={{ position: 'fixed', right: 18, bottom: 18, background: '#191d27', color: '#f4f6fb', border: '1px solid #343b4b', borderRadius: 999, padding: '10px 16px', cursor: 'pointer' }}>Back to editor</button>}
+        </div>
+    );
+}
+
 /** "Name your design" — shown whenever the studio is opened without a design. */
-function NewDesignDialog({ initialPrompt = '', rokaRunId = '', rokaStepId = '', rokaProjectId = '', routeState = null, onCancel = null }) {
+function NewDesignDialog({ initialPrompt = '', initialFormat = 'thumbnail', rokaRunId = '', rokaStepId = '', rokaProjectId = '', routeState = null, onCancel = null, modal = false }) {
     const navigate = useNavigate();
     const [name, setName] = useState(() => initialPrompt ? 'ROKA design' : '');
-    const [format, setFormat] = useState('thumbnail');
+    const [format, setFormat] = useState(initialFormat);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const submit = async (e) => {
@@ -255,7 +288,7 @@ function NewDesignDialog({ initialPrompt = '', rokaRunId = '', rokaStepId = '', 
         navigate(`/design?${params.toString()}`, { replace: true, state: routeState });
     };
     return (
-        <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'var(--bg)', color: 'var(--fg)', fontFamily: 'var(--f-sans)' }}>
+        <div style={{ position: modal ? 'fixed' : 'relative', inset: modal ? 0 : undefined, zIndex: modal ? 300 : undefined, minHeight: modal ? '100vh' : '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: modal ? 'rgba(5,7,11,.78)' : 'var(--bg)', color: 'var(--fg)', fontFamily: 'var(--f-sans)', backdropFilter: modal ? 'blur(10px)' : undefined }}>
             <form onSubmit={submit} aria-labelledby="new-design-title" style={{ width: '100%', maxWidth: 440, padding: '28px 24px', borderRadius: 18, background: 'var(--ds-surface-marketing)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <h1 id="new-design-title" style={{ fontFamily: 'var(--f-display)', fontSize: 24, margin: 0 }}>New design</h1>
                 {initialPrompt && <p style={{ display: 'flex', alignItems: 'flex-start', gap: 9, margin: 0, color: 'var(--fg-2)', fontSize: 13, lineHeight: 1.5 }}><RokaMark state="reading" size={18} /><span>ROKA has your brief and will start as soon as this project is created.</span></p>}
@@ -1854,9 +1887,13 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             const raw = localStorage.getItem('vp_design_projects');
             const list = raw ? JSON.parse(raw) : [];
             const designItem = {
-                id: `design-${Date.now()}`,
+                // Use the real saved Design Studio project id so opening this
+                // library item loads its editable document instead of trying
+                // to migrate a synthetic, non-existent local project.
+                id: projectId,
                 name: briefText ? `${briefText.slice(0, 36)} · Design` : `${currentFormat.label} Design`,
                 isDesign: true,
+                source_project_id: targetProjectId || null,
                 aspect_ratio: currentFormat.id === 'portrait' ? '9:16' : '16:9',
                 updated_at: new Date().toISOString(),
                 thumbnail_url: dataUrl,
@@ -2087,12 +2124,11 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
-            background: '#F1F5F9',
-            color: '#10151D',
+            background: '#0B0D12',
+            color: '#F4F6FB',
             fontFamily: 'var(--f-sans, "Geist", -apple-system, sans-serif)',
             position: 'relative',
         }}>
-            <WorkspaceNavigation active="/design" />
             {/* Hidden export canvas */}
             <canvas ref={exportCanvasRef} style={{ display: 'none' }} />
 
@@ -2129,79 +2165,21 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 padding: '0 16px',
-                borderBottom: '1px solid #E2E8F0',
-                background: '#FFFFFF',
+                borderBottom: '1px solid #252B36',
+                background: '#11151D',
                 zIndex: 40,
                 userSelect: 'none',
             }}>
-                {/* Left: Brand, Navigation, Project */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, minWidth: 0, whiteSpace: 'nowrap' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <Logo size={20} />
-                        <span style={{
-                            fontFamily: 'var(--f-display, "Plus Jakarta Sans", sans-serif)',
-                            fontWeight: 800,
-                            fontSize: 15,
-                            letterSpacing: '-0.02em',
-                            color: '#10151D',
-                        }}>
-                            VIBED
-                        </span>
-                    </div>
-
-                    <span style={{ color: '#CBD5E1', fontSize: 14 }}>/</span>
-
-                    <button
-                        type="button"
-                        onClick={() => onClose ? onClose() : navigate('/editor')}
-                        title={onClose ? 'Return to your chat' : 'Back to Video Editor'}
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '5px 8px',
-                            borderRadius: 6,
-                            background: 'transparent',
-                            border: 'none',
-                            color: '#475569',
-                            fontSize: 12.5,
-                            fontWeight: 500,
-                            cursor: 'pointer',
-                        }}
-                    >
-                        <ArrowLeft size={14} color="#64748B" />
-                        <span>{onClose ? 'Back to chat' : 'Editor'}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => navigate('/dashboard')}
-                        title="Projects Hub"
-                        aria-label="Projects Hub"
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '5px 8px',
-                            borderRadius: 6,
-                            background: 'transparent',
-                            border: 'none',
-                            color: '#475569',
-                            fontSize: 12.5,
-                            fontWeight: 500,
-                            cursor: 'pointer',
-                        }}
-                    >
-                        <Film size={14} color="#64748B" />
-                    </button>
-
-                    <span style={{ color: '#CBD5E1', fontSize: 14 }}>/</span>
+                {/* One shared workspace header, with the current design attached. */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 1, minWidth: 0, whiteSpace: 'nowrap' }}>
+                    <WorkspaceNavigation compact active="/design" />
+                    <span style={{ color: '#596273', fontSize: 14 }}>/</span>
 
                     <div style={{
                         padding: '3px 8px',
                         borderRadius: 6,
-                        background: '#F0F9FB',
-                        color: '#0B7C91',
+                        background: '#172530',
+                        color: '#70D5E4',
                         fontSize: 11.5,
                         fontWeight: 600,
                         fontFamily: 'var(--f-mono, monospace)',
@@ -2213,7 +2191,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                     }}>
                         {projectName || 'Untitled design'}
                     </div>
-                    <span role="status" style={{ fontSize: 11, marginLeft: 8, whiteSpace: 'nowrap', color: saveState === 'error' ? '#DC2626' : '#94A3B8' }}>
+                    <span role="status" style={{ fontSize: 11, marginLeft: 8, whiteSpace: 'nowrap', color: saveState === 'error' ? '#FF8F8F' : '#AEB8C8' }}>
                         {saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Not saved' : 'Saved'}
                     </span>
                 </div>
@@ -2451,7 +2429,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                 display: 'grid',
                 gridTemplateColumns: 'auto 1fr 300px',
                 overflow: 'hidden',
-                background: '#F8FAFC',
+                background: '#0E121A',
             }}>
                 {/* 1. Left Panel: 2-Tier Slim Rail + Expandable Layers/Assets Drawer */}
                 <LayersAndAssetsPanel

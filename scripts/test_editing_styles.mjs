@@ -569,7 +569,8 @@ await check('stop ends the run after the current step', async () => {
     assert.match(r.message, /stopped/);
 });
 await check('nothing applied → success false', async () => {
-    const r = await runAutopilot('go', { styleId: 'vlog', run: async () => ({ success: false, message: 'nope' }) });
+    const r = await runAutopilot('go', { styleId: 'vlog', run: async () => ({ success: false, message: 'nope' }),
+        reviewAndApplyColorGrade: async () => ({ success: false, message: 'nope' }) });
     assert.equal(r.success, false);
 });
 await check('French platform language localizes Auto plan labels and completion copy', async () => {
@@ -709,7 +710,7 @@ await check('Auto mode is routed in the workflow, questions excluded, Stop and t
 await check('only Auto jobs skip the approval gate', () => {
     const ej = read('../client/src/agent/EditJobManager.js');
     assert.ok(/if \(options\?\.autoApprove\) this\.autoApproveJobs\.add\(jobId\)/.test(ej));
-    assert.ok(/if \(!autoApproved && \(planResult\.plan\?\.requiresApproval \|\| planFirst\)\)/.test(ej));
+    assert.ok(/if \(!autoApproved && planFirst\)/.test(ej) && /planRequiresApproval \|\| shouldPlanFirst/.test(ej));
     assert.ok(!/processEditRequest\([^)]*autoApprove/.test(read('../client/src/components/Assistant/ReasoningPanel.jsx')));
 });
 await check('server keeps only a known style id and a capped guidance', () => {

@@ -30,7 +30,9 @@ describe('Rate limiting', () => {
     });
 
     it('Global limiter: headers include RateLimit-Limit', async () => {
-        const res = await request(app).get('/health');
+        // A cheap API request participates in the general API bucket. Static
+        // pages and health checks intentionally do not.
+        const res = await request(app).get('/api/__rate_limit_probe__');
         expect(res.headers['ratelimit-limit'] || res.headers['x-ratelimit-limit']).toBeDefined();
     });
 

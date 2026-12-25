@@ -72,9 +72,10 @@ const Sep = () => (
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-const ExportModal = ({ isOpen, onClose, onExport, onMakeThumbnail, isExporting, progress: exportProgress, exportResult, exportError, onSaveEditingHabits, initialFormat }) => {
+const ExportModal = ({ isOpen, onClose, onExport, onMakeThumbnail, isExporting, progress: exportProgress, exportResult, exportError, onSaveEditingHabits, initialFormat, initialResolution }) => {
     const { t } = useTranslation('editor');
     const projectName = useTimelineStore(state => state.projectName);
+    const aspectRatio = useTimelineStore(state => state.aspectRatio);
     const [activeTab, setActiveTab] = useState('video');
     const [settings, setSettings]   = useState({ platform: null, resolution: '1080p', fps: 30, format: initialFormat || 'mp4', quality: 'high', engine: 'ffmpeg' });
     const [step, setStep]           = useState('configure');
@@ -83,10 +84,15 @@ const ExportModal = ({ isOpen, onClose, onExport, onMakeThumbnail, isExporting, 
     const [exportName, setExportName] = useState('');
 
     useEffect(() => {
-        if (initialFormat) {
-            setSettings(s => ({ ...s, format: initialFormat }));
+        let platform = null;
+        if (String(aspectRatio || '').replaceAll(' ', '') === '9:16') {
+            try {
+                const remembered = localStorage.getItem('vibed_export_vertical_platform');
+                platform = ['tiktok', 'reels', 'shorts'].includes(remembered) ? remembered : 'tiktok';
+            } catch { platform = 'tiktok'; }
         }
-    }, [initialFormat]);
+        setSettings(s => ({ ...s, platform, ...(initialFormat ? { format: initialFormat } : {}), ...(initialResolution ? { resolution: initialResolution } : {}) }));
+    }, [initialFormat, initialResolution, aspectRatio, isOpen]);
 
     // Audio export tab state
     const { exportAudio } = useAudioEngine();
@@ -288,7 +294,13 @@ const ExportModal = ({ isOpen, onClose, onExport, onMakeThumbnail, isExporting, 
                                             return (
                                                 <button
                                                     key={pl.id}
-                                                    onClick={() => setSettings(s => ({ ...s, platform: pl.id === s.platform ? null : pl.id, fps: pl.fps }))}
+                                                    onClick={() => {
+                                                        const next = pl.id === settings.platform ? null : pl.id;
+                                                        if (next && ['tiktok', 'reels', 'shorts'].includes(next)) {
+                                                            try { localStorage.setItem('vibed_export_vertical_platform', next); } catch { /* preference is optional */ }
+                                                        }
+                                                        setSettings(s => ({ ...s, platform: next, fps: pl.fps }));
+                                                    }}
                                                     style={selCard(active)}
                                                 >
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -460,7 +472,7 @@ const ExportModal = ({ isOpen, onClose, onExport, onMakeThumbnail, isExporting, 
                                     onClick={() => { setProgress(0); onExport(settings); }}
                                     disabled={isExporting}
                                     className="vl-action-primary"
-                                    style={{ position: 'sticky', bottom: -24, zIndex: 2, width: 'calc(100% + 48px)', margin: '4px -24px -24px', minHeight: 54, padding: '0 16px', fontSize: 13, gap: 8, boxShadow: '0 -10px 24px rgba(0,0,0,.2)' }}
+                                    style={{ position: 'sticky', bottom: 0, zIndex: 2, width: 'calc(100% + 48px)', margin: '8px -24px 0', minHeight: 54, padding: '0 16px', fontSize: 13, gap: 8, boxShadow: '0 -10px 24px rgba(0,0,0,.2)' }}
                                 >
                                     <Download size={14} />
                                     {['transparent-png-sequence', 'transparent-mov', 'transparent-webm'].includes(settings.format) ? 'Export graphics' : selectedPlatform ? t('exportModal.exportFor', { platform: selectedPlatform.label }) : t('exportModal.exportVideo')}

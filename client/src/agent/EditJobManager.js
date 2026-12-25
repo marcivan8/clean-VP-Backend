@@ -13,16 +13,14 @@ import { editSessionMemory } from './EditSessionMemory.js';
 import useAIStore from '../store/useAIStore.js';
 import { EventBus, EVENT_TYPES } from './EventBus.js';
 import { shouldPlanFirst, timelineLength } from './planFirst.js';
-import { uiLanguage } from '../utils/uiLanguage.js';
+import { uiLanguage, responseLanguageForMessage } from '../utils/uiLanguage.js';
 import { estimatePlanDuration, presentPlanSteps, selectPlanSteps } from './planApproval.js';
+import { formatClarificationForPrompt } from './clarificationRouting.js';
 
 // Same breakpoint as hooks/useDeviceType.js (mobile < 768px).
-const isMobileViewport = () =>
-    typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 768;
-
-const logStep = (message) => {
+const logStep = (message, language = uiLanguage()) => {
     const text = String(message || '');
-    const french = uiLanguage() === 'fr';
+    const french = language === 'fr';
     const count = text.match(/(\d+)/)?.[1];
     const operations = text.match(/Executing (\d+) operation\(s\)/i);
     const localized = french ? (
@@ -41,6 +39,51 @@ const logStep = (message) => {
     timestamp: new Date().toLocaleTimeString()
     });
 };
+
+function safeFailureMessage(error, language = 'en', partial = false) {
+    const detail = String(error?.message || error || '').toLowerCase();
+    const french = language === 'fr';
+    const retry = french ? ' Réessayez.' : ' Try again.';
+    const cause = /timeout|timed out|délai|expiré/.test(detail)
+        ? (french ? 'Le traitement a pris trop de temps.' : 'The edit took too long to finish.')
+        : /quota|rate.?limit|429|high demand|503|502/.test(detail)
+            ? (french ? 'Le service de traitement est temporairement indisponible.' : 'The processing service is temporarily unavailable.')
+            : /network|fetch|offline|connection|réseau|connexion/.test(detail)
+                ? (french ? 'La connexion a été interrompue pendant le montage.' : 'The connection was interrupted while editing.')
+                : (french ? 'Une étape du montage n’a pas pu aboutir.' : 'An edit step could not be completed.');
+    if (partial) return (french
+        ? `Les étapes terminées sont conservées. ${cause} Vous pouvez annuler le montage ou reprendre.`
+        : `Finished steps have been kept. ${cause} You can undo the edit or resume.`) + retry;
+    return cause + retry;
+}
+
+function compileMisses(plan, compileResult, language) {
+    const failed = (compileResult?.outcomes || []).filter(item => item?.outcome === 'VALIDATION_ERROR' || item?.outcome === 'TIMEOUT');
+    if (!failed.length) return '';
+    const byId = new Map((plan?.steps || []).map(step => [String(step.step_id), step]));
+    const labels = failed.map(item => {
+        const step = byId.get(String(item.step_id));
+        const reason = String(step?.reason || '').trim();
+        if (reason && !/(?:\b(?:api|provider|endpoint|command|engine|gpt|openai)\b|apply_lut|asset[-_ ]?id|^[a-z0-9_]+$)/i.test(reason)) return reason;
+        return language === 'fr' ? 'une étape de montage' : 'an edit step';
+    }).slice(0, 3);
+    const suffix = failed.length > labels.length ? (language === 'fr' ? ` et ${failed.length - labels.length} autre(s)` : ` and ${failed.length - labels.length} more`) : '';
+    return language === 'fr'
+        ? ` Étape(s) non appliquée(s) : ${labels.join(', ')}${suffix}. Réessayez.`
+        : ` Not applied: ${labels.join(', ')}${suffix}. Try again.`;
+}
+
+function requestCoverageNote(coverage, language) {
+    const missing = (Array.isArray(coverage) ? coverage : [])
+        .filter(item => item?.status === 'not_understood')
+        .map(item => String(item.text || '').trim()).filter(Boolean);
+    if (!missing.length) return '';
+    const items = missing.slice(0, 3).map(item => `“${item}”`).join(', ');
+    const extra = missing.length > 3 ? (language === 'fr' ? ` et ${missing.length - 3} autre(s)` : ` and ${missing.length - 3} more`) : '';
+    return language === 'fr'
+        ? ` Je n’ai pas pu traiter : ${items}${extra}.`
+        : ` I could not complete: ${items}${extra}.`;
+}
 
 /**
  * EditJobManager — Fixed + Enhanced Version
@@ -71,6 +114,7 @@ export class EditJobManager {
      *   prompts never pass it.
      */
     async processEditRequest(userPrompt, options = {}) {
+        const responseLanguage = responseLanguageForMessage(userPrompt);
         const store = useJobStore.getState();
         const jobId = store.createJob(userPrompt);
         if (options?.autoApprove) this.autoApproveJobs.add(jobId);
@@ -84,7 +128,7 @@ export class EditJobManager {
             if (!jobState) return;   // unmapped state — never fall back to IDLE
             store.transitionTo(jobId, jobState, {
                 progress: update.progress,
-                error: update.error,
+                error: update.error ? safeFailureMessage(update.error, responseLanguage) : null,
             });
             if (update.intent) store.setJobIntent(jobId, update.intent);
             if (update.plan) store.setJobPlan(jobId, update.plan);
@@ -98,6 +142,7 @@ export class EditJobManager {
 
             console.log('[EditJobManager] Parsing intent...');
             const intentResult = await IntentParser.parse(userPrompt, abortController.signal);
+            intentResult.responseLanguage = responseLanguage;
 
             if (options.commandParameters && typeof options.commandParameters === 'object') {
                 intentResult.parameters = {
@@ -120,6 +165,7 @@ export class EditJobManager {
                 return {
                     success: true,
                     jobId,
+                    responseLanguage,
                     message: ledger.length
                         ? buildRecap(ledger, { style: recapState.editingStyle, facts: timelineFacts(recapState) })
                         : editSessionMemory.getSummary(),
@@ -136,6 +182,7 @@ export class EditJobManager {
                     success: true,
                     jobId,
                     operation: 'chat',
+                    responseLanguage,
                     message: intentResult.message,
                     commandSuggestions: intentResult.commandSuggestions || [],
                     suggestions: [],
@@ -147,8 +194,10 @@ export class EditJobManager {
                 return {
                     success: false,
                     jobId,
+                    responseLanguage,
                     message: intentResult.reason,
                     requiresClarification: true,
+                    questions: intentResult.questions || [],
                     originalIntent: intentResult,
                 };
             }
@@ -203,8 +252,8 @@ export class EditJobManager {
         } catch (error) {
             console.error(`[EditJobManager] Job ${jobId} failed:`, error);
             const a = this.activeActors.get(jobId);
-            if (a) a.send({ type: 'ERROR', error: error.message });
-            return { success: false, jobId, message: error.message };
+            if (a) a.send({ type: 'ERROR', error: safeFailureMessage(error, responseLanguage) });
+            return { success: false, jobId, responseLanguage, message: safeFailureMessage(error, responseLanguage) };
         } finally {
             this.cleanup(jobId);
         }
@@ -212,6 +261,7 @@ export class EditJobManager {
 
     async resumeJob(jobId, originalIntent, clarificationAnswers) {
         console.log(`[EditJobManager] Resuming job ${jobId}`);
+        const responseLanguage = originalIntent?.responseLanguage || responseLanguageForMessage(originalIntent?.originalPrompt || '');
 
         let updatedIntent;
         const store = useJobStore.getState();
@@ -221,14 +271,19 @@ export class EditJobManager {
         // If the original intent was missing an operation (e.g. spaCy returned clarification_required early)
         if (!originalIntent.operation || !originalIntent.intent) {
             console.log('[EditJobManager] Re-parsing intent with clarification answers...');
-            const combinedPrompt = `${originalIntent.originalPrompt || ''}. Clarification answers: ${JSON.stringify(clarificationAnswers)}`;
+            const answerText = formatClarificationForPrompt(clarificationAnswers);
+            const combinedPrompt = [originalIntent.originalPrompt, answerText ? `The user clarified: ${answerText}` : null]
+                .filter(Boolean)
+                .join('\n');
             
             try {
                 const reParsedIntent = await IntentParser.parse(combinedPrompt, abortController.signal);
+                reParsedIntent.responseLanguage = responseLanguage;
                 if (reParsedIntent.needs_clarification) {
                     return {
                         success: false,
                         jobId,
+                        responseLanguage,
                         message: reParsedIntent.reason,
                         requiresClarification: true,
                         originalIntent: reParsedIntent,
@@ -242,7 +297,7 @@ export class EditJobManager {
                 };
             } catch (err) {
                 console.error(`[EditJobManager] Re-parsing failed:`, err);
-                return { success: false, jobId, message: err.message };
+                return { success: false, jobId, responseLanguage, message: safeFailureMessage(err, responseLanguage) };
             }
         } else {
             updatedIntent = {
@@ -274,7 +329,7 @@ export class EditJobManager {
             return await this.runPipeline(jobId, updatedIntent, abortController, actor);
         } catch (error) {
             console.error(`[EditJobManager] Resumed job ${jobId} failed:`, error);
-            return { success: false, jobId, message: error.message };
+            return { success: false, jobId, responseLanguage, message: safeFailureMessage(error, responseLanguage) };
         } finally {
             this.cleanup(jobId);
         }
@@ -283,6 +338,8 @@ export class EditJobManager {
     async runPipeline(jobId, intentResult, abortController, actor) {
         if (!actor) actor = this.activeActors.get(jobId);
         const store = useJobStore.getState();
+        const responseLanguage = intentResult?.responseLanguage || responseLanguageForMessage(intentResult?.originalPrompt || intentResult?.originalIntent?.originalPrompt || '');
+        const coverageNote = requestCoverageNote(intentResult?.requestCoverage, responseLanguage);
 
         // ── FIX 4: Inject cached analysis from TranscriptionManager ───────────
         // If transcription + analysis already ran in the background (triggered on
@@ -296,7 +353,7 @@ export class EditJobManager {
         }
 
         // ── Generate Plan ─────────────────────────────────────────────────────
-        logStep('Planning edits…');
+        logStep('Planning edits…', responseLanguage);
         let planResult;
 
         if (intentResult._syntheticPlan) {
@@ -322,8 +379,8 @@ export class EditJobManager {
         }
 
         if (!planResult.success) {
-            actor.send({ type: 'ERROR', error: planResult.error || 'Failed to generate plan' });
-            return { success: false, jobId, message: planResult.error || 'Could not generate an edit plan.' };
+            actor.send({ type: 'ERROR', error: safeFailureMessage(planResult.error, responseLanguage) });
+            return { success: false, jobId, responseLanguage, message: `${safeFailureMessage(planResult.error, responseLanguage)}${coverageNote}` };
         }
 
         actor.send({ type: 'PLAN_GENERATED', plan: planResult.plan });
@@ -334,32 +391,33 @@ export class EditJobManager {
         // an inline checklist in ReasoningPanel, on both desktop and mobile.
         // Legacy approvals without a plan still use ApprovalDialog / the mobile
         // sheet, so the video remains visible while an edit plan is reviewed.
-        const planFirst = !planResult.plan?.requiresApproval
-            && shouldPlanFirst(intentResult.operation, isMobileViewport());
+        const planRequiresApproval = planResult.plan?.requiresApproval === true;
+        const planFirst = planRequiresApproval || shouldPlanFirst(planResult.plan);
         // R91: Auto mode already chose to run the whole playbook (one undo).
         const autoApproved = this.autoApproveJobs.has(jobId);
-        if (autoApproved && (planResult.plan?.requiresApproval || planFirst)) {
-            logStep('Auto mode: applying without asking');
+        if (autoApproved && planFirst) {
+            logStep('Auto mode: applying without asking', responseLanguage);
         }
-        if (!autoApproved && (planResult.plan?.requiresApproval || planFirst)) {
-            logStep('Waiting for your approval…');
+        if (!autoApproved && planFirst) {
+            logStep('Waiting for your approval…', responseLanguage);
             useAIStore.getState().setIsAnalyzing(false); // stop spinner while waiting
 
-            const approvalSteps = presentPlanSteps(planResult.plan.steps || [], uiLanguage());
+            const approvalSteps = presentPlanSteps(planResult.plan.steps || [], responseLanguage);
             const stepLines = approvalSteps.map(s => `• ${s.label}${s.detail ? ` — ${s.detail}` : ''}`).join('\n');
 
             EventBus.emit(EVENT_TYPES.APPROVAL_REQUIRED, {
                 jobId,
-                kind: planFirst ? 'plan_first' : 'plan_approval',
+                kind: planRequiresApproval ? 'plan_approval' : 'plan_first',
                 operation: intentResult.operation || null,
                 currentLength: timelineLength(useTimelineStore.getState().tracks),
                 estimatedDuration: estimatePlanDuration(planResult.plan.steps || [], timelineLength(useTimelineStore.getState().tracks)),
-                title: 'Approve AI Edit Plan',
-                description: planResult.plan.approvalMessage ||
-                    `The AI wants to make ${planResult.plan.step_count} edit(s) to your timeline.`,
+                title: responseLanguage === 'fr' ? 'Approuver le plan de montage' : 'Approve AI Edit Plan',
+                description: responseLanguage === 'fr'
+                    ? `ROKA prévoit ${planResult.plan.step_count} modification(s) sur votre timeline.`
+                    : (planResult.plan.approvalMessage || `ROKA plans ${planResult.plan.step_count} edit(s) to your timeline.`),
                 ...(approvalSteps.length ? { planSteps: approvalSteps } : {}),
                 actions: stepLines || null,
-                reasons: ['These changes will modify your timeline. You can undo afterwards.'],
+                reasons: [responseLanguage === 'fr' ? 'Ces changements modifieront votre timeline. Vous pourrez les annuler.' : 'These changes will modify your timeline. You can undo them afterwards.'],
             });
 
             const approvalDecision = await new Promise((resolve) => {
@@ -386,7 +444,8 @@ export class EditJobManager {
                     success: false,
                     jobId,
                     operation: 'chat',
-                    message: 'Edit plan cancelled. Let me know if you want a different approach.',
+                    responseLanguage,
+                    message: responseLanguage === 'fr' ? 'Plan annulé. Dites-moi si vous souhaitez une autre approche.' : 'Edit plan cancelled. Tell me if you want a different approach.',
                 };
             }
 
@@ -395,13 +454,13 @@ export class EditJobManager {
             if (Array.isArray(approvalDecision.selectedStepIds)) {
                 const selectedPlan = selectPlanSteps(planResult.plan, approvalDecision.selectedStepIds);
                 if (!selectedPlan.steps.length) {
-                    return { success: false, jobId, operation: 'chat', message: 'No edit steps were selected.' };
+                    return { success: false, jobId, operation: 'chat', responseLanguage, message: responseLanguage === 'fr' ? 'Aucune étape de montage n’a été sélectionnée.' : 'No edit steps were selected.' };
                 }
                 planResult = { ...planResult, plan: selectedPlan };
                 actor.send({ type: 'PLAN_GENERATED', plan: selectedPlan });
             }
 
-            logStep('Approved — starting execution…');
+            logStep('Approved — starting execution…', responseLanguage);
         }
 
         // ── Record to session memory (before execution) ───────────────────────
@@ -422,7 +481,7 @@ export class EditJobManager {
         }
 
         // ── Compile Commands ──────────────────────────────────────────────────
-        logStep(`Plan ready — ${(planResult.plan.steps || []).length} step(s) queued`);
+        logStep(`Plan ready — ${(planResult.plan.steps || []).length} step(s) queued`, responseLanguage);
         console.log('[EditJobManager] Compiling commands...');
 
         // FIX 2 (original): Override intent confidence to HIGH when plan is valid
@@ -435,17 +494,18 @@ export class EditJobManager {
         };
 
         const compileResult = CommandCompiler.compile(planForCompilation, useTimelineStore.getState());
+        const compileMissNote = compileMisses(planForCompilation, compileResult, responseLanguage);
 
         if (!compileResult.success && compileResult.commands.length === 0) {
-            actor.send({ type: 'ERROR', error: compileResult.error });
-            return { success: false, jobId, message: compileResult.error || 'Could not compile edit commands.' };
+            actor.send({ type: 'ERROR', error: safeFailureMessage(compileResult.error, responseLanguage) });
+            return { success: false, jobId, responseLanguage, message: `${safeFailureMessage(compileResult.error, responseLanguage)}${compileMissNote}${coverageNote}` };
         }
 
         actor.send({ type: 'COMMANDS_COMPILED', commands: compileResult.commands });
 
         // ── Execute Commands ──────────────────────────────────────────────────
         const preExecutionFacts = timelineFacts(useTimelineStore.getState());
-        logStep(`Executing ${compileResult.commands.length} operation(s)…`);
+        logStep(`Executing ${compileResult.commands.length} operation(s)…`, responseLanguage);
         console.log(`[EditJobManager] Executing ${compileResult.commands.length} commands...`);
         const verifiedEdit = await executeVerifiedEdit(
             compileResult.commands,
@@ -453,42 +513,56 @@ export class EditJobManager {
             {
                 onProgress: (progress) => actor.send({ type: 'PROGRESS', progress }),
                 signal: abortController.signal,
+                responseLanguage,
             }
         );
-        const executionResult = verifiedEdit.execution || { success: false, error: verifiedEdit.error, results: verifiedEdit.results };
+        const executionResult = {
+            ...(verifiedEdit.execution || { success: false, error: verifiedEdit.error, results: verifiedEdit.results }),
+            responseLanguage,
+        };
 
         if (abortController.signal.aborted) throw new Error('Cancelled by user');
 
         if (!verifiedEdit.success) {
-            actor.send({ type: 'ERROR', error: executionResult.error });
+            const noChangeMessage = responseLanguage === 'fr'
+                ? 'Aucun changement mesurable n’a été appliqué à la timeline. Vérifiez la sélection ou précisez le moment à modifier.'
+                : 'No measurable change was applied to the timeline. Check the selection or specify what to change.';
+            const failureMessage = verifiedEdit.noChange
+                ? noChangeMessage
+                : safeFailureMessage(verifiedEdit.error || executionResult.error, responseLanguage, !!verifiedEdit.partialResult);
+            actor.send({ type: 'ERROR', error: failureMessage });
             return {
                 success: false,
                 jobId,
-                message: verifiedEdit.error || executionResult.error || 'Edit execution failed.',
-                details: executionResult.results,
-                ...(verifiedEdit.validation ? { validation: verifiedEdit.validation } : {}),
+                message: `${failureMessage}${coverageNote}`,
+                finishedStepCount: (executionResult.results || []).filter(item => item?.success).length,
+                ...(verifiedEdit.validation ? { validation: { success: false, message: safeFailureMessage(verifiedEdit.validation.message || verifiedEdit.validation.error, responseLanguage, true) } } : {}),
                 ...(verifiedEdit.partialResult ? { partialResult: true } : {}),
+                ...(verifiedEdit.noChange ? { noChange: true } : {}),
+                responseLanguage,
             };
         }
 
         actor.send({ type: 'EXECUTION_COMPLETE', result: executionResult });
 
         // ── Validate Results ──────────────────────────────────────────────────
-        logStep('Verifying edits…');
+        logStep('Verifying edits…', responseLanguage);
         console.log('[EditJobManager] Validating results...');
 
         // FIX 1 (original): ValidationService.validate() is ASYNC — must await
         const validationResult = verifiedEdit.validation;
 
         if (!validationResult.success) {
-            actor.send({ type: 'VALIDATION_FAILED', error: validationResult.error, result: validationResult });
+            const safeMessage = safeFailureMessage(validationResult.message || validationResult.error, responseLanguage, true);
+            actor.send({ type: 'VALIDATION_FAILED', error: safeMessage, result: { success: false, message: safeMessage } });
             return {
                 success: false,
                 jobId,
-                message: validationResult.message || validationResult.error || 'The edit ran but did not pass verification.',
-                details: executionResult.results,
-                validation: validationResult,
+                message: `${safeFailureMessage(validationResult.message || validationResult.error, responseLanguage, true)}${coverageNote}`,
+                finishedStepCount: (executionResult.results || []).filter(item => item?.success).length,
+                validation: { success: false, message: safeMessage },
                 partialResult: true,
+                responseLanguage,
             };
         }
 
@@ -497,7 +571,7 @@ export class EditJobManager {
         // untouched, so the UI cannot announce success for a no-op.
         const postExecutionFacts = timelineFacts(useTimelineStore.getState());
         if (!hasMeasuredTimelineChange(preExecutionFacts, postExecutionFacts)) {
-            const message = uiLanguage() === 'fr'
+            const message = responseLanguage === 'fr'
                 ? 'Aucun changement détecté dans le montage. La timeline est restée inchangée.'
                 : 'No change made. The timeline was left unchanged.';
             actor.send({ type: 'ERROR', error: message });
@@ -507,7 +581,7 @@ export class EditJobManager {
                 jobId,
                 operation: intentResult.operation,
                 message,
-                details: executionResult.results,
+                responseLanguage,
                 validation: validationResult,
             };
         }
@@ -534,7 +608,9 @@ export class EditJobManager {
             success: true,
             jobId,
             operation: intentResult.operation,   // ← WorkflowController needs this to emit per-op UI
-            message: `${feedback.message || ''}${cutReviewNote}`,
+            message: `${feedback.message || ''}${cutReviewNote}${compileMissNote}${coverageNote}`,
+            completionNotice: `${compileMissNote}${coverageNote}`,
+            responseLanguage,
             // R92: the plan's reasons become the "why" of the edit recap.
             reasons: (planResult.plan?.steps || []).map(st => st?.reason).filter(Boolean),
             suggestions: feedback.suggestions,

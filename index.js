@@ -22,6 +22,11 @@ const express    = require('express');
 const cors       = require('cors');
 const helmet     = require('helmet');
 const rateLimit  = require('express-rate-limit');
+const {
+  createGeneralApiLimiter,
+  createRateLimitIdentityMiddleware,
+  rateLimitKey,
+} = require('./middleware/requestRateLimits');
 const path       = require('path');
 const fs         = require('fs');
 const { execSync } = require('child_process');
@@ -83,7 +88,10 @@ app.use(helmet({
     directives: {
       defaultSrc:              ["'self'"],
       // Allow self, PostHog asset CDNs, and inline scripts/hashes if needed
-      scriptSrc:               ["'self'", "https://*.posthog.com", "https://*.i.posthog.com", "https://eu-assets.i.posthog.com", "https://us-assets.i.posthog.com"],
+      // MediaPipe Tasks Vision compiles its locally hosted WASM runtime.
+      // wasm-unsafe-eval permits WebAssembly compilation without enabling
+      // unsafe-eval for JavaScript.
+      scriptSrc:               ["'self'", "'wasm-unsafe-eval'", "https://*.posthog.com", "https://*.i.posthog.com", "https://eu-assets.i.posthog.com", "https://us-assets.i.posthog.com"],
       // Editor fonts come from Bunny Fonts (EU), not Google Fonts.
       styleSrc:                ["'self'", "'unsafe-inline'", "https://fonts.bunny.net"],
       fontSrc:                 ["'self'", "https://fonts.bunny.net"],
@@ -183,7 +191,7 @@ app.use(corsMiddleware);
 app.options('*', corsMiddleware);
 
 // ── Rate limiting ─────────────────────────────────────────────────────────────
-// Global: 120 req/min per IP
+// General API traffic: per verified user when signed in, otherwise per IP.
 // Media READS are not counted: playback issues a range request per seek /
 // buffer refill, and a project with many clips crossed 120/min from playback
 // alone. A <video> element never retries a 429, it just goes black, and from
@@ -192,18 +200,20 @@ app.options('*', corsMiddleware);
 // proxyRoutes.js documents that playback must never be rate-limited.
 const isMediaRead = (req) => (req.method === 'GET' || req.method === 'HEAD')
   && (req.path.startsWith('/api/proxy/gcs-media/') || req.path.startsWith('/uploads/'));
-const globalLimiter = rateLimit({
-  windowMs: 60_000, max: 120,
-  standardHeaders: true, legacyHeaders: false,
-  skip: isMediaRead,
-  message: { error: 'Too many requests, please slow down.' }
+const { supabaseAdmin } = require('./config/database');
+const rateLimitIdentity = createRateLimitIdentityMiddleware(async token => {
+  const { data, error } = await supabaseAdmin.auth.getUser(token);
+  return error ? null : data?.user?.id || null;
 });
+app.use(rateLimitIdentity);
+const globalLimiter = createGeneralApiLimiter();
 app.use(globalLimiter);
 
 // AI routes: 15 req/min (GPT-4o calls cost money)
 const aiLimiter = rateLimit({
   windowMs: 60_000, max: 15,
   standardHeaders: true, legacyHeaders: false,
+  keyGenerator: rateLimitKey,
   message: { error: 'AI rate limit reached. Please wait before sending more requests.' }
 });
 
@@ -212,11 +222,13 @@ const aiLimiter = rateLimit({
 const brainAiLimiter = rateLimit({
   windowMs: 60_000, max: 15,
   standardHeaders: true, legacyHeaders: false,
+  keyGenerator: rateLimitKey,
   message: { error: 'AI rate limit reached. Please wait before sending more requests.' }
 });
 const motionAiLimiter = rateLimit({
   windowMs: 60_000, max: 15,
   standardHeaders: true, legacyHeaders: false,
+  keyGenerator: rateLimitKey,
   message: { error: 'AI rate limit reached. Please wait before sending more requests.' }
 });
 // Queuing per-asset analysis makes no model call itself (it enqueues a BullMQ
@@ -226,11 +238,13 @@ const motionAiLimiter = rateLimit({
 const assetQueueLimiter = rateLimit({
   windowMs: 60_000, max: 60,
   standardHeaders: true, legacyHeaders: false,
+  keyGenerator: rateLimitKey,
   message: { error: 'Too many uploads queued for analysis at once. Retrying shortly.' }
 });
 const motionLookupLimiter = rateLimit({
   windowMs: 60_000, max: 60,
   standardHeaders: true, legacyHeaders: false,
+  keyGenerator: rateLimitKey,
   message: { error: 'Motion lookup rate limit reached. Please wait a moment.' }
 });
 
@@ -238,6 +252,7 @@ const motionLookupLimiter = rateLimit({
 const renderLimiter = rateLimit({
   windowMs: 60_000, max: 5,
   standardHeaders: true, legacyHeaders: false,
+  keyGenerator: rateLimitKey,
   message: { error: 'Render rate limit reached. Please wait before starting another render.' }
 });
 
@@ -245,6 +260,7 @@ const renderLimiter = rateLimit({
 const uploadLimiter = rateLimit({
   windowMs: 60_000, max: 10,
   standardHeaders: true, legacyHeaders: false,
+  keyGenerator: rateLimitKey,
   message: { error: 'Upload rate limit reached. Please wait a moment.' }
 });
 
@@ -267,6 +283,7 @@ const authLimiter = rateLimit({
 const interviewLimiter = rateLimit({
   windowMs: 60_000, max: 5,
   standardHeaders: true, legacyHeaders: false,
+  keyGenerator: rateLimitKey,
   message: { error: 'Rate limit reached for interview/editing actions. Please wait before trying again.' }
 });
 
@@ -278,6 +295,7 @@ const interviewLimiter = rateLimit({
 const waveformLimiter = rateLimit({
   windowMs: 60_000, max: 30,
   standardHeaders: true, legacyHeaders: false,
+  keyGenerator: rateLimitKey,
   message: { error: 'Waveform extraction rate limit reached. Please wait a moment.' }
 });
 

@@ -343,7 +343,7 @@ export async function runAutopilot(request, opts = {}) {
         editHistory: [...(beforeAuto.editHistory || [])],
         _extraState: { captions: beforeAuto.captions, duration: beforeAuto.duration },
     };
-    if (!saveRokaUndoCheckpoint(checkpointProjectId, autoCheckpoint)) {
+    if (!await saveRokaUndoCheckpoint(checkpointProjectId, autoCheckpoint)) {
         running = false;
         endAutoRun();
         return { success: false, message: isFrench() ? 'Le montage automatique n’a pas démarré, car l’état précédent n’a pas pu être sauvegardé pour la restauration.' : 'Auto did not start because its previous edit could not be saved for Restore.', report: {

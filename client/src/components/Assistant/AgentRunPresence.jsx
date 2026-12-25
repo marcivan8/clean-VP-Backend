@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -8,7 +8,7 @@ import useAgentRunStore from '../../store/useAgentRunStore';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore';
 import { STATUS } from '../../agent/runs/runState.js';
 import { clearResumableJob, getResumableJob } from '../../agent/longFormJobMemory.js';
-import { loadRokaUndoCheckpoint } from '../../agent/rokaUndoCheckpoint.js';
+import { loadRokaUndoCheckpointAsync } from '../../agent/rokaUndoCheckpoint.js';
 import RokaMark from './RokaMark.jsx';
 
 const STATUS_COPY = Object.freeze({
@@ -47,6 +47,7 @@ export default function AgentRunPresence() {
     const saved = useAgentRunStore(state => state.saved);
     const outcome = useProjectOutcomeRunStore(state => state.run);
     const outcomeSaved = useProjectOutcomeRunStore(state => state.saved);
+    const [persistedPartialCheckpoint, setPersistedPartialCheckpoint] = useState(null);
 
     useEffect(() => {
         if (!projectId) return;
@@ -58,13 +59,21 @@ export default function AgentRunPresence() {
         });
     }, [projectId]);
 
+    useEffect(() => {
+        let current = true;
+        if (!projectId) { setPersistedPartialCheckpoint(null); return () => { current = false; }; }
+        loadRokaUndoCheckpointAsync(projectId).then(checkpoint => {
+            if (current) setPersistedPartialCheckpoint(checkpoint);
+        });
+        return () => { current = false; };
+    }, [projectId]);
+
     const projectTask = outcome?.projectId === projectId ? outcome : null;
     const projectTaskActive = projectTask && !['done', 'stopped', 'failed'].includes(projectTask.status);
     const hasResumableEdit = !!(projectTask && ['blocked', 'interrupted'].includes(projectTask.status)
         && projectTask.stage !== 'clarification' && getResumableJob(projectId));
     const hasPartialEdit = !!(projectTask && ['blocked', 'interrupted'].includes(projectTask.status)
         && projectTask.result?.partialResult === true);
-    const persistedPartialCheckpoint = hasPartialEdit ? loadRokaUndoCheckpoint(projectId) : null;
     const canRestorePartialEdit = hasPartialEdit
         && !!persistedPartialCheckpoint
         && latestHistorySnapshot?._rokaDurableCheckpoint === true
@@ -130,9 +139,10 @@ export default function AgentRunPresence() {
         if (resolution === 'restore') {
             const state = useTimelineStore.getState();
             const latest = state.past?.at(-1);
-            if (latest?._rokaDurableCheckpoint !== true
+            const checkpoint = await loadRokaUndoCheckpointAsync(projectId);
+            if (!checkpoint || latest?._rokaDurableCheckpoint !== true
                 || String(latest?._rokaCheckpointProjectId || '') !== String(projectId || 'local')
-                || !loadRokaUndoCheckpoint(projectId)) return;
+            ) return;
             state.undo();
         }
         clearResumableJob(projectId);

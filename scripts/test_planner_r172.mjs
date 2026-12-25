@@ -254,7 +254,7 @@ ok(used.every(k => flat.has(k) || plural(k)), `every planner key the page uses e
 console.log('\n§5 wiring');
 ok(/path="\/planner"\s+element=\{<PlannerPage \/>\}/.test(read('../client/src/App.jsx')), '/planner is routed');
 const dash = read('../client/src/pages/DashboardPage.jsx');
-ok((dash.match(/navigate\('\/planner'\)/g) || []).length >= 3, 'dashboard header, mobile menu and mobile home all reach the Planner');
+ok((dash.match(/navigate\('\/planner'\)/g) || []).length >= 2 && /<WorkspaceNavigation/.test(dash) && /path: '\/planner'/.test(read('../client/src/components/WorkspaceNavigation.jsx')), 'dashboard header (workspace navigation), mobile menu and mobile home all reach the Planner');
 ok(/onPlanner/.test(read('../client/src/components/MobileHome.jsx')), 'mobile home has a Planner row');
 ok(/ProFeatureLock feature="planner"/.test(plannerSrc), 'the Planner shows its Pro lock below Pro');
 const sheet = read('../client/src/components/PlanSheet.jsx');

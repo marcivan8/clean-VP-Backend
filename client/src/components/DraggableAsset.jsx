@@ -161,8 +161,10 @@ const DraggableAsset = ({ asset, listView = false, gradientColors = ["#3B5BE4","
                     setTimeout(() => setAddedOverlay(false), 1000);
                 }
             }}
-            className="aspect-video bg-secondary/30 border border-border rounded-md relative group overflow-hidden cursor-grab active:cursor-grabbing hover:border-primary/50 transition-colors"
+            className="bg-secondary/30 border border-border rounded-md relative group overflow-hidden cursor-grab active:cursor-grabbing hover:border-primary/50 transition-colors"
+            title={`${asset.name}${asset.resolution ? ` · ${asset.resolution.w}p` : ''}`}
         >
+            <div className="aspect-video relative overflow-hidden">
             {/* Delete Button */}
             {/* FIX: was unconditionally `opacity-0 group-hover:opacity-100` —
                 touch devices have no `:hover`, so on mobile this button never
@@ -217,22 +219,13 @@ const DraggableAsset = ({ asset, listView = false, gradientColors = ["#3B5BE4","
                 </div>
             )}
 
-            {/* Badges (Duration, Resolution) */}
+            {/* Duration stays on the image; technical quality is available on hover. */}
             <div className="absolute top-1 left-1 flex flex-col gap-1 pointer-events-none">
-                {asset.duration > 0 && (
+                {dur > 0 && (
                     <span className="bg-black/70 text-white text-[10px] px-1.5 py-0.5 rounded backdrop-blur-sm w-fit font-mono font-medium">
-                        {formatTime(asset.duration)}
+                        {formatTime(dur)}
                     </span>
                 )}
-                {asset.resolution && (
-                    <span className="bg-black/70 text-white text-[10px] px-1.5 py-0.5 rounded backdrop-blur-sm w-fit font-mono font-medium">
-                        {asset.resolution.w}p
-                    </span>
-                )}
-            </div>
-
-            <div className="absolute bottom-0 inset-x-0 bg-black/70 px-2 py-1.5">
-                <p className="text-xs font-medium text-white truncate leading-tight" title={asset.name}>{asset.name}</p>
             </div>
 
             {targetMatches.length > 0 && (
@@ -264,6 +257,10 @@ const DraggableAsset = ({ asset, listView = false, gradientColors = ["#3B5BE4","
                     <span className="text-white text-xs font-bold shadow-sm">{t('draggableAsset.added')}</span>
                 </div>
             )}
+            </div>
+            <div className="px-2 py-1.5 min-w-0" title={`${asset.name}${asset.resolution ? ` · ${asset.resolution.w}p` : ''}`}>
+                <p className="text-xs font-medium text-[var(--fg)] truncate leading-tight">{asset.name}</p>
+            </div>
         </div>
     );
 };

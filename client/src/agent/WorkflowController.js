@@ -481,6 +481,11 @@ const workflowMachine = createMachine({
                                 id: 'clarification-' + Date.now(),
                                 type: 'assistant',
                                 message: event.output.message || 'Could you clarify a bit more?',
+                                data: {
+                                    questions: event.output.questions || [],
+                                    jobId: event.output.jobId,
+                                    clarificationActive: true,
+                                },
                                 timestamp: new Date().toLocaleTimeString(),
                             });
 
@@ -536,12 +541,12 @@ const workflowMachine = createMachine({
                                     const opMeta = getOperationMeta(result.operation);
                                     const completedFacts = timelineFacts(useTimelineStore.getState());
                                     const measuredImpact = editImpact(context.preJobFacts || null, completedFacts);
-                                    const completionMessage = measuredCompletionMessage(
+                                    const completionMessage = `${measuredCompletionMessage(
                                         result.message,
                                         context.preJobFacts || null,
                                         completedFacts,
-                                        uiLanguage(),
-                                    );
+                                        result.responseLanguage || uiLanguage(),
+                                    )}${result.completionNotice || ''}`;
 
                                     // Record what just happened BEFORE resolving the next
                                     // step, so the suggestion engine (and the Editorial
@@ -741,7 +746,7 @@ const workflowMachine = createMachine({
                                 id: 'clarification-' + Date.now(),
                                 type: 'assistant',
                                 message: event.output.message,
-                                data: { questions: event.output.questions }
+                                data: { questions: event.output.questions || [], jobId: event.output.jobId, clarificationActive: true }
                             });
                             useAIStore.getState().setIsAnalyzing(false);
                         }
@@ -758,12 +763,12 @@ const workflowMachine = createMachine({
                                 const stepsApplied = useTimelineStore.getState().past.length - context.initialHistoryLen;
                                 const completedFacts = timelineFacts(useTimelineStore.getState());
                                 const measuredImpact = editImpact(context.preJobFacts || null, completedFacts);
-                                const completionMessage = measuredCompletionMessage(
+                                const completionMessage = `${measuredCompletionMessage(
                                     event.output.message,
                                     context.preJobFacts || null,
                                     completedFacts,
-                                    uiLanguage(),
-                                );
+                                    event.output.responseLanguage || uiLanguage(),
+                                )}${event.output.completionNotice || ''}`;
                                 // R92: answers to a clarification are edits too; record them.
                                 if (event.output.operation && event.output.operation !== 'chat') {
                                     useTimelineStore.getState().recordEdit?.(event.output.operation, {
@@ -1081,6 +1086,13 @@ export class WorkflowController {
         }).catch(error => console.error('[Workflow] could not resume the persisted project task:', error));
         void run;
         this.actor.send({ type: 'RESUME', answers });
+    }
+
+    cancelClarification() {
+        if (this.getState() !== 'clarifying') return false;
+        this.cancelCurrentJob();
+        this.actor.send({ type: 'CANCEL' });
+        return true;
     }
 
     /** Resume only the commands left by the verified-edit executor. */

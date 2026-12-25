@@ -26,13 +26,16 @@ const SPEAKER_PALETTE = [
 
 const TranscriptPanel = () => {
     const { t } = useTranslation('editor');
-    const { captions, tracks, assets, transcripts, transcriptVerified, currentTime, seek, cutTimelineRange, setSelectedTimelineRange } =
+    const { captions, tracks, assets, transcripts, transcriptsByAsset, transcriptVerified, speakerMap, setSpeakerIdentity, currentTime, seek, cutTimelineRange, setSelectedTimelineRange } =
         useTimelineStore(useShallow(s => ({
             captions:       s.captions,
             tracks:         s.tracks,
             assets:         s.assets,
             transcripts:    s.transcripts,
+            transcriptsByAsset: s.transcriptsByAsset,
             transcriptVerified: s.transcriptVerified,
+            speakerMap: s.speakerMap || {},
+            setSpeakerIdentity: s.setSpeakerIdentity,
             currentTime:    s.currentTime,
             seek:           s.seek,
             cutTimelineRange: s.cutTimelineRange,
@@ -58,12 +61,21 @@ const TranscriptPanel = () => {
         // that marker existed have none marked, so they use every entry.
         const verified = Object.fromEntries(Object.entries(transcripts).filter(([k]) => transcriptVerified?.[k]));
         const source = Object.keys(verified).length > 0 ? verified : transcripts;
-        const derived = mapTranscriptToTimeline({ tracks, assets, transcripts: source });
+        const derived = mapTranscriptToTimeline({ tracks, assets, transcripts: source, transcriptsByAsset });
         return derived.length > 0 ? derived : captions;
-    }, [transcripts, transcriptVerified, tracks, assets, captions]);
+    }, [transcripts, transcriptsByAsset, transcriptVerified, tracks, assets, captions]);
 
     const [selection, setSelection] = useState(null);
+    const [speakerNameDrafts, setSpeakerNameDrafts] = useState({});
     const isSelecting = useRef(false);
+
+    const speakerIds = Object.keys(speakerColors);
+    const speakerDisplayName = (speakerId) => {
+        const saved = speakerMap?.[speakerId];
+        if (saved?.name || saved?.label) return saved.name || saved.label;
+        const index = speakerIds.indexOf(speakerId) + 1;
+        return t('transcriptPanel.speakerNumber', { count: index, defaultValue: `Speaker ${index}` });
+    };
 
     const selRange = selection
         ? [Math.min(selection.anchorIdx, selection.focusIdx),
@@ -187,11 +199,17 @@ const TranscriptPanel = () => {
                 <div className="flex flex-wrap gap-2 px-3 py-2 border-b shrink-0"
                      style={{ borderColor: 'var(--line-soft)' }}>
                     {Object.entries(speakerColors).map(([speaker, color]) => (
-                        <span key={speaker}
-                              className="text-[10px] font-mono px-2 py-0.5 rounded-full"
+                        <label key={speaker} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5"
                               style={{ color: color.text, background: color.bg, border: `1px solid ${color.text}40` }}>
-                            {speaker}
-                        </span>
+                            <span aria-hidden="true" className="text-[9px]">✎</span>
+                            <input aria-label={t('transcriptPanel.editSpeakerName', { name: speakerDisplayName(speaker), defaultValue: `Edit ${speakerDisplayName(speaker)} name` })}
+                                value={speakerNameDrafts[speaker] ?? speakerDisplayName(speaker)}
+                                onChange={event => setSpeakerNameDrafts(current => ({ ...current, [speaker]: event.target.value }))}
+                                onBlur={event => { const name = event.target.value.trim(); if (name && name !== speakerDisplayName(speaker)) setSpeakerIdentity?.(speaker, { name, role: speakerMap?.[speaker]?.role || null }); }}
+                                onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+                                className="w-20 bg-transparent text-[10px] font-mono outline-none"
+                                style={{ color: color.text }} />
+                        </label>
                     ))}
                 </div>
             )}
@@ -212,7 +230,7 @@ const TranscriptPanel = () => {
                             {showLabel && (
                                 <div className="w-full mt-3 mb-1 text-[9px] font-mono uppercase tracking-widest"
                                      style={{ color: color?.text ?? 'var(--fg-4)' }}>
-                                    {word.speaker}
+                                    {speakerDisplayName(word.speaker)}
                                 </div>
                             )}
                             <span

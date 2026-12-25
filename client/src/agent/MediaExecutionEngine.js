@@ -49,6 +49,7 @@ import { mergeColorGrade, normalizeColorGradeAdjustments } from './colorGradeUti
 import { mapTranscriptToTimeline, listMainTrackSources, resolveClipSourcePath } from '../timeline/transcriptMap.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { transcriptForAssetRange } from '../timeline/assetTranscript.js';
+import { captureCommandProofState, verifyCommandProof, unverifiedCommandMessage } from './commandProof.js';
 import { mapSourceRangesToTimeline, mergeTimelineRanges, groupSpeakerRangesByAsset } from './interviewTimelineRanges.js';
 import { identifyInterviewRolesAcrossAssets } from './interviewSpeakerIdentity.js';
 import { buildInterviewLayoutTracks } from './interviewLayouts.js';
@@ -254,6 +255,7 @@ class ExecutionJob {
         this.abortController      = new AbortController();
         this.timeout              = options.timeout || TIMEOUTS.FFMPEG_JOB;
         this.timeoutHandle        = null;
+        this.responseLanguage     = options.responseLanguage || null;
         this.onProgress           = options.onProgress   || (() => {});
         this.onStateChange        = options.onStateChange || (() => {});
         this.onComplete           = options.onComplete   || (() => {});
@@ -408,12 +410,12 @@ function deriveTimelineTranscript(tracks, originalWords) {
     // single-source timelines whose file isn't in the transcripts map yet.
     // Only transcripts known to be in SOURCE time are used — entries written
     // before the setCaptions fix below may hold timeline-time words.
-    const { assets, transcripts, transcriptVerified } = useTimelineStore.getState();
+    const { assets, transcripts, transcriptsByAsset, transcriptVerified } = useTimelineStore.getState();
     const verified = {};
     for (const [k, v] of Object.entries(transcripts || {})) {
         if (transcriptVerified?.[k]) verified[k] = v;
     }
-    const mapped = mapTranscriptToTimeline({ tracks, assets, transcripts: verified, fallbackWords: originalWords || null });
+    const mapped = mapTranscriptToTimeline({ tracks, assets, transcripts: verified, transcriptsByAsset, fallbackWords: originalWords || null });
     return mapped.length > 0 ? mapped : null;
 }
 
@@ -530,7 +532,7 @@ export class MediaExecutionEngine {
         return jobId;
     }
 
-    async execute(commands, onProgress, signal = null) {
+    async execute(commands, onProgress, signal = null, responseLanguage = null) {
         const jobId = `exec_${Date.now()}`;
         // Filler analysis is a queued server job that can take longer than the
         // usual five-minute local edit budget on interview-length footage.
@@ -540,6 +542,7 @@ export class MediaExecutionEngine {
             // Each step owns its own deadline in executeCommands. The whole
             // playbook has no fixed wall clock that can cancel later steps.
             timeout: 0,
+            responseLanguage,
             onProgress: (data) => onProgress?.(data.progress)
         });
         if (signal) signal.addEventListener('abort', () => job.cancel());
@@ -603,7 +606,9 @@ export class MediaExecutionEngine {
             editHistory: [...(initialTimeline.editHistory || [])],
             _extraState: { captions: initialTimeline.captions, duration: initialTimeline.duration },
         };
-        if (!hasDurableParentCheckpoint && !saveRokaUndoCheckpoint(checkpointProjectId, durableCheckpoint)) {
+        const checkpointSaved = hasDurableParentCheckpoint
+            || await saveRokaUndoCheckpoint(checkpointProjectId, durableCheckpoint);
+        if (!checkpointSaved) {
             clearTimeout(job.timeoutHandle);
             job.error = 'Could not save an undo checkpoint, so ROKA did not start this edit.';
             job.setState(EXECUTION_STATES.FAILED);
@@ -819,6 +824,7 @@ export class MediaExecutionEngine {
                 job.setProgress(Math.max(job.progress, ((i + fraction) / Math.max(1, total)) * 90));
             }, 5000);
             const timelineBefore = snapshotTimelineIntegrityState(store);
+            const commandProofBefore = captureCommandProofState(store);
             // A failed or interrupted command must not leave half of its own
             // edits behind. Nesting preserves successful earlier commands in
             // the enclosing one-step ROKA history group.
@@ -858,6 +864,39 @@ export class MediaExecutionEngine {
             } finally {
                 clearTimeout(stepTimer);
                 clearInterval(stepProgressTimer);
+            }
+            let proofAction = command.action || command.operation || result?.action;
+            if (proofAction === 'interview_layout') {
+                const requestedLayout = String(command.args?.layout || '').toLowerCase();
+                proofAction = requestedLayout === 'split' ? 'layout_split_screen'
+                    : requestedLayout === 'pip' ? 'layout_picture_in_picture' : 'layout_fullscreen';
+            }
+            let commandProof = null;
+            // An explicit skip (the user declined a review, nothing to do) is not a claimed edit.
+            if (result?.success !== false && result?.skipped !== true) {
+                commandProof = verifyCommandProof(
+                    proofAction,
+                    commandProofBefore,
+                    captureCommandProofState(useTimelineStore.getState()),
+                    result,
+                    job.responseLanguage || (typeof navigator !== 'undefined' ? navigator.language : 'en'),
+                );
+                if (!commandProof.ok) {
+                    const language = job.responseLanguage || (typeof navigator !== 'undefined' ? navigator.language : 'en');
+                    const explanation = /\b(no|nothing|none|already|aucun|aucune|rien|déjà|pas de)\b/i.test(String(result?.message || ''))
+                        ? result.message
+                        : unverifiedCommandMessage(proofAction, language);
+                    result = { ...result, success: false, proof: commandProof, message: explanation };
+                    console.warn('[MediaExecutionEngine] Command result was not proven; rolling back this step.', {
+                        action: proofAction, proofPolicy: commandProof.policy,
+                    });
+                } else {
+                    result = {
+                        ...result,
+                        proof: commandProof,
+                        ...(commandProof?.summary ? { message: `${result?.message || 'Edit applied.'} ${commandProof.summary}` } : {}),
+                    };
+                }
             }
             let integrityIssues = [];
             if (result?.success !== false) {
@@ -1727,12 +1766,6 @@ export class MediaExecutionEngine {
             case 'interview_layout': {
                 const layout = ['split', 'pip', 'fullscreen'].includes(String(args.layout || '').toLowerCase())
                     ? String(args.layout).toLowerCase() : 'fullscreen';
-                if (layout === 'fullscreen') {
-                    const result = await this.executeStoreAction({ action: 'virtual_multicam', args: {} }, job);
-                    return { ...result, action, message: result?.success
-                        ? 'Full-screen speaker framing applied across the interview.'
-                        : result?.message };
-                }
                 const before = useTimelineStore.getState();
                 const hasScene = (before.tracks || []).some(track => track.type === 'video'
                     && (track.clips || []).some(clip => before.sceneAnalysisByAsset?.[clip.assetId]?.mode === 'duo'));
@@ -1741,10 +1774,46 @@ export class MediaExecutionEngine {
                     if (!analysis?.success) return { action, success: false, message: `I couldn't identify both on-screen speakers, so I left the interview unchanged. ${analysis?.message || ''}`.trim() };
                 }
                 const current = useTimelineStore.getState();
+                if (layout === 'fullscreen') {
+                    const selected = args.scope === 'range' ? (args.range || current.selectedTimelineRange) : null;
+                    current.beginHistoryGroup?.();
+                    let pieces = [];
+                    if (selected?.end > selected?.start) pieces = current.isolateTimelineRange?.(selected.start, selected.end) || [];
+                    const fresh = useTimelineStore.getState();
+                    if (selected?.end > selected?.start && !pieces.length) {
+                        useTimelineStore.getState().cancelHistoryGroup?.();
+                        return { action, success: false, message: 'The selected passage no longer overlaps a video clip. I left the framing unchanged.' };
+                    }
+                    const targets = pieces.length
+                        ? fresh.tracks.flatMap(track => pieces.filter(piece => track.clips.some(clip => clip.id === piece.id)).map(piece => ({ trackId: track.id, clip: piece })))
+                        : fresh.tracks.filter(track => track.type === 'video').flatMap(track => (track.clips || []).map(clip => ({ trackId: track.id, clip })));
+                    const crops = targets.map(({ clip }) => {
+                        const scene = fresh.sceneAnalysisByAsset?.[clip.assetId];
+                        const speaker = args.speaker === 'interviewer' ? scene?.host : scene?.guest;
+                        const segment = scene?.segments?.find(item => item?.speaker === speaker && Number(item?.cropW) > 0 && Number(item?.cropH) > 0);
+                        return segment ? { angle: segment.angle || 'speaker', speaker, scale: segment.scale || 1, x: segment.x || 0, y: segment.y || 0, cropX: segment.cropX, cropY: segment.cropY, cropW: segment.cropW, cropH: segment.cropH } : null;
+                    });
+                    if (!targets.length || crops.some(crop => !crop)) {
+                        useTimelineStore.getState().cancelHistoryGroup?.();
+                        return { action, success: false, message: 'I could not find a verified guest crop for every selected clip, so I left the framing unchanged.' };
+                    }
+                    try {
+                        targets.forEach(({ trackId, clip }, index) => fresh.updateClip(trackId, clip.id, { virtualCam: crops[index], layerTarget: 'speaker' }, { skipHistory: true }));
+                        useTimelineStore.getState().endHistoryGroup?.();
+                    } catch (error) {
+                        useTimelineStore.getState().cancelHistoryGroup?.();
+                        return { action, success: false, message: `The full-screen speaker framing could not be applied: ${error.message}` };
+                    }
+                    return { action, success: true, message: selected?.end > selected?.start
+                        ? `Guest full-screen framing applied to ${targets.length} clip${targets.length === 1 ? '' : 's'} in the selected passage.`
+                        : `Guest full-screen framing applied to ${targets.length} interview clip${targets.length === 1 ? '' : 's'}.` };
+                }
                 const built = buildInterviewLayoutTracks(current.tracks, layout, {
                     assets: current.assets || [],
                     scenes: current.sceneAnalysisByAsset || {},
                     aspectRatio: current.aspectRatio || '16:9',
+                    mainSpeaker: args.mainSpeaker || 'guest',
+                    smallSpeaker: args.smallSpeaker || 'interviewer',
                 });
                 if (!built.affected) {
                     return { action, success: false, message: `I couldn't apply the ${layout === 'pip' ? 'picture-in-picture' : 'split-screen'} interview layout because two distinct speaker frames are not available. The edit stays unchanged.` };
@@ -1758,7 +1827,7 @@ export class MediaExecutionEngine {
                     useTimelineStore.getState().cancelHistoryGroup?.();
                     return { action, success: false, message: `The ${layout} layout could not be applied: ${error.message}` };
                 }
-                return { action, success: true, message: `${layout === 'pip' ? 'Guest picture-in-picture' : 'Two-speaker split screen'} applied to ${built.affected} interview clip${built.affected === 1 ? '' : 's'}.` };
+                return { action, success: true, message: `${layout === 'pip' ? 'Guest full frame with interviewer in a picture-in-picture window' : 'Side-by-side speaker crops'} applied to ${built.affected} interview clip${built.affected === 1 ? '' : 's'}.` };
             }
             case 'set_speaker_identity': {
                 const identities = args.identities && typeof args.identities === 'object' ? args.identities : {};
@@ -1848,12 +1917,84 @@ export class MediaExecutionEngine {
                     return { action, success: false, message: 'Export settings are only available in the editor.' };
                 }
                 window.dispatchEvent(new CustomEvent('vp:open-export-modal', {
-                    detail: { format: args.format || null, platform: args.platform || null, source: 'roka' },
+                    detail: { format: args.format || null, platform: args.platform || null, resolution: args.resolution || null, source: 'roka' },
                 }));
                 return {
                     action, success: true, requiresApproval: true,
-                    message: 'Export settings are open. Review them and press Export when you are ready.',
+                    message: String(job?.responseLanguage || '').startsWith('fr')
+                        ? 'J’ai ouvert l’export. Vérifiez les réglages, puis confirmez pour lancer le rendu.'
+                        : 'I opened Export. Review the settings and confirm when you are ready to render.',
                 };
+            }
+            case 'open_planner': {
+                if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
+                    return { action, success: false, message: 'The Planner is unavailable in this environment.' };
+                }
+                const st = useTimelineStore.getState();
+                if (st.projectId && typeof st.saveProject === 'function') {
+                    try {
+                        const { updateProject } = await import('../lib/projectsApi.js');
+                        const saved = await updateProject(st.projectId, st.saveProject());
+                        if (!saved) return { action, success: false, message: 'I could not save this project, so I left the editor open.' };
+                    } catch (error) {
+                        return { action, success: false, message: `I could not save this project, so I left the editor open: ${error.message}` };
+                    }
+                }
+                const params = new URLSearchParams();
+                if (st.projectId) params.set('returnProjectId', st.projectId);
+                if (st.projectName) params.set('returnProjectName', st.projectName);
+                window.dispatchEvent(new CustomEvent('vibed:navigate', {
+                    detail: { to: `/planner${params.size ? `?${params}` : ''}` },
+                }));
+                return { action, success: true, navigationRequested: true,
+                    message: String(job?.responseLanguage || '').startsWith('fr') ? 'Projet enregistré. J’ouvre le Planner.' : 'Project saved. Opening the Planner.' };
+            }
+            case 'prepare_social_post': {
+                if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
+                    return { action, success: false, message: 'The Planner is unavailable in this environment.' };
+                }
+                const st = useTimelineStore.getState();
+                if (!st.projectId) return { action, success: false, message: 'Save this edit as a project before preparing a Planner post.' };
+                if (typeof st.saveProject === 'function') {
+                    try {
+                        const { updateProject } = await import('../lib/projectsApi.js');
+                        const saved = await updateProject(st.projectId, st.saveProject());
+                        if (!saved) return { action, success: false, message: 'I could not save this project, so I left the editor open.' };
+                    } catch (error) {
+                        return { action, success: false, message: `I could not save this project, so I left the editor open: ${error.message}` };
+                    }
+                }
+                const params = new URLSearchParams({ rokaCompose: '1', rokaProjectId: st.projectId });
+                const platform = String(args.platform || '').toLowerCase();
+                const platformLabel = platform ? platform[0].toUpperCase() + platform.slice(1) : 'social';
+                const request = String(args.request || '').slice(0, 500) || `Prepare a ${platformLabel} post for this edited video`;
+                params.set('rokaRequest', request);
+                if (platform) params.set('rokaPlatform', platform);
+                window.dispatchEvent(new CustomEvent('vibed:navigate', { detail: { to: `/planner?${params}` } }));
+                return { action, success: true, navigationRequested: true, requiresApproval: true,
+                    message: String(job?.responseLanguage || '').startsWith('fr')
+                        ? 'Projet enregistré. Le brouillon de publication s’ouvre dans le Planner; rien ne sera publié sans votre accord.'
+                        : 'Project saved. The Planner draft is opening; nothing will be scheduled or published without your approval.' };
+            }
+            case 'list_scheduled_posts': {
+                const response = await authFetch('/api/social/publications');
+                const body = await response.json().catch(() => ({}));
+                if (!response.ok) return { action, success: false, message: 'I could not load scheduled posts. Open the Planner and try again.' };
+                const upcoming = (Array.isArray(body.publications) ? body.publications : [])
+                    .filter(post => ['scheduled', 'publishing'].includes(String(post.status || '').toLowerCase()))
+                    .sort((a, b) => new Date(a.scheduledAt || a.scheduled_at || 0) - new Date(b.scheduledAt || b.scheduled_at || 0))
+                    .slice(0, 8);
+                const french = String(job?.responseLanguage || '').startsWith('fr');
+                const formatter = new Intl.DateTimeFormat(french ? 'fr-FR' : 'en', { dateStyle: 'medium', timeStyle: 'short' });
+                const lines = upcoming.map(post => {
+                    const date = post.scheduledAt || post.scheduled_at;
+                    const platform = post.provider || post.platform || 'Social';
+                    const status = post.status || (french ? 'prévu' : 'scheduled');
+                    return `• ${date ? formatter.format(new Date(date)) : (french ? 'Date inconnue' : 'Date unknown')} · ${platform} · ${status}`;
+                });
+                return { action, success: true, details: { count: upcoming.length, publications: upcoming.map(post => ({ id: post.id, scheduledAt: post.scheduledAt || post.scheduled_at, platform: post.provider || post.platform, status: post.status })) },
+                    message: upcoming.length ? (french ? `Prochaines publications :\n${lines.join('\n')}` : `Upcoming posts:\n${lines.join('\n')}`)
+                        : (french ? 'Aucune publication à venir n’est programmée.' : 'There are no upcoming scheduled posts.') };
             }
             case 'apply_motion_effect_stack':
             case 'apply_motion_expression':
@@ -2271,13 +2412,32 @@ export class MediaExecutionEngine {
 
             case 'open_design_studio': {
                 try {
-                    if (typeof window !== 'undefined') {
-                        window.dispatchEvent(new CustomEvent('vibed:navigate', { detail: { to: '/design' } }));
-                    }
-                    return { action, success: true, message: 'Opening Design Studio.' };
+                    if (typeof window === 'undefined') return { action, success: false, message: 'Design Studio navigation is unavailable in this environment.' };
+                    window.dispatchEvent(new CustomEvent('vibed:navigate', { detail: { to: '/design' } }));
+                    return { action, success: true, navigationRequested: true, message: 'Opening Design Studio.' };
                 } catch (err) {
                     return { action, success: false, message: `Could not open Design Studio: ${err.message}` };
                 }
+            }
+
+            case 'open_saved_design': {
+                const st = useTimelineStore.getState();
+                let designs = [];
+                try { designs = JSON.parse(localStorage.getItem('vp_design_projects') || '[]'); }
+                catch { designs = []; }
+                const matches = designs.filter(item => item?.isDesign && String(item.source_project_id || item.sourceProjectId || '') === String(st.projectId || ''));
+                const french = String(job?.responseLanguage || '').startsWith('fr');
+                if (!matches.length) return { action, success: false,
+                    message: french ? 'Je n’ai pas trouvé de miniature enregistrée pour ce projet.' : 'I could not find a saved thumbnail for this project.' };
+                if (matches.length > 1) return { action, success: true, details: { designs: matches.map(item => ({ id: item.id, name: item.name })) },
+                    message: (french ? 'Plusieurs visuels sont enregistrés pour ce projet : ' : 'Several designs are saved for this project: ')
+                        + matches.map(item => item.name).join(' · ') + (french ? '. Dites-moi lequel ouvrir.' : '. Tell me which one to open.') };
+                const design = matches[0];
+                window.dispatchEvent(new CustomEvent('vibed:navigate', { detail: {
+                    to: `/design?projectId=${encodeURIComponent(design.id)}&rokaProjectId=${encodeURIComponent(st.projectId || '')}`,
+                } }));
+                return { action, success: true, navigationRequested: true,
+                    message: french ? `J’ouvre « ${design.name} » dans le Design Studio.` : `Opening “${design.name}” in Design Studio.` };
             }
 
             case 'design_scene': {
@@ -3042,19 +3202,29 @@ export class MediaExecutionEngine {
             // ── R92: sound effects on the whole edit ("add sound effects") ────
             case 'auto_sfx': {
                 const st = useTimelineStore.getState();
-                const level = args.level || sfxLevel(st.editingStyle);
+                // An explicit request for chapter/topic cues is allowed in calm
+                // Interview and Podcast edits. Keep the requested cues soft;
+                // style defaults still suppress unsolicited decorative SFX.
+                const level = args.chapterChanges ? 'subtle' : (args.level || sfxLevel(st.editingStyle));
                 if (level === 'none') {
                     return { action, success: true, message: 'This editing style is kept calm, so no sound effects were added. Pick another style or add one by name, for example "add a whoosh".' };
                 }
                 const semanticCues = await this._fetchSemanticSfxCues(st, job?.signal, args.skillGuidance);
-                const cues = mergeSfxCues(
-                    semanticCues,
-                    collectChapterSfxCues(st.tracks, { level }),
-                    collectSceneSfxCues(st.tracks, (st.assets || []).filter(asset => !isReferenceAsset(asset)), { level }),
-                    collectSfxCues(st.tracks, { level }),
-                );
+                const cues = args.chapterChanges
+                    ? mergeSfxCues(
+                        semanticCues.filter(cue => cue.kind === 'topic_change'),
+                        collectChapterSfxCues(st.tracks, { level }),
+                    )
+                    : mergeSfxCues(
+                        semanticCues,
+                        collectChapterSfxCues(st.tracks, { level }),
+                        collectSceneSfxCues(st.tracks, (st.assets || []).filter(asset => !isReferenceAsset(asset)), { level }),
+                        collectSfxCues(st.tracks, { level }),
+                    );
                 if (cues.length === 0) {
-                    return { action, success: false, message: 'I could not find a clear sound cue in the current edit. Add transitions or animated graphics, or add captions, audio analysis or scene descriptions so I can identify meaningful moments.' };
+                    return { action, success: false, message: args.chapterChanges
+                        ? 'I could not find chapter or topic boundaries to place the requested sounds. Generate the video structure first, then try again.'
+                        : 'I could not find a clear sound cue in the current edit. Add transitions or animated graphics, or add captions, audio analysis or scene descriptions so I can identify meaningful moments.' };
                 }
                 // Ensure the track without a history entry, then save one undo step for the sounds.
                 this._ensureSfxTrack();
@@ -3063,7 +3233,9 @@ export class MediaExecutionEngine {
                 if (placed === 0) return { action, success: false, message: 'No matching sounds were found, or existing SFX already cover those moments.' };
                 const soft = level === 'subtle' ? ' Kept soft for this style.' : '';
                 const miss = missing.length ? ` No sound found for: ${missing.join(', ')}.` : '';
-                return { action, success: true, message: `Added ${placed} sound effect(s) to meaningful moments and visual changes.${soft}${miss} One undo removes them.` };
+                return { action, success: true, message: args.chapterChanges
+                    ? `Added ${placed} soft sound(s) at chapter or topic changes, below the speech.${miss} One undo removes them.`
+                    : `Added ${placed} sound effect(s) to meaningful moments and visual changes.${soft}${miss} One undo removes them.` };
             }
 
             // ── R92: one named sound at the playhead ("add a whoosh") ──────────
@@ -3701,7 +3873,7 @@ export class MediaExecutionEngine {
                 if (st.transcripts && Object.keys(st.transcripts).length > 0) {
                     try {
                         const { mapTranscriptToTimeline } = await import('../timeline/transcriptMap.js');
-                        const mapped = mapTranscriptToTimeline({ tracks: st.tracks, assets: st.assets, transcripts: st.transcripts });
+                        const mapped = mapTranscriptToTimeline({ tracks: st.tracks, assets: st.assets, transcripts: st.transcripts, transcriptsByAsset: st.transcriptsByAsset });
                         if (mapped.length > 0) {
                             words = mapped;
                             st.setCaptions?.(mapped);
@@ -3729,7 +3901,7 @@ export class MediaExecutionEngine {
                 if (words.length === 0 && st.transcripts && Object.keys(st.transcripts).length > 0) {
                     try {
                         const { mapTranscriptToTimeline } = await import('../timeline/transcriptMap.js');
-                        const mapped = mapTranscriptToTimeline({ tracks: st.tracks, assets: st.assets, transcripts: st.transcripts });
+                        const mapped = mapTranscriptToTimeline({ tracks: st.tracks, assets: st.assets, transcripts: st.transcripts, transcriptsByAsset: st.transcriptsByAsset });
                         if (Array.isArray(mapped) && mapped.length > 0) {
                             words = mapped;
                             st.setCaptions?.(mapped);
@@ -4429,6 +4601,13 @@ export class MediaExecutionEngine {
                 }
                 const speakerTracks = [...laneByIdentity.values()];
                 if (!speakerTracks.length) return { action, success: false, message: 'No speaker tracks could be built. No timeline clips were changed.' };
+                // In interview/podcast mode this is a two-person operation.
+                // If project-wide roles could not be matched, stop before any
+                // mutation instead of manufacturing extra speaker identities.
+                const interviewStyle = /interview|podcast/i.test(String(spStore.editingStyle || ''));
+                if (interviewStyle && speakerTracks.length !== 2) {
+                    return { action, success: false, message: `I found ${speakerTracks.length} speaker identities across these clips, not two consistent people. I left the timeline unchanged; identify the interviewer and guest once, then retry.` };
+                }
 
                 // ── 4. Populate the timeline ──────────────────────────────────
                 // Speaker turns are in source-file time, while placements can
@@ -4446,11 +4625,15 @@ export class MediaExecutionEngine {
                         .map(clip => ({ ...clip, _trackId: track.id })));
 
                 // A split is one undoable operation regardless of turn count.
-                // The original video clips remain in place so pauses and other
-                // source assets stay visible and the source audio remains intact.
+                // Speaker lanes carry the matching source audio only during
+                // their turns; originals stay as picture continuity but muted.
                 const timelineStore = useTimelineStore.getState();
                 timelineStore.beginHistoryGroup?.();
                 try {
+                    for (const placement of sourcePlacements) {
+                        if (!videoAssets.some(asset => asset.id === placement.assetId)) continue;
+                        useTimelineStore.getState().updateClip(placement._trackId, placement.id, { muted: true, volume: 0 }, { skipHistory: true });
+                    }
                     for (const [idx, { speaker, clips: spClips }] of speakerTracks.entries()) {
                         const role = speakerTracks[idx]?.role || null;
                         const label = role === 'interviewer' ? 'Interviewer'
@@ -4476,9 +4659,9 @@ export class MediaExecutionEngine {
                                 start: clip.start,
                                 duration: clip.duration,
                                 sourceDuration: asset?.duration || asset?.sourceDuration || clip.duration,
-                                // The original placement carries audio. These
-                                // visual speaker lanes must not double it.
-                                volume: 0,
+                                // Original picture placements are muted. Each
+                                // lane plays only that speaker's source ranges.
+                                volume: 1,
                             });
                         });
                     }
@@ -5779,9 +5962,14 @@ export class MediaExecutionEngine {
     }
 
     async _captionMainTrackSourcesRun(sources, resolvedPayload, job, endpoint, setFile, progress, opts = {}) {
-        const isDone = (key) => {
+        const keyCounts = new Map();
+        for (const source of sources) keyCounts.set(source.key, (keyCounts.get(source.key) || 0) + 1);
+        const isDone = (source) => {
             const s = useTimelineStore.getState();
-            return !!s.transcriptVerified?.[key] && Array.isArray(s.transcripts?.[key]) && s.transcripts[key].length > 0;
+            const byAsset = source?.assetId != null ? s.transcriptsByAsset?.[String(source.assetId)] : null;
+            return (Array.isArray(byAsset) && byAsset.length > 0)
+                || (keyCounts.get(source?.key) === 1 && !!s.transcriptVerified?.[source?.key]
+                    && Array.isArray(s.transcripts?.[source?.key]) && s.transcripts[source.key].length > 0);
         };
         const sleep = (ms) => new Promise(r => setTimeout(r, ms));
         const failed = [];
@@ -5789,12 +5977,12 @@ export class MediaExecutionEngine {
         let transcribed = 0;
         let noSpeech = 0;
 
-        for (const { key } of sources) if (isDone(key)) { const f = progress.find(x => x.key === key); if (f) f.state = 'done'; }
+        for (const source of sources) if (isDone(source)) { const f = progress.find(x => x.key === source.key); if (f) f.state = 'done'; }
         setFile(null, null);
 
-        for (const { key, path } of sources) {
+        for (const { key, path, assetId } of sources) {
             if (job.signal.aborted) throw new Error('API call cancelled');
-            if (isDone(key)) continue;
+            if (isDone({ key, assetId })) continue;
             setFile(key, 'running');
 
             // Upload-time background transcription of this same file still
@@ -5804,7 +5992,7 @@ export class MediaExecutionEngine {
                 if (job.signal.aborted) throw new Error('API call cancelled');
                 await sleep(1000);
             }
-            if (isDone(key)) { setFile(key, 'done'); continue; }
+            if (isDone({ key, assetId })) { setFile(key, 'done'); continue; }
 
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), TIMEOUTS.API_CALL);
@@ -5836,8 +6024,10 @@ export class MediaExecutionEngine {
                 if (result?.jobId) result = await pollJobResult(result.jobId, job.signal);
                 const words = Array.isArray(result?.words) ? result.words : [];
                 if (words.length > 0) {
-                    // Source-time words for THIS file → transcripts[key], marked verified.
-                    useTimelineStore.getState().setCaptions(words, path);
+                    // Store by both legacy filename and exact media-bin asset.
+                    // Several uploads can have the same basename, so timeline
+                    // placement must prefer this asset-scoped transcript.
+                    useTimelineStore.getState().setCaptions(words, path, assetId);
                     transcribed++;
                     setFile(key, 'done');
                 } else {
@@ -5863,7 +6053,7 @@ export class MediaExecutionEngine {
         for (const [k, v] of Object.entries(store.transcripts || {})) {
             if (store.transcriptVerified?.[k]) verified[k] = v;
         }
-        const words = mapTranscriptToTimeline({ tracks: store.tracks, assets: store.assets, transcripts: verified });
+        const words = mapTranscriptToTimeline({ tracks: store.tracks, assets: store.assets, transcripts: verified, transcriptsByAsset: store.transcriptsByAsset });
         console.log(`[MediaExecutionEngine] 💬 captions: ${sources.length} source file(s), ${transcribed} transcribed now, ${failed.length} failed, ${words.length} words on the timeline`);
 
         if (words.length === 0) {
@@ -5892,7 +6082,7 @@ export class MediaExecutionEngine {
         this._applyStyleCaptionLook();
 
         // Files still without words, not counting ones that simply have no speech.
-        const missing = Math.max(0, sources.filter(s => !isDone(s.key)).length - noSpeech);
+        const missing = Math.max(0, sources.filter(s => !isDone(s)).length - noSpeech);
         return {
             engine: 'api', success: true, endpoint,
             result: { text: words.map(w => w.word).join(' '), words },

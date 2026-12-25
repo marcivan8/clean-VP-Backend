@@ -540,7 +540,7 @@ export default function DesignStudioAiDirector({
                     <strong>Design task paused</strong>
                     <span>{recoverableRun.stopReason || 'The saved design request can be retried safely.'}</span>
                     <button type="button" disabled={isExecuting} onClick={() => handleExecute(recoverableRun.goal?.request, recoverableRun)}>
-                        Resume saved request
+                        Try again
                     </button>
                 </div>
             )}

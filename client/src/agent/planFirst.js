@@ -1,13 +1,10 @@
 /**
  * planFirst.js — which AI edits show a plan and wait for "Apply" first.
  *
- * Decision (Marc, 2026-10-01): on MOBILE, edits that REMOVE content (pauses,
- * filler words, repeated takes, cuts, a speaker) show what Roka will do and
- * wait for Apply. Quick, additive edits (captions, color, music, zoom) apply
- * right away and keep their one-tap Undo. Desktop is unchanged: it only gets
- * the existing plan.requiresApproval gate.
+ * Content-removing edits show what ROKA will do and wait for Apply on every
+ * surface. Non-destructive edits apply immediately and remain undoable.
  *
- * Pure: no store, no DOM. EditJobManager passes isMobile in.
+ * Pure: no store, no DOM.
  */
 
 export const PLAN_FIRST_OPERATIONS = Object.freeze([
@@ -24,8 +21,30 @@ export const PLAN_FIRST_OPERATIONS = Object.freeze([
 ]);
 
 /** @returns {boolean} */
-export function shouldPlanFirst(operation, isMobile) {
-    return !!isMobile && typeof operation === 'string' && PLAN_FIRST_OPERATIONS.includes(operation);
+const REMOVING_ACTIONS = new Set([
+    'silence_removal', 'remove_filler_words', 'remove_filler', 'remove_repetition',
+    'remove_repeated_takes', 'semantic_cut', 'cut_segment', 'cut_source_range',
+    'remove_speaker', 'remove_clip', 'trim_clip_start', 'trim_clip_end',
+    'ripple_delete', 'long_form_edit', 'smart_cleanup', 'compound_clean_dynamic',
+    'compound_clean_virtual_multicam', 'polish_short', 'auto_reel',
+]);
+
+/** Approval depends on what the generated plan will actually remove, not on
+ * a broad operation label or the current device. */
+export function planRemovesContent(plan) {
+    return (plan?.steps || []).some(step => {
+        const action = String(step?.action || '').toLowerCase();
+        if (REMOVING_ACTIONS.has(action)) return true;
+        if (action === 'apply_target_ranges' && /^(?:cut|remove|delete)$/i.test(String(step?.operation || ''))) return true;
+        if (action === 'split_clip') return step?.removeContent === true;
+        return false;
+    });
+}
+
+export function shouldPlanFirst(planOrOperation) {
+    if (planOrOperation && typeof planOrOperation === 'object') return planRemovesContent(planOrOperation);
+    // Kept for older callers, but no longer gated by mobile/desktop.
+    return typeof planOrOperation === 'string' && PLAN_FIRST_OPERATIONS.includes(planOrOperation);
 }
 
 /**

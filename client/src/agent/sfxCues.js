@@ -228,6 +228,8 @@ export function isSfxCueTooClose(tracks, time, minGapS = MIN_GAP_S) {
 /** Semantic event → the search fallback and marker used by the editor. */
 export function sfxKindForEvent(eventType) {
     switch (String(eventType || '').toUpperCase()) {
+        case 'CHAPTER_START':
+        case 'TOPIC_CHANGE': return 'topic_change';
         case 'REVEAL': return 'riser';
         case 'PUNCHLINE_DETECTED': return 'comic';
         case 'EMPHASIS_MOMENT': return 'impact';

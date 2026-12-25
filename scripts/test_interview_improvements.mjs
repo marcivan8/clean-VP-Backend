@@ -14,6 +14,7 @@ const ranges = await import('../client/src/agent/interviewTimelineRanges.js');
 const duo = await import('../client/src/motion/DuoSplit.js');
 const layouts = await import('../client/src/agent/interviewLayouts.js');
 const { IntentParser } = await import('../client/src/agent/IntentParser.js');
+const useTimelineStore = (await import('../client/src/store/useTimelineStore.js')).default;
 const { enforceMinimumShotDuration } = require('../routes/interviewShotDuration.js');
 
 const diarA = { speakers: ['SPEAKER_00', 'SPEAKER_01'], words: [
@@ -70,6 +71,33 @@ assert.equal(pipIntent.constraints?.layout, 'pip');
 const namesIntent = await IntentParser.parse('Interviewer is Sarah Lee and guest is Amina Diallo');
 assert.equal(namesIntent.operation, 'set_speaker_identity');
 assert.deepEqual(namesIntent.constraints?.identities, { interviewer: 'sarah lee', guest: 'amina diallo' });
+const frenchSplit = await IntentParser.parse('Mets-les en écran partagé');
+assert.equal(frenchSplit.operation, 'interview_layout');
+assert.equal(frenchSplit.constraints?.layout, 'split');
+const frenchPip = await IntentParser.parse('Mets l’intervieweur dans une petite fenêtre');
+assert.equal(frenchPip.operation, 'interview_layout');
+assert.equal(frenchPip.constraints?.layout, 'pip');
+assert.equal(frenchPip.constraints?.mainSpeaker, 'guest');
+assert.equal(frenchPip.constraints?.smallSpeaker, 'interviewer');
+const frenchFull = await IntentParser.parse('Mets l’invité en plein écran');
+assert.equal(frenchFull.needs_clarification, true, 'whole-video framing asks before changing every clip');
+const frenchFullConfirmed = await IntentParser.parse('Mets l’invité en plein écran sur toute la vidéo');
+assert.equal(frenchFullConfirmed.operation, 'interview_layout');
+assert.equal(frenchFullConfirmed.constraints?.scope, 'whole');
+const frenchGuestAnswers = await IntentParser.parse('Garde seulement les réponses de l’invité');
+assert.equal(frenchGuestAnswers.operation, 'remove_speaker');
+assert.equal(frenchGuestAnswers.constraints?.keepRoleOnly, 'guest');
+const frenchNames = await IntentParser.parse('L’intervieweur est Paul et l’invité est Amina');
+assert.equal(frenchNames.operation, 'set_speaker_identity');
+assert.deepEqual(frenchNames.constraints?.identities, { interviewer: 'paul', guest: 'amina' });
+useTimelineStore.getState().setSpeakerMap({
+    host: { role: 'interviewer', wordsByAsset: { A: [{ word: 'Comment', start: 0 }, { word: 'avez-vous', start: 0.3 }, { word: 'commencé ?', start: 0.6 }] } },
+    guest: { role: 'guest', wordsByAsset: { A: [{ word: 'Je', start: 1 }, { word: 'm’appelle', start: 1.2 }, { word: 'Amina.', start: 1.5 }] } },
+});
+const askNames = await IntentParser.parse('Affiche le nom de chaque personne');
+assert.equal(askNames.needs_clarification, true);
+assert.match(askNames.questions?.[0]?.question || '', /Comment avez-vous commencé/);
+assert.match(askNames.questions?.[1]?.question || '', /Je m’appelle Amina/);
 console.log('✓ E8: guest-only intent removes interviewer spans without merging into the answer');
 
 const shortShots = enforceMinimumShotDuration([
@@ -93,10 +121,16 @@ const sourceTracks = [{ id: 'v1', type: 'video', clips: [{ id: 'c1', type: 'vide
 const split = layouts.buildInterviewLayoutTracks(sourceTracks, 'split', { scenes: { A: scene }, assets: [{ id: 'A', type: 'video', width: 1920, height: 1080 }] });
 assert.equal(split.affected, 1);
 assert.equal(split.tracks.find(track => track.id === 'v1').clips[0].start, 0, 'main timeline source is unchanged');
-assert.equal(split.tracks.find(track => track.type === 'overlay').clips.length, 2);
+assert.equal(split.tracks.find(track => track.type === 'overlay').clips.length, 1);
+const baseSplitClip = split.tracks.find(track => track.id === 'v1').clips[0];
+const guestSplitClip = split.tracks.find(track => track.type === 'overlay').clips[0];
+assert.deepEqual([baseSplitClip.frame.x, baseSplitClip.frame.y, baseSplitClip.frame.w, baseSplitClip.frame.h], [0, 0, 0.5, 1]);
+assert.deepEqual([guestSplitClip.frame.x, guestSplitClip.frame.y, guestSplitClip.frame.w, guestSplitClip.frame.h], [0.5, 0, 0.5, 1]);
 const pip = layouts.buildInterviewLayoutTracks(sourceTracks, 'pip', { scenes: { A: scene }, assets: [{ id: 'A', type: 'video', width: 1920, height: 1080 }] });
 assert.equal(pip.affected, 1);
 assert.equal(pip.tracks.find(track => track.type === 'overlay').clips[0].frame.preset, 'pip');
+assert.equal(pip.tracks.find(track => track.id === 'v1').clips[0].virtualCam.speaker, 'B', 'guest is the full-frame speaker');
+assert.equal(pip.tracks.find(track => track.type === 'overlay').clips[0].virtualCam.speaker, 'A', 'interviewer is the inset');
 console.log('✓ E9: split screen and guest picture-in-picture are built from detected speaker crops');
 
 console.log('\nAll interview improvement checks passed.');

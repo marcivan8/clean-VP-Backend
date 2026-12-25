@@ -73,6 +73,7 @@ function filesForProject(project, userId) {
     }
     if (project?.id) {
         exact.add(`thumbnails/${uid}/${project.id}.jpg`);
+        exact.add(`roka-checkpoints/${uid}/${project.id}.json`);
         prefixes.add(`exports/${uid}/${project.id}/`);
     }
     const thumb = objectPathFromRef(project?.thumbnail_url);

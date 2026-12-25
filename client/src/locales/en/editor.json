@@ -202,9 +202,19 @@
       "namePlaceholder": "My Brand",
       "nameRequired": "Give this kit a name before saving.",
       "colorsHeading": "Colors",
-      "colors": { "accent": "Accent", "accent2": "Second accent", "text": "Text", "surface": "Surface" },
+      "colors": {
+        "accent": "Accent",
+        "accent2": "Second accent",
+        "text": "Text",
+        "surface": "Surface"
+      },
       "typographyHeading": "Typography",
-      "fonts": { "display": "Display", "label": "Label", "body": "Body", "mono": "Monospace" },
+      "fonts": {
+        "display": "Display",
+        "label": "Label",
+        "body": "Body",
+        "mono": "Monospace"
+      },
       "logoHeading": "Logo",
       "logoPreviewAlt": "Brand logo preview",
       "logoAdded": "Logo ready",
@@ -270,6 +280,9 @@
     "cancel": "Cancel",
     "cancelOperation": "Cancel this operation",
     "operationCancelled": "Operation cancelled.",
+    "clarificationActions": "Clarification actions",
+    "clarificationReplyHint": "Reply here to continue.",
+    "playSample": "Play sample",
     "stepsHint": "Steps appear above as they complete. This can take 10–30 s for longer videos.",
     "rokaWorking": "ROKA is working…",
     "rokaWorkingNoEllipsis": "ROKA is working",
@@ -360,7 +373,9 @@
       "graphics": "Motion & graphics",
       "framing": "Framing",
       "finish": "Finish"
-    }
+    },
+    "journalUnderMinute": "less than a minute left",
+    "journalMinutesLeft": "{{count}} min left"
   },
   "timeline": {
     "removeFromFavorites": "Remove from favorites",
@@ -974,6 +989,8 @@
     "send": "Send",
     "thinking": "Thinking…",
     "queuedReply": "Got it. I'll start as soon as your video is ready.",
+    "requestQueued": "I’ve queued that request. I’ll start it after the current edit.",
+    "queueRequest": "Queue this request",
     "queueStarting": "Your video is ready. Starting now.",
     "queueWaiting_one": "Waiting for your video · {{count}} request",
     "queueWaiting_other": "Waiting for your video · {{count}} requests",

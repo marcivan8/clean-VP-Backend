@@ -5,24 +5,16 @@ import { isSilentNoop } from './editChangeCheck.js';
 import { reviewChangedTimelineCuts } from './timelineCutReview.js';
 import { saveResumableJob, clearResumableJob, remainingCommandsFrom } from './longFormJobMemory.js';
 import { currentAutoRunId } from './autoRunContext.js';
-
-const CUT_REVIEW_ACTIONS = new Set([
-    'silence_removal', 'remove_filler_words', 'remove_repeated_takes', 'cut_segment', 'cutSegment',
-    'cut_source_range', 'reorder_segment', 'reorderSegment', 'reorder_clips', 'organize_clips',
-    'long_form_edit', 'longFormEdit', 'create_video_from_assets', 'smart_cleanup',
-    'remove_repetition', 'removeRepetition', 'polish_short', 'repurpose_shorts', 'auto_reel',
-    'trim_clip', 'trimClip', 'split_clip', 'splitClip', 'remove_clip', 'removeClip',
-    'apply_storyboard', 'storyboard_video',
-]);
+import { shouldReviewCutChanges } from './editReviewPolicy.js';
 
 /** Shared post-compile path for every edit surface. */
-export async function executeVerifiedEdit(commands, plan, { signal = null, onProgress = null } = {}) {
+export async function executeVerifiedEdit(commands, plan, { signal = null, onProgress = null, responseLanguage = null } = {}) {
     if (!Array.isArray(commands) || commands.length === 0) {
         return { success: false, error: 'The edit plan produced no executable operations.', results: [] };
     }
     const before = useTimelineStore.getState();
     const autoRunId = currentAutoRunId();
-    const execution = await mediaExecutionEngine.execute(commands, onProgress, signal);
+    const execution = await mediaExecutionEngine.execute(commands, onProgress, signal, responseLanguage);
     if (!execution?.success) {
         const results = execution?.results || [];
         const remainingCommands = remainingCommandsFrom(commands, results);
@@ -79,7 +71,7 @@ export async function executeVerifiedEdit(commands, plan, { signal = null, onPro
     // R201: take a bounded, read-only visual look at cuts introduced or moved
     // by this edit. Review failures are advisory and must never invalidate a
     // structurally valid edit or make Auto roll back the work.
-    const shouldReviewCuts = commands.some(command => CUT_REVIEW_ACTIONS.has(String(command?.action || command?.operation || '')));
+    const shouldReviewCuts = shouldReviewCutChanges(commands);
     const editReview = shouldReviewCuts
         ? await reviewChangedTimelineCuts({ beforeTracks: before.tracks || [], signal })
         : null;

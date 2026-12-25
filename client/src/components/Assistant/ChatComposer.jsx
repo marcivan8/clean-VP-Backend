@@ -92,7 +92,7 @@ const ChatComposer = ({ inputRef, placeholder, busy, onSend, onStop, onKeyDown, 
                     type="button"
                     className="chat-composer__attach"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={busy || readingDocuments}
+                    disabled={readingDocuments}
                     aria-label={t('assistant.attachFiles')}
                     title={t('assistant.attachFilesHint')}
                 >
@@ -139,7 +139,6 @@ const ChatComposer = ({ inputRef, placeholder, busy, onSend, onStop, onKeyDown, 
                 // R105 anchor: the `first_upload` hint lands here (the move people
                 // do not make is asking for something).
                 data-hint="assistant-input"
-                disabled={busy}
                 onKeyDown={handleKeyDown}
                 onInput={onInput}
                 placeholder={placeholder}
@@ -157,9 +156,14 @@ const ChatComposer = ({ inputRef, placeholder, busy, onSend, onStop, onKeyDown, 
                     Normal/Auto toggle. It is the send button's tooltip now. */}
                 <div className="ml-auto flex items-center gap-2.5 shrink-0">
                     {busy ? (
-                        <button type="button" onClick={onStop} className="chat-composer__send chat-composer__send--stop" aria-label={t('assistant.stop')} title={t('assistant.stop')}>
-                            <Square className="w-3.5 h-3.5" fill="currentColor" />
-                        </button>
+                        <>
+                            <button type="button" onClick={() => onSend?.()} className="chat-composer__send" aria-label={t('assistant.queueRequest')} title={t('assistant.queueRequest')}>
+                                <ArrowUp className="w-4 h-4" strokeWidth={2.4} />
+                            </button>
+                            <button type="button" onClick={onStop} className="chat-composer__send chat-composer__send--stop" aria-label={t('assistant.stop')} title={t('assistant.stop')}>
+                                <Square className="w-3.5 h-3.5" fill="currentColor" />
+                            </button>
+                        </>
                     ) : (
                         <button type="button" onClick={() => onSend?.()} className="chat-composer__send" aria-label={t('assistant.send')} title={newlineHint ? `${t('assistant.send')} (${newlineHint})` : t('assistant.send')}>
                             <ArrowUp className="w-4 h-4" strokeWidth={2.4} />

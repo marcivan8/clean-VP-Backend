@@ -51,9 +51,16 @@ export const COMMANDS = [
         label: 'Remove silences',
         summary: 'Cuts dead air between words, keeping intentional pauses.',
         // NOTE: 'crop' deliberately NOT here — it means a spatial crop (see crop_clip).
-        phrases: ['remove silence', 'remove silences', 'cut silence', 'cut the silence',
+        phrases: ['remove silence', 'remove silences', 'cut silence', 'cut silences', 'cut the silence',
                   'remove dead air', 'trim silence', 'tighten the pauses', 'clean up the pauses',
-                  'remove pauses', 'cut dead air', 'tighten up'],
+                  'remove pauses', 'cut pauses', 'cut dead air', 'tighten up', 'delete silence', 'delete silences', 'eliminate silence', 'eliminate silences',
+                  // Common French imperative and infinitive forms.
+                  'enlève les silences', 'enleve les silences', 'enlève le silence', 'enleve le silence',
+                  'supprime les silences', 'supprime le silence', 'retire les silences', 'retire le silence',
+                  'coupe les silences', 'coupe le silence', 'élimine les silences', 'elimine les silences',
+                  'enlève les pauses', 'enleve les pauses', 'supprime les pauses', 'retire les pauses',
+                  'coupe les pauses', 'enlève les temps morts', 'supprime les temps morts',
+                  'supprimer les silences', 'enlever les silences', 'retirer les silences', 'couper les silences'],
         negative: ['crop', 'zoom', 'angle', 'filler'],
         destructive: true,
         requires: ['transcript'],
@@ -382,7 +389,14 @@ export const COMMANDS = [
         label: 'Add captions',
         summary: 'Transcribes and adds word-timed captions.',
         phrases: ['add captions', 'add subtitles', 'caption this', 'generate captions',
-                  'burn in captions', 'transcribe'],
+                  'burn in captions', 'transcribe', 'create captions', 'create subtitles', 'generate subtitles', 'put subtitles',
+                  // Common French imperative and infinitive forms.
+                  'ajoute des sous-titres', 'ajoute les sous-titres', 'ajouter des sous-titres', 'ajouter les sous-titres',
+                  'génère des sous-titres', 'genere des sous-titres', 'génère les sous-titres', 'genere les sous-titres',
+                  'générer des sous-titres', 'generer des sous-titres', 'crée des sous-titres', 'cree des sous-titres',
+                  'créer des sous-titres', 'creer des sous-titres', 'crée les sous-titres', 'cree les sous-titres',
+                  'mets des sous-titres', 'mets les sous-titres', 'mettre des sous-titres', 'mettre les sous-titres',
+                  'ajoute des captions', 'génère des captions', 'crée des captions', 'mets des captions'],
         destructive: false,
     },
     {
@@ -438,7 +452,7 @@ export const COMMANDS = [
         label: 'Split screen',
         summary: 'Speaker in the top half, the b-roll or screen recording in the bottom half.',
         phrases: ['split screen', 'split the screen', 'split screen layout', 'speaker on top', 'face on top',
-                  'ecran partage', 'ecran scinde', 'coupe l ecran en deux'],
+            'ecran scinde', 'coupe l ecran en deux'],
         negative: ['remove', 'undo', 'enleve', 'retire'],
         destructive: false,
     },
@@ -615,6 +629,44 @@ export const COMMANDS = [
         destructive: false,
     },
     {
+        id: 'open_saved_design',
+        category: 'text',
+        label: 'Open this project’s saved design',
+        summary: 'Open a saved thumbnail or design associated with the current video project.',
+        phrases: ['open the thumbnail', 'open my thumbnail', 'open saved thumbnail', 'show the thumbnail',
+                  'ouvre la miniature', 'ouvre ma miniature', 'montre la miniature', 'ouvre le visuel enregistré'],
+        destructive: false,
+    },
+    {
+        id: 'open_planner',
+        category: 'text',
+        label: 'Open Planner',
+        summary: 'Save the current video project and open its publishing Planner.',
+        phrases: ['open planner', 'go to planner', 'open the planner', 'show me the planner',
+                  'ouvre le planner', 'ouvrir le planner', 'va au planner', 'ouvre planner'],
+        negative: ['do not', 'don’t', 'ne ouvre pas', 'n ouvre pas'],
+        destructive: false,
+    },
+    {
+        id: 'list_scheduled_posts',
+        category: 'analysis',
+        label: 'List scheduled posts',
+        summary: 'Read the upcoming Planner publications and report their date, platform and status.',
+        phrases: ['what posts are scheduled', 'what publications are scheduled', 'show scheduled posts', 'list upcoming posts',
+                  'quelles publications sont prévues', 'quelles publications sont planifiées', 'montre les publications prévues', 'quels posts sont programmés'],
+        destructive: false,
+    },
+    {
+        id: 'prepare_social_post',
+        category: 'export',
+        label: 'Prepare a social post',
+        summary: 'Open a Planner draft with this project and the user’s post brief; scheduling still requires approval.',
+        phrases: ['prepare an instagram post', 'prepare a social post', 'make an instagram post', 'draft an instagram post',
+                  'prépare un post instagram', 'prépare une publication instagram', 'prépare un post pour instagram', 'prépare un post tiktok', 'prépare une publication'],
+        params: [{ name: 'platform', type: 'enum', values: ['instagram', 'tiktok', 'youtube', 'facebook'] }],
+        destructive: false,
+    },
+    {
         id: 'set_brand_kit',
         category: 'text',
         label: 'Set the brand colours and fonts',
@@ -742,8 +794,11 @@ export const COMMANDS = [
         summary: 'Shows both people in a split screen, keeps a guest in a small window, or uses full-screen speaker framing.',
         phrases: [
             'show both interview speakers split screen', 'split the two interview speakers', 'split screen interview speakers',
+            'mets les en ecran partage', 'mets les deux en ecran partage',
             'put the guest in a small window', 'guest in picture in picture', 'guest picture in picture',
+            'mets l intervieweur dans une petite fenetre', 'place l intervieweur dans une petite fenetre',
             'keep the guest in a corner during the interview', 'show the interview speaker full screen',
+            'mets l invite en plein ecran', 'affiche l invite en plein ecran',
             'full screen speaker framing', 'show each speaker full screen',
         ],
         params: [{ name: 'layout', type: 'enum', values: ['split', 'pip', 'fullscreen'], default: 'fullscreen' }],
@@ -862,7 +917,12 @@ export const COMMANDS = [
                   'put a sound on', 'add an impact sound',
                   // R92: plural = sound the whole edit; named = that sound at the playhead
                   'add sound effects', 'add some sound effects', 'sound effects', 'add a pop sound', 'add a swoosh',
-                  'add a ding', 'add a boom', 'ajoute des effets sonores', 'ajoute des bruitages', 'ajoute un bruitage'],
+                  'add a ding', 'add a boom', 'add a soft sound at each topic change',
+                  'add a sound at each chapter', 'add a subtle sound at every chapter',
+                  'add a soft sound for every topic change', 'add a sound effect at each chapter change',
+                  'ajoute un son doux à chaque changement de sujet', 'ajoute un son à chaque chapitre',
+                  'ajoute un petit son à chaque changement de sujet', 'un son à chaque changement de sujet',
+                  'ajoute des effets sonores', 'ajoute des bruitages', 'ajoute un bruitage'],
         params: [{ name: 'query', type: 'text', optional: true }],
         destructive: false,
     },
@@ -1030,8 +1090,13 @@ export const COMMANDS = [
         label: 'Export',
         summary: 'Renders the final video.',
         phrases: ['export', 'render', 'export for youtube', 'export for tiktok',
-                  'download the video', 'render it out'],
-        params: [{ name: 'platform', type: 'text', optional: true }],
+                  'download the video', 'render it out', 'export the video at', 'export video at', 'export in',
+                  'exporte la vidéo', 'exporte la video', 'exporter la vidéo', 'exporter la video', 'rends la vidéo', 'rends la video'],
+        executes: 'export_video',
+        params: [
+            { name: 'platform', type: 'text', optional: true },
+            { name: 'resolution', type: 'enum', values: ['480p', '720p', '1080p', '1440p', '4k'] },
+        ],
         destructive: false,
     },
 
@@ -1160,7 +1225,10 @@ export function scoreCommand(cmd, text) {
 
     let best = 0;
     for (const p of cmd.phrases || []) {
-        const pTokens = p.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/\s+/).filter(Boolean);
+        // Tokenize command phrases with the same punctuation rules as user
+        // text so French hyphenated words such as "sous-titres" match the
+        // equivalent phrase written as separate tokens.
+        const pTokens = p.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9%:]+/).filter(Boolean);
         // Phrase match with only declared natural-language filler between
         // terms. Arbitrary words used to be ignored here, so "animate this
         // title" could match unrelated phrases several clauses away.

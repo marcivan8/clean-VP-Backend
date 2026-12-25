@@ -62,6 +62,7 @@ function extractBlock(source, startMarker) {
 // The fields whose loss costs real time or money on every reload.
 const AI_FIELDS = [
     'transcripts',
+    'transcriptsByAsset',
     'diarizationByAsset',
     'sceneAnalysisByAsset',
     'speakerMap',
@@ -95,11 +96,16 @@ if (loadBlock) {
             new RegExp(`\\b${f}\\s*:`).test(loadBlock),
             `Add \`${f}: projectData.${f} ?? get().${f}\` to the updates object.`);
     }
-    // An older project saved before this change has no such key. Blanking it
-    // would wipe a transcript the user just generated — the exact bug this
-    // whole change set exists to fix. So the fallback must be the CURRENT
-    // in-memory value, never a hard empty literal.
+    // Existing fields retain their legacy fallback. The new asset-scoped map
+    // intentionally starts empty when loading an older project so it cannot
+    // inherit another project's asset IDs.
     for (const f of AI_FIELDS) {
+        if (f === 'transcriptsByAsset') {
+            check('legacy project starts without another project’s asset transcript map',
+                /transcriptsByAsset\s*:\s*projectData\.transcriptsByAsset\s*\?\?\s*\{\}/.test(loadBlock),
+                'Do not carry asset-scoped words across project loads.');
+            continue;
+        }
         check(`loadProject falls back to live state for "${f}" (not a hard empty)`,
             new RegExp(`\\b${f}\\s*:\\s*projectData\\.${f}\\s*\\?\\?\\s*get\\(\\)`).test(loadBlock),
             `Use \`?? get().${f}\` — a legacy payload lacking this key must not blank it.`);
@@ -134,14 +140,15 @@ if (saveBlock) {
     check('a drop order is defined for over-quota writes',
         /DROP_ORDER/.test(saveBlock),
         'A quota overflow must shed recomputable blobs, not lose the timeline.');
-    check('waveforms are shed before transcripts',
+        check('waveforms are shed before transcript data',
         (() => {
             const m = saveBlock.match(/DROP_ORDER\s*=\s*\[([^\]]*)\]/);
             if (!m) return false;
             const order = m[1].split(',').map(s => s.trim().replace(/['"]/g, ''));
             return order.indexOf('waveforms') !== -1 &&
-                   order.indexOf('transcripts') !== -1 &&
-                   order.indexOf('waveforms') < order.indexOf('transcripts');
+                   order.indexOf('transcriptsByAsset') !== -1 &&
+                   order.indexOf('waveforms') < order.indexOf('transcriptsByAsset') &&
+                   order.indexOf('transcriptsByAsset') < order.indexOf('transcripts');
         })(),
         'Waveforms regenerate from a local ffmpeg call; transcripts cost money. Shed the cheap one first.');
     check('total write failure is logged, not swallowed',

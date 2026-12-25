@@ -46,7 +46,7 @@ assert.match(auto, /if \(!autoUndoCommitted\) clearRokaUndoCheckpoint\(checkpoin
 
 const media = fs.readFileSync(new URL('../client/src/agent/MediaExecutionEngine.js', import.meta.url), 'utf8');
 assert.match(media, /hasDurableParentCheckpoint/, 'nested Auto steps preserve the full-run checkpoint');
-assert.match(media, /!hasDurableParentCheckpoint && !saveRokaUndoCheckpoint/,
+assert.match(media, /hasDurableParentCheckpoint\s*\|\|\s*await saveRokaUndoCheckpoint/,
     'nested steps cannot replace the persisted Auto baseline with an intermediate state');
 
 const card = fs.readFileSync(new URL('../client/src/components/Assistant/AgentRunPresence.jsx', import.meta.url), 'utf8');
@@ -55,7 +55,7 @@ for (const action of ['keep', 'resume', 'restore']) {
 }
 assert.match(card, /latest\?\._rokaDurableCheckpoint !== true[\s\S]*?state\.undo\(\)/,
     'Restore is available only when the matching ROKA checkpoint is the latest undo entry');
-assert.match(card, /loadRokaUndoCheckpoint\(projectId\)/,
+assert.match(card, /loadRokaUndoCheckpointAsync\(projectId\)/,
     'Restore is hidden after later manual edits invalidate the durable checkpoint');
 assert.match(card, /clearResumableJob\(projectId\)/,
     'Keep and Restore discard stale Resume work');

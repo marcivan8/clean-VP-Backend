@@ -231,6 +231,13 @@ export class AgentFeedbackService {
             }
         }
 
+        const verifiedChanges = [...new Set((execution?.results || [])
+            .filter(step => step?.success !== false && step?.proof?.summary)
+            .map(step => step.proof.summary))];
+        if (verifiedChanges.length > 0) {
+            const heading = execution?.responseLanguage === 'fr' ? 'Changements vérifiés :' : 'Verified changes:';
+            message += `\n\n${heading}\n${verifiedChanges.map(item => `• ${item}`).join('\n')}`;
+        }
         return { message, suggestions, success: true, operation };
     }
 

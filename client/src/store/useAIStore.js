@@ -97,6 +97,12 @@ const useAIStore = create((set) => ({
     clearClarificationLogs: () => set((state) => ({
         logs: state.logs.filter(log => !String(log.id || '').startsWith('clarification-')),
     })),
+    resolveClarification: (id) => set((state) => ({
+        logs: state.logs.map(log => String(log.id || '').startsWith('clarification-')
+            && (!id || log.id === id)
+            ? { ...log, data: { ...(log.data || {}), clarificationActive: false } }
+            : log),
+    })),
 
     // Mobile: Roka requests typed while the video is still uploading /
     // preparing wait here and run once it can play (agent/rokaPromptQueue.js).

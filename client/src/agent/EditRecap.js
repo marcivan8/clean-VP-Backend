@@ -254,8 +254,8 @@ export function impactText(impact, language = 'en') {
             : `${round1(impact.secondsRemoved)} s shorter (${round1(impact.secondsRemoved)} s removed; ${fmtTime(impact.durationBefore)} to ${fmtTime(impact.durationAfter)}, -${pct}%)`);
         effects.add('shorter');
     } else parts.push(french ? '0 s retirée' : '0 s removed');
-    if (impact.videoClipsAdded > 0) parts.push(french ? countText(impact.videoClipsAdded, 'segment vidéo ajouté', 'segments vidéo ajoutés') : countText(impact.videoClipsAdded, 'video segment added', 'video segments added'));
-    if (impact.videoClipsRemoved > 0) parts.push(french ? countText(impact.videoClipsRemoved, 'segment vidéo retiré', 'segments vidéo retirés') : countText(impact.videoClipsRemoved, 'video segment removed', 'video segments removed'));
+    if (impact.videoClipsAdded > 0) parts.push(french ? countText(impact.videoClipsAdded, 'plan ajouté', 'plans ajoutés') : countText(impact.videoClipsAdded, 'shot arranged', 'shots arranged'));
+    if (impact.videoClipsRemoved > 0) parts.push(french ? countText(impact.videoClipsRemoved, 'plan retiré', 'plans retirés') : countText(impact.videoClipsRemoved, 'shot removed', 'shots removed'));
     if (impact.captionsAdded > 0) { parts.push(french ? countText(impact.captionsAdded, 'ligne de sous-titres ajoutée', 'lignes de sous-titres ajoutées') : countText(impact.captionsAdded, 'caption line added', 'caption lines added')); effects.add('captions'); }
     if (impact.transitionsAdded > 0) parts.push(french ? countText(impact.transitionsAdded, 'transition ajoutée', 'transitions ajoutées') : countText(impact.transitionsAdded, 'transition added', 'transitions added'));
     if (impact.overlaysAdded > 0) { parts.push(french ? countText(impact.overlaysAdded, 'graphisme ajouté', 'graphismes ajoutés') : countText(impact.overlaysAdded, 'graphic added', 'graphics added')); effects.add('motion'); }
@@ -317,13 +317,14 @@ export function ledgerEntry({ op, message = null, reasons = [], description = nu
 /** Add a measured timeline delta to the command's completion sentence. */
 export function measuredCompletionMessage(message, before, after, language = 'en') {
     const measured = impactText(editImpact(before, after), language);
-    const base = String(message || '').trim();
+    // Completion text is evidence-led. The model's prose may describe an
+    // intention or a successful command, which is not proof that the timeline
+    // now contains the requested result.
     if (!measured) return String(language).toLowerCase().startsWith('fr')
         ? 'Aucun changement mesurable n’a été appliqué à la timeline.'
         : 'No measurable change was applied to the timeline.';
-    if (base && base.toLowerCase().includes(measured.toLowerCase())) return base;
     const prefix = String(language).toLowerCase().startsWith('fr') ? 'Résultat mesuré :' : 'Measured result:';
-    return `${base ? `${base} ` : ''}${prefix} ${measured}`;
+    return `${prefix} ${measured}`;
 }
 
 /** "What did you do?" — the whole ledger, in order, with why and impact. */

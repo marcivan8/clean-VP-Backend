@@ -26,6 +26,7 @@ import RokaWorkJournal from './RokaWorkJournal.jsx';
 import { getProject, listProjects, updateProject } from '../../lib/projectsApi.js';
 import { splitTimecodeText } from './timecodeLinks.js';
 import { EventBus, EVENT_TYPES } from '../../agent/EventBus.js';
+import { normalizeAssistantLogDetails, userFacingAssistantText } from './assistantLogDetails.js';
 
 const RokaPlanApprovalCard = ({ approval, onAnswer }) => {
     const { t } = useTranslation('editor');
@@ -105,8 +106,10 @@ const UserMessageItem = ({ log }) => {
     );
 };
 
-const AssistantLogItem = ({ log }) => {
-    const timecodeParts = splitTimecodeText(log.message);
+const AssistantLogItem = ({ log, onClarificationAnswer, onClarificationCancel }) => {
+    const { t } = useTranslation('editor');
+    const questions = Array.isArray(log.data?.questions) ? log.data.questions : [];
+    const clarificationActive = log.data?.clarificationActive === true;
     return (
         <div className="roka-chat-message animate-in fade-in slide-in-from-bottom-2 duration-300">
             <div className="roka-chat-message__head">
@@ -114,7 +117,7 @@ const AssistantLogItem = ({ log }) => {
                 <span>ROKA</span>
             </div>
             <p className="whitespace-pre-wrap">
-                {timecodeParts.map((part, index) => {
+                {splitTimecodeText(userFacingAssistantText(log.message)).map((part, index) => {
                     if (part.type !== 'timecode') return <React.Fragment key={index}>{part.value}</React.Fragment>;
                     const duration = Number(useTimelineStore.getState().duration) || 0;
                     if (duration > 0 && part.seconds > duration) return <React.Fragment key={index}>{part.value}</React.Fragment>;
@@ -132,6 +135,46 @@ const AssistantLogItem = ({ log }) => {
                     >{part.value}</button>;
                 })}
             </p>
+            {clarificationActive && <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label={t('assistant.clarificationActions')}>
+                {questions.map((question, questionIndex) => <div key={`question-${questionIndex}`} className="w-full flex items-center gap-2 text-[11px]" style={{ color: 'var(--fg-2)' }}>
+                    <span>{question?.question}</span>
+                    {question?.previewRange?.end > question?.previewRange?.start && <button
+                        type="button"
+                        className="rounded-full px-2.5 py-1 shrink-0"
+                        style={{ background: 'color-mix(in oklch, var(--accent) 12%, transparent)', border: '1px solid color-mix(in oklch, var(--accent) 30%, transparent)', color: 'var(--accent)' }}
+                        onClick={() => {
+                            const store = useTimelineStore.getState();
+                            store.setIsPlaying(false);
+                            store.seek(question.previewRange.start);
+                            store.setIsPlaying(true);
+                            window.setTimeout(() => useTimelineStore.getState().setIsPlaying(false), Math.min(5000, Math.max(1000, (question.previewRange.end - question.previewRange.start) * 1000)));
+                        }}
+                    >{t('assistant.playSample', 'Play sample')}</button>}
+                </div>)}
+                {questions.flatMap((question, questionIndex) => {
+                    const options = Array.isArray(question?.options) ? question.options : [];
+                    return options.map((option, optionIndex) => {
+                        const label = typeof option === 'string' ? option : String(option?.label ?? option?.text ?? option?.value ?? '');
+                        const value = typeof option === 'string' ? option : (option?.value ?? option?.text ?? option?.label ?? '');
+                        if (!label) return null;
+                        return <button
+                            key={`${questionIndex}-${optionIndex}`}
+                            type="button"
+                            className="rounded-full px-2.5 py-1 text-[11px] transition-colors"
+                            style={{ background: 'color-mix(in oklch, var(--accent) 12%, transparent)', border: '1px solid color-mix(in oklch, var(--accent) 30%, transparent)', color: 'var(--accent)' }}
+                            onClick={() => onClarificationAnswer?.(log, question, value, label)}
+                        >{label}</button>;
+                    });
+                })}
+                {questions.some(question => question?.allowTextReply || !Array.isArray(question?.options) || question.options.length === 0)
+                    && <span className="text-[10px]" style={{ color: 'var(--fg-3)' }}>{t('assistant.clarificationReplyHint')}</span>}
+                <button
+                    type="button"
+                    className="rounded-full px-2.5 py-1 text-[11px] transition-colors"
+                    style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--fg-2)' }}
+                    onClick={() => onClarificationCancel?.(log)}
+                >{t('assistant.cancel')}</button>
+            </div>}
         </div>
     );
 };
@@ -143,6 +186,9 @@ const TaskCompletionCard = ({ log }) => {
     const stepsApplied   = log.data?.stepsApplied   ?? 0;
     const preTaskHistoryLen = log.data?.preTaskHistoryLen ?? 0;
     const editDescription   = log.data?.editDescription;
+    const { actionSteps, reportSteps } = normalizeAssistantLogDetails(log.data?.details);
+    const qualitySteps = reportSteps.map(step => step?.details?.quality).filter(item => item?.checked);
+    const hasCheckedQuality = qualitySteps.length > 0;
 
     if (dismissed) return null;
 
@@ -173,7 +219,7 @@ const TaskCompletionCard = ({ log }) => {
             </div>
             <div className="roka-action-card__body">
                 <p className="roka-action-card__title">
-                    {log.message}
+                    {userFacingAssistantText(log.message)}
                 </p>
                 {editDescription && (
                     <p className="roka-action-card__description">
@@ -182,16 +228,13 @@ const TaskCompletionCard = ({ log }) => {
                 )}
 
                 {/* Details list (compound ops etc) */}
-                {log.data?.details?.report?.steps?.some(step => step.details?.quality?.checked) && (() => {
-                    const qualitySteps = log.data.details.report.steps
-                        .map(step => step.details?.quality)
-                        .filter(item => item?.checked);
+                {hasCheckedQuality && (() => {
                     const quality = qualitySteps[qualitySteps.length - 1];
                     if (!quality) return null;
                     const repairs = quality.repairs?.length || 0;
                     const issues = quality.issues?.length || 0;
                     const captions = quality.captions;
-                    const finish = log.data.details.report.steps.find(step => step.key === 'finish')?.details;
+                    const finish = reportSteps.find(step => step?.key === 'finish')?.details;
                     const capabilities = finish?.capabilities;
                     const sceneQuality = finish?.visualQuality;
                     const storyboard = finish?.quality?.storyboard;
@@ -226,15 +269,15 @@ const TaskCompletionCard = ({ log }) => {
                         </div>
                     );
                 })()}
-                {log.data?.details?.some(step => step?.action || step?.result?.message || step?.error) && (
+                {actionSteps.some(step => step?.action || step?.result?.message || step?.error) && (
                     <ul className="mb-3 space-y-1">
-                        {log.data.details.filter(step => step?.action || step?.result?.message || step?.error).map((step, i) => (
+                        {actionSteps.filter(step => step?.action || step?.result?.message || step?.error).map((step, i) => (
                             <li key={i} className="flex items-start gap-2"
                                 style={{ fontFamily: 'var(--f-mono)', fontSize: 11, color: 'var(--fg-2)' }}>
-                                <span style={{ color: step.status === 'success' ? '#34d399' : '#f87171' }}>
-                                    {step.status === 'success' ? '✓' : '✗'}
+                                <span style={{ color: step.status === 'success' ? '#34d399' : '#fbbf24' }}>
+                                    {step.status === 'success' ? '✓' : '•'}
                                 </span>
-                                <span>{step.action}{step.result?.message ? ` — ${step.result.message}` : ''}</span>
+                                <span>{userFacingAssistantText(step.action)}{step.result?.message ? ` — ${userFacingAssistantText(step.result.message)}` : ''}</span>
                             </li>
                         ))}
                     </ul>
@@ -271,9 +314,9 @@ const CommandSuggestionsCard = ({ log, onChoose, onDismiss }) => {
                     <X size={15} />
                 </button>
             </header>
-            <p className="roka-command-suggestions__intro">{log.message}</p>
+            <p className="roka-command-suggestions__intro">{userFacingAssistantText(log.message)}</p>
             <div className="roka-command-suggestions__list">
-                {items.map((item, index) => {
+                {items.slice(0, 3).map((item, index) => {
                     const command = typeof item === 'string' ? item : item.command || item.label;
                     const label = typeof item === 'string' ? item : item.label || command;
                     const detail = typeof item === 'string' ? '' : item.detail;
@@ -490,10 +533,10 @@ const DesignResultCard = ({ log }) => {
     );
 };
 
-const LogItem = ({ log, onChooseSuggestion, onDismissSuggestion }) => {
+const LogItem = ({ log, onChooseSuggestion, onDismissSuggestion, onClarificationAnswer, onClarificationCancel }) => {
     const { t } = useTranslation('editor');
     if (log.type === 'design_result')   return <DesignResultCard log={log} />;
-    if (log.type === 'assistant')       return <AssistantLogItem log={log} />;
+    if (log.type === 'assistant')       return <AssistantLogItem log={log} onClarificationAnswer={onClarificationAnswer} onClarificationCancel={onClarificationCancel} />;
     if (log.type === 'command_suggestions') return <CommandSuggestionsCard log={log} onChoose={onChooseSuggestion} onDismiss={onDismissSuggestion} />;
     if (log.type === 'task_complete')   return <TaskCompletionCard log={log} />;
     if (log.type === 'caption_styles')  return <CaptionStylesCard log={log} />;
@@ -504,6 +547,7 @@ const LogItem = ({ log, onChooseSuggestion, onDismissSuggestion }) => {
     const isSuccess = log.type === 'success';
     const isWarning = log.type === 'warning';
     const isAgent   = log.id?.startsWith('agent-');
+    const actionSteps = normalizeAssistantLogDetails(log.data?.details).actionSteps;
 
     return (
         <div className="flex gap-2.5 animate-in fade-in slide-in-from-bottom-2 duration-300 mb-1">
@@ -521,7 +565,7 @@ const LogItem = ({ log, onChooseSuggestion, onDismissSuggestion }) => {
                     {isAgent && log.data?.thought && <span style={{ fontSize: 10, color: '#a78bfa', fontWeight: 700 }}>{t('assistant.aiPlan')}</span>}
                 </div>
                 <p style={{ fontFamily: 'var(--f-sans)', fontSize: 12, color: 'var(--fg-2)', lineHeight: 1.55, whiteSpace: 'pre-wrap', margin: 0 }}>
-                    {log.message}
+                    {userFacingAssistantText(log.message)}
                 </p>
 
                 {/* Rich Agent Data */}
@@ -532,17 +576,17 @@ const LogItem = ({ log, onChooseSuggestion, onDismissSuggestion }) => {
                                 "{log.data.thought}"
                             </div>
                         )}
-                        {Array.isArray(log.data.details) && log.data.details.some(active => active?.action || active?.result?.message || active?.error) && (
+                        {actionSteps.some(active => active?.action || active?.result?.message || active?.error) && (
                             <ul className="space-y-1">
-                                {log.data.details.filter(active => active?.action || active?.result?.message || active?.error).map((active, i) => (
+                                {actionSteps.filter(active => active?.action || active?.result?.message || active?.error).map((active, i) => (
                                     <li key={i} className="flex items-start gap-2" style={{ fontSize: 11 }}>
-                                        <span style={{ color: active.status === 'success' ? '#34d399' : '#f87171' }}>
-                                            {active.status === 'success' ? '✓' : '✗'}
+                                        <span style={{ color: active.status === 'success' ? '#34d399' : '#fbbf24' }}>
+                                            {active.status === 'success' ? '✓' : '•'}
                                         </span>
                                         <span style={{ color: 'var(--fg-2)' }}>
-                                            <span style={{ fontWeight: 600, color: 'var(--fg)' }}>{active.action}</span>
-                                            {active.result?.message && <span style={{ opacity: 0.7 }}> — {active.result.message}</span>}
-                                            {active.error && <span style={{ color: '#f87171' }}> — {active.error}</span>}
+                                            <span style={{ fontWeight: 600, color: 'var(--fg)' }}>{userFacingAssistantText(active.action)}</span>
+                                            {active.result?.message && <span style={{ opacity: 0.7 }}> — {userFacingAssistantText(active.result.message)}</span>}
+                                            {active.error && <span style={{ color: '#fbbf24' }}> — {userFacingAssistantText(active.error)}</span>}
                                         </span>
                                     </li>
                                 ))}
@@ -552,7 +596,7 @@ const LogItem = ({ log, onChooseSuggestion, onDismissSuggestion }) => {
                             <div className="mt-2 rounded-md p-2" style={{ background: 'rgba(251,146,60,0.1)', color: '#fb923c', fontSize: 11 }}>
                                 <strong>⚠ Issues:</strong>
                                 <ul className="list-disc list-inside mt-1" style={{ opacity: 0.85 }}>
-                                    {log.data.issues.map((issue, idx) => <li key={idx}>{issue}</li>)}
+                                    {log.data.issues.map((issue, idx) => <li key={idx}>{userFacingAssistantText(issue)}</li>)}
                                 </ul>
                             </div>
                         )}
@@ -996,12 +1040,11 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
     // suggestion cards stay out of the visible stream.
     const visibleFeedItems = useMemo(() => logs.filter(item => item.type !== 'step'), [logs]);
 
-    // Auto-scroll to the latest ROKA message or kept action card.
+    // Keep the newest result visible after each completed message or action.
     useEffect(() => {
         const el = scrollRef.current;
         if (!el) return;
         el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    // Scroll on the feed itself so a fresh analysis is not left below the viewport.
     }, [visibleFeedItems, editStepsRevision]);
 
     const proxying = assets.filter(a => a.isProxying);
@@ -1224,6 +1267,30 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
         return '';
     };
 
+    const answerClarification = (log, question, value, label = value) => {
+        if (workflowController.getState() !== 'clarifying') return;
+        const answer = question?.parameter ? { [question.parameter]: value } : { answer: value };
+        useAIStore.getState().resolveClarification?.(log?.id);
+        addLog({
+            id: 'user-' + Date.now(),
+            timestamp: new Date().toLocaleTimeString(),
+            type: 'info',
+            message: `You: ${label}`,
+        });
+        workflowController.submitClarification(answer);
+    };
+
+    const cancelClarification = (log) => {
+        if (!workflowController.cancelClarification()) return;
+        useAIStore.getState().resolveClarification?.(log?.id);
+        addLog({
+            id: 'clarification-cancelled-' + Date.now(),
+            timestamp: new Date().toLocaleTimeString(),
+            type: 'info',
+            message: t('assistant.operationCancelled'),
+        });
+    };
+
     const processCommand = async (commandOverride = null, { logUserMessage = true } = {}) => {
         const input = inputRef.current;
         if (!input) return;
@@ -1266,13 +1333,32 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
             });
         }
 
-        // If the agent is waiting for clarification, answer it directly.
-        // This prevents the "please clarify → please clarify" loop where each
-        // follow-up was starting a new job instead of resolving the pending one.
-        const wfState = workflowController.getState();
-        if (wfState === 'clarifying' && !isNewTaskWhileClarifying(command)) {
-            workflowController.submitClarification({ answer: command });
+        // Keep the composer live during a long edit. New requests are queued
+        // behind the current run instead of being dropped or interrupting it.
+        if (useAIStore.getState().isAnalyzing) {
+            useAIStore.getState().enqueuePrompt(command);
+            addLog({
+                id: 'queued-' + now,
+                type: 'assistant',
+                message: t('assistant.requestQueued'),
+                timestamp: new Date().toLocaleTimeString(),
+            });
             return;
+        }
+
+        // Continue a pending question only when the message looks like an
+        // answer. Everything else retires that question and goes through the
+        // normal parser as a fresh request, including conversational phrasing
+        // such as "I want a short" or "Can you make captions?".
+        const wfState = workflowController.getState();
+        if (wfState === 'clarifying') {
+            if (!isNewTaskWhileClarifying(command)) {
+                useAIStore.getState().resolveClarification?.();
+                workflowController.submitClarification({ answer: command });
+                return;
+            }
+            useAIStore.getState().resolveClarification?.();
+            workflowController.cancelClarification();
         }
 
         setIsAnalyzing(true);
@@ -1450,7 +1536,14 @@ const ReasoningPanel = ({ className, onImportMedia }) => {
                     </div>
                 )}
 
-                {visibleFeedItems.map(item => <LogItem key={item.id} log={item} onChooseSuggestion={handleChooseCommandSuggestion} onDismissSuggestion={handleDismissCommandSuggestion} />)}
+                {visibleFeedItems.map(item => <LogItem
+                    key={item.id}
+                    log={item}
+                    onChooseSuggestion={handleChooseCommandSuggestion}
+                    onDismissSuggestion={handleDismissCommandSuggestion}
+                    onClarificationAnswer={answerClarification}
+                    onClarificationCancel={cancelClarification}
+                />)}
 
                 {planApprovals.map(approval => <RokaPlanApprovalCard key={approval.jobId} approval={approval} onAnswer={(granted, selected) => answerPlanApproval(approval, granted, selected)} />)}
 

@@ -181,7 +181,7 @@ export function assignPlatforms(count, named = []) {
  * show; never blocks anything.
  * @param {{start:number, end:number, hookEvent?:string|null, text?:string}} short
  * @param {object} profile
- * @param {{hasCaptions?: boolean}} facts
+ * @param {{hasCaptions?: boolean, finishedWithCaptions?: boolean}} facts
  */
 export function profileNotes(short, profile, facts = {}) {
     if (!short || !profile) return [];
@@ -197,7 +197,12 @@ export function profileNotes(short, profile, facts = {}) {
     else notes.push({ level: 'ok', code: 'length', text: `${Math.round(len)} s suits ${profile.label} (${sf.min} to ${sf.max} s).` });
     if (short.hookEvent) notes.push({ level: 'ok', code: 'hook', text: 'Opens on a key moment.' });
     else notes.push({ level: 'info', code: 'hook', text: `No strong moment in the first ${profile.hookSeconds} s: a text hook on screen will help.` });
-    if (facts.hasCaptions === false) notes.push({ level: 'warn', code: 'captions', text: 'No captions yet: most people watch with the sound off.' });
+    // Finished shorts carry their own caption track in the finished timeline,
+    // not in the main edit. A main-project `hasCaptions: false` must not make
+    // the panel warn after Pro Finish has already added and verified captions.
+    if (facts.finishedWithCaptions !== true && facts.hasCaptions === false) {
+        notes.push({ level: 'warn', code: 'captions', text: 'No captions yet: most people watch with the sound off.' });
+    }
     return notes;
 }
 

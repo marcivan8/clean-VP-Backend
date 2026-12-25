@@ -21,6 +21,9 @@ const ACTION_LABELS = {
     cut_segment: 'Cut the selected time range',
     split_clip: 'Split the selected clip',
     trim_clip: 'Trim the selected clip',
+    trim_clip_start: 'Trim the start of the selected clip',
+    trim_clip_end: 'Trim the end of the selected clip',
+    long_form_edit: 'Edit the full video',
     add_text_overlay: 'Add text to the video',
     extract_short: 'Create a short video',
     create_video_from_assets: 'Build a video from selected media',
@@ -47,6 +50,9 @@ const ACTION_LABELS_FR = {
     cut_at_playhead: 'Couper la vidéo à la tête de lecture',
     cut_at_timestamp: 'Couper à l’heure sélectionnée',
     trim_clip: 'Rogner le clip sélectionné',
+    trim_clip_start: 'Rogner le début du clip sélectionné',
+    trim_clip_end: 'Rogner la fin du clip sélectionné',
+    long_form_edit: 'Monter la vidéo entière',
     remove_clip: 'Supprimer le clip sélectionné',
     export_video: 'Exporter la vidéo',
 };
@@ -127,7 +133,12 @@ export function presentPlanSteps(steps = [], language = 'en', operation = null) 
         const label = labels[group.action] || (language === 'fr' ? humanize(group.action) : humanize(group.action));
         const ids = group.steps.map(({ step, index: sourceIndex }) => String(step?.step_id || step?.stepId || `step_${sourceIndex + 1}`));
         const reasons = [...new Set(group.steps.map(({ step }) => String(step?.reason || '').trim()).filter(Boolean))];
-        const explanation = reasons.find(reason => reason.toLowerCase() !== label.toLowerCase()) || '';
+        // Planner reasons may be English prose. Keep them out of French UI
+        // unless they are represented by a translated action label.
+        const explanation = language === 'fr' ? '' : (reasons.find(reason =>
+            reason.toLowerCase() !== label.toLowerCase()
+            && !/(?:\b(?:api|provider|endpoint|command|engine|gpt|openai)\b|apply_lut|asset[-_ ]?id|^[a-z0-9_]+$)/i.test(reason)
+        ) || '');
         return {
             id: `action_${group.action}_${index + 1}`,
             sourceStepIds: ids,

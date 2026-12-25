@@ -6,7 +6,7 @@ import { aiWaitReason } from '../client/src/utils/uploadStatus.js';
 // plan first: only removal edits, only on mobile
 for (const op of ['silence_removal', 'remove_filler_words', 'remove_repetition', 'semantic_cut', 'compound_clean_dynamic']) {
     assert.equal(shouldPlanFirst(op, true), true, op);
-    assert.equal(shouldPlanFirst(op, false), false, op + ' desktop unchanged');
+    assert.equal(shouldPlanFirst(op, false), true, op + ' removal edits plan first on every surface');
 }
 for (const op of ['auto_captions', 'color_grade', 'music', 'chat', 'dynamic_rhythm', undefined, null]) {
     assert.equal(shouldPlanFirst(op, true), false, String(op));

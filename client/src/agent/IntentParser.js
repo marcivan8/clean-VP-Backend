@@ -11,7 +11,7 @@
  */
 
 import { authFetch } from '../utils/authFetch.js';
-import { uiLanguage, isFrenchUi } from '../utils/uiLanguage.js';
+import { uiLanguage, isFrenchUi, responseLanguageForMessage } from '../utils/uiLanguage.js';
 import { ContextGenerator } from './ContextGenerator.js';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { zoomStyleFromText } from './EditingStyles.js';
@@ -27,6 +27,7 @@ import { extractCaptionTargetLanguage } from './captionTargetLanguage.js';
 import { getReferenceStyleProfile } from './referenceStyleService.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { isNewTaskWhileClarifying } from './clarificationRouting.js';
+import { mapSourceRangesToTimeline } from './interviewTimelineRanges.js';
 
 /**
  * R91: zoom preset named in the request, or nothing, so the planner falls back
@@ -58,6 +59,15 @@ function parseCaptionTrackFormat(prompt) {
     else if (/\b(?:bottom|lower|bas|dessous)\b/i.test(text)) result.position = 'bottom';
     else if (/\b(?:center|centre|middle|milieu)\b/i.test(text)) result.position = 'center';
     return Object.keys(result).length ? result : null;
+}
+
+/** Preserve an explicit silence-duration threshold from the user's wording. */
+function parseSilenceMinDuration(prompt) {
+    const text = String(prompt || '').toLowerCase();
+    const match = text.match(/(?:more\s+than|longer\s+than|over|at\s+least|greater\s+than|de\s+plus\s+de|sup[eé]rieur(?:e)?\s+[àa]|au\s+moins)\s*(\d+(?:[.,]\d+)?)\s*(seconds?|secs?|s\b|secondes?|secondes?)/i);
+    if (!match) return null;
+    const seconds = Number(match[1].replace(',', '.'));
+    return Number.isFinite(seconds) && seconds > 0 && seconds <= 3600 ? seconds : null;
 }
 
 export { INTENT_TYPES, OPERATIONS };
@@ -452,25 +462,58 @@ const CAMERA_EDIT_OPERATIONS = new Set([
 // It is never sent from the client — only { prompt, context, conversationHistory } are posted.
 
 export class IntentParser {
-    static _buildCommandSuggestions() {
-        const isFrench = isFrenchUi();
+    static _buildCommandSuggestions(prompt = '') {
+        const isFrench = responseLanguageForMessage(prompt) === 'fr' || (!prompt && isFrenchUi());
+        return {
+            // No edit is started for an unclear request. The answer buttons are
+            // real commands; choosing one re-parses it as a new task.
+            needs_clarification: true,
+            reason: isFrench ? 'Que souhaitez-vous modifier dans cette vidéo ?' : 'What would you like to change in this video?',
+            originalPrompt: String(prompt || ''),
+            questions: [{
+                parameter: 'answer',
+                question: isFrench ? 'Choisissez une action :' : 'Choose an action:',
+                type: 'option',
+                options: isFrench ? [
+                    { label: 'Dynamiser le montage', value: 'rendre le montage plus dynamique' },
+                    { label: 'Nettoyer les silences', value: 'supprimer les silences' },
+                    { label: 'Ajouter des sous-titres', value: 'ajouter des sous-titres' },
+                    { label: 'Passer au format vertical', value: 'passer le montage au format vertical 9:16' },
+                ] : [
+                    { label: 'Make it more dynamic', value: 'make it more dynamic' },
+                    { label: 'Remove silences', value: 'remove silences' },
+                    { label: 'Add captions', value: 'add captions' },
+                    { label: 'Make it vertical', value: 'make the edit vertical 9:16' },
+                ],
+            }],
+        };
+    }
+
+    /** Unsupported capabilities get one valid fallback, never a generic menu. */
+    static _buildUnavailableResponse(apiResult, prompt = '') {
+        const explanation = String(apiResult?.reason || apiResult?.message || apiResult?.error || '');
+        if (!/\b(?:unsupported|not supported|unavailable|not available|cannot do|can't do|impossible|pas disponible|non pris en charge|impossible)\b/i.test(explanation)) return null;
+        const candidate = apiResult?.nearestSupportedAction || apiResult?.nearestOption
+            || (Array.isArray(apiResult?.commandSuggestions) ? apiResult.commandSuggestions[0] : null)
+            || (Array.isArray(apiResult?.suggestions) ? apiResult.suggestions[0] : null);
+        const command = typeof candidate === 'string'
+            ? candidate.trim()
+            : String(candidate?.command || candidate?.prompt || candidate?.value || '').trim();
+        if (!command) return null;
+        const label = typeof candidate === 'object' && candidate
+            ? String(candidate.label || candidate.title || command).trim()
+            : command;
+        const french = responseLanguageForMessage(prompt) === 'fr';
         return {
             intent: INTENT_TYPES.CHAT,
             operation: OPERATIONS.CHAT,
-            targets: [],
-            constraints: {},
             confidence: 'HIGH',
             missingParameters: [],
             needs_clarification: false,
-            message: isFrench ? 'Je peux vous aider pour ce montage. Que souhaitez-vous faire ?' : 'I can help with this edit. Choose what you want me to do:',
-            commandSuggestions: [
-                { label: isFrench ? 'Dynamiser le montage' : 'Make it more dynamic', command: 'make it more dynamic', detail: isFrench ? 'Ajouter un rythme et des mouvements adaptés.' : 'Add a considered rhythm and motion.' },
-                { label: isFrench ? 'Nettoyer cette séquence' : 'Clean this clip', command: 'clean this clip', detail: isFrench ? 'Supprimer les silences et les mots de remplissage.' : 'Remove silences and filler words.' },
-                { label: isFrench ? 'Ajouter des sous-titres' : 'Add captions', command: 'add captions', detail: isFrench ? 'Générer des sous-titres à partir de la transcription.' : 'Generate captions from the transcript.' },
-                { label: isFrench ? 'Passer au format vertical' : 'Make it vertical', command: 'make it vertical', detail: isFrench ? 'Recadrer le montage au format 9:16.' : 'Reframe the edit for 9:16.' },
-                { label: isFrench ? 'Raccourcir à 60 secondes' : 'Trim to 60 seconds', command: 'trim to 60 seconds', detail: isFrench ? 'Raccourcir la séquence à une minute.' : 'Shorten the edit to one minute.' },
-                { label: isFrench ? 'Exporter la vidéo' : 'Export the video', command: 'export the video', detail: isFrench ? 'Rendre le montage actuel.' : 'Render the current edit.' },
-            ],
+            message: french
+                ? 'Cette action n’est pas disponible ici. Voici l’option prise en charge la plus proche :'
+                : 'That action is not available here. Here is the closest supported option:',
+            commandSuggestions: [{ label, command }],
         };
     }
 
@@ -543,12 +586,15 @@ export class IntentParser {
         // particular, "cut all silences but keep the pauses" must not fall
         // through to the silence remover just because its first clause wins.
         if (/(?:remove|cut|delete|trim|supprime|coupe|retire|enl[eè]ve).{0,35}\b(?:silences?|dead air|pauses?)\b.{0,50}\b(?:but|while|except|keep|preserve|mais|garde|conserve)\b.{0,35}\b(?:silences?|dead air|pauses?)\b/i.test(prompt)) {
+            const french = responseLanguageForMessage(prompt) === 'fr';
             return {
                 needs_clarification: true,
                 confidence: 'LOW',
-                reason: 'The request both removes and keeps pauses, so I need one detail before editing.',
+                reason: french
+                    ? 'La demande parle à la fois de supprimer et de garder des pauses. J’ai besoin d’une précision avant le montage.'
+                    : 'The request both removes and keeps pauses, so I need one detail before editing.',
                 questions: [{
-                    question: 'Which pauses should I remove: only long silent gaps, or every pause?',
+                    question: french ? 'Quelles pauses faut-il supprimer : seulement les longs silences ou toutes les pauses ?' : 'Which pauses should I remove: only long silent gaps, or every pause?',
                     parameter: 'pause_policy',
                     type: 'option',
                     options: [
@@ -559,11 +605,11 @@ export class IntentParser {
                 originalPrompt: prompt,
             };
         }
-        const identityText = prompt.toLowerCase();
+        const identityText = prompt.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
         const confirmedRoleName = role => {
-            const label = role === 'interviewer' ? 'interviewer|host' : 'guest';
-            const match = identityText.match(new RegExp(`\\b(?:${label})\\s*(?:is|=|:|named)\\s*([^,;\\n]+)`, 'i'));
-            return match?.[1]?.trim().split(/\s+and\s+(?=(?:the\s+)?(?:guest|interviewer|host)\b)/i)[0].trim() || null;
+            const label = role === 'interviewer' ? 'interviewer|host|intervieweur|intervieweuse' : 'guest|invitee?';
+            const match = identityText.match(new RegExp(`\\b(?:${label})\\s*(?:is|est|=|:|named|s appelle)\\s*([^,;\\n]+)`, 'i'));
+            return match?.[1]?.trim().split(/\s+(?:and|et)\s+(?=(?:(?:the|le)\s+|l[’']\s*)?(?:guest|interviewer|host|invite|intervieweur|intervieweuse)\b)/i)[0].trim() || null;
         };
         const confirmedInterviewer = confirmedRoleName('interviewer');
         const confirmedGuest = confirmedRoleName('guest');
@@ -573,6 +619,46 @@ export class IntentParser {
                 constraints: { identities: { interviewer: confirmedInterviewer, guest: confirmedGuest } },
                 confidence: 'HIGH', missingParameters: [], originalPrompt: prompt,
             }, prompt);
+        }
+        if (/\b(?:affiche|montre|indique|ecris|ajoute)\s+(?:le\s+)?nom\s+de\s+chaque\s+personne\b/.test(identityText)
+            || /\b(?:name|label)\s+each\s+(?:interview\s+)?speaker\b/.test(identityText)) {
+            const speakerMap = useTimelineStore.getState().speakerMap || {};
+            const entryFor = role => Object.entries(speakerMap).find(([, info]) => String(info?.role || '').toLowerCase() === role);
+            const sampleFor = entry => {
+                const info = entry?.[1];
+                const byAsset = info?.wordsByAsset || {};
+                for (const [assetId, assetWords] of Object.entries(byAsset)) {
+                    const words = [...assetWords].sort((a, b) => Number(a.start) - Number(b.start)).slice(0, 12);
+                    if (!words.length) continue;
+                    const text = words.map(word => word.word || word.text || '').filter(Boolean).join(' ').trim();
+                    const start = Math.max(0, Number(words[0].start) || 0);
+                    const end = Math.max(start + 0.5, Number(words.at(-1).end) || start + 3);
+                    const placements = useTimelineStore.getState().tracks.filter(track => track.type === 'video')
+                        .flatMap(track => track.clips || []);
+                    const timelineSample = mapSourceRangesToTimeline([{ start, end }], placements, assetId)[0];
+                    return { text, previewRange: timelineSample ? { start: timelineSample.start, end: timelineSample.end } : null };
+                }
+                const words = Object.values(byAsset).flat().sort((a, b) => Number(a.start) - Number(b.start));
+                return { text: words.slice(0, 12).map(word => word.word || word.text || '').filter(Boolean).join(' ').trim(), previewRange: null };
+            };
+            const interviewer = entryFor('interviewer');
+            const guest = entryFor('guest');
+            if (!interviewer || !guest) {
+                return { needs_clarification: true, confidence: 'LOW', originalPrompt: prompt,
+                    reason: 'Je dois d’abord identifier les deux voix. Lance « Découpe par locuteur », puis indique les noms.',
+                    questions: [{ parameter: 'speaker_identification', question: 'Les voix ne sont pas encore identifiées. Voulez-vous les séparer maintenant ?', type: 'option', options: [
+                        { label: 'Identifier les deux voix', value: 'découpe par locuteur' },
+                        { label: 'Annuler', value: 'annule' },
+                    ] }] };
+            }
+            const interviewerSample = sampleFor(interviewer);
+            const guestSample = sampleFor(guest);
+            return { needs_clarification: true, confidence: 'LOW', originalPrompt: prompt,
+                reason: 'Je ne vais pas inventer les noms. Indique les deux noms confirmés dans la transcription.',
+                questions: [
+                    { parameter: 'interviewer_name', question: `Qui est-ce — intervieweur ? Extrait : « ${interviewerSample.text || 'transcription indisponible'} »`, type: 'text', previewRange: interviewerSample.previewRange },
+                    { parameter: 'guest_name', question: `Qui est-ce — invité ? Extrait : « ${guestSample.text || 'transcription indisponible'} »`, type: 'text', previewRange: guestSample.previewRange },
+                ] };
         }
         // An explicitly stated time range is a concrete timeline cut, including
         // French "coupe de 0:10 à 0:20". Route it before generic chat/API
@@ -755,6 +841,33 @@ export class IntentParser {
         const applyTargets = this.tryApplyTargetRanges(prompt);
         if (applyTargets) return this.validateAndNormalize(applyTargets, prompt);
 
+        // Two-person interview layouts must win over the generic split-screen
+        // command. The generic preset is speaker-over-b-roll; this operation
+        // uses the detected interviewer and guest crops from one camera.
+        const interviewText = prompt.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        const selectedInterviewRange = ContextGenerator.getTimelineContext()?.selectedTimelineRange;
+        if (/\b(?:mets|place|garde|affiche)[-\s]+les\s+(?:deux\s+)?(?:en\s+)?ecran\s+partage\b/.test(interviewText)
+            || /\b(?:split the two interview speakers|show both interview speakers split screen)\b/.test(interviewText)) {
+            return this.validateAndNormalize({ intent: 'edit', operation: 'interview_layout', constraints: { layout: 'split' }, confidence: 'HIGH', missingParameters: [] }, prompt);
+        }
+        if (/\b(?:mets|place|garde|affiche)\s+l.?intervieweur\s+dans\s+(?:une\s+)?(?:petite\s+fenetre|un\s+petit\s+cadre|un\s+coin)\b/.test(interviewText)) {
+            return this.validateAndNormalize({ intent: 'edit', operation: 'interview_layout', constraints: { layout: 'pip', mainSpeaker: 'guest', smallSpeaker: 'interviewer' }, confidence: 'HIGH', missingParameters: [] }, prompt);
+        }
+        if (/\b(?:mets|affiche)\s+l.?invite\s+en\s+plein\s+ecran\b/.test(interviewText)) {
+            if (selectedInterviewRange?.end > selectedInterviewRange?.start) {
+                return this.validateAndNormalize({ intent: 'edit', operation: 'interview_layout', constraints: { layout: 'fullscreen', speaker: 'guest', scope: 'range', range: { start: selectedInterviewRange.start, end: selectedInterviewRange.end } }, confidence: 'HIGH', missingParameters: [] }, prompt);
+            }
+            if (/\b(?:toute\s+la\s+video|sur\s+toute\s+la\s+video)\b/.test(interviewText)) {
+                return this.validateAndNormalize({ intent: 'edit', operation: 'interview_layout', constraints: { layout: 'fullscreen', speaker: 'guest', scope: 'whole' }, confidence: 'HIGH', missingParameters: [] }, prompt);
+            }
+            return { needs_clarification: true, confidence: 'LOW', originalPrompt: prompt,
+                reason: 'Avant de recadrer l’invité, choisissez la portée.',
+                questions: [{ parameter: 'scope', question: 'Sur quel passage ?', type: 'option', options: [
+                    { label: 'Toute la vidéo', value: 'mets l’invité en plein écran sur toute la vidéo' },
+                    { label: 'Annuler', value: 'annule' },
+                ] }] };
+        }
+
         // A filename lookup is a read-only Media Bin search, not an edit or a
         // frame scan. Resolve explicit name/filename requests locally so they
         // remain reliable even if the intent provider is unavailable.
@@ -777,7 +890,10 @@ export class IntentParser {
 
         // Even if compound splitting yielded _deferToAI (e.g. subordinate clauses),
         // check whether the prompt as a whole matches an explicit registered command.
-        const reg = this.tryRegistry(prompt);
+        // A sentence with a clause nothing understood must not run as just its
+        // recognised part: skip the whole-sentence shortcuts and let the model
+        // (or, offline, a clarification) handle the complete request.
+        const reg = compound?._fallbackClarification ? null : this.tryRegistry(prompt);
         if (reg) {
             if (reg.needs_clarification) return reg;
             console.log('[IntentParser] Registry match:', reg.operation, `(confidence: ${reg._confidence})`);
@@ -797,8 +913,10 @@ export class IntentParser {
             const apiResult = await this.parseViaAPI(prompt, structuredContext, signal);
             if (apiResult) {
                 const apiClarification = String(apiResult.reason || apiResult.message || '');
+                const unavailable = apiResult.needs_clarification ? this._buildUnavailableResponse(apiResult, prompt) : null;
+                if (unavailable) return unavailable;
                 if (apiResult.needs_clarification && /not sure i understood|here are some things you can try/i.test(apiClarification)) {
-                    return this._buildCommandSuggestions();
+                    return this._buildCommandSuggestions(prompt);
                 }
                 const apiOperation = apiResult.operation || apiResult.intent?.operation;
                 console.log('[IntentParser] API parse successful:', apiOperation);
@@ -811,6 +929,7 @@ export class IntentParser {
             if (signal && signal.aborted) throw error;
             console.warn('[IntentParser] API unavailable, using local parsers. Error:', error.message);
             EventBus.emit(EVENT_TYPES.AI_UNAVAILABLE, { error: error.message, prompt });
+            if (compound?._fallbackClarification) return compound._fallbackClarification;
 
             const fallbackResult = FallbackParser.parse(prompt);
             if (fallbackResult && !(negatesCameraEdit(prompt) && CAMERA_EDIT_OPERATIONS.has(fallbackResult.action))) {
@@ -828,6 +947,7 @@ export class IntentParser {
             }
         }
 
+        if (compound?._fallbackClarification) return compound._fallbackClarification;
         console.log('[IntentParser] Using enhanced localParse...');
         return this.localParse(prompt, ContextGenerator.getTimelineContext());
     }
@@ -841,37 +961,136 @@ export class IntentParser {
      * Build a context-aware chat reply for conversational/question prompts
      * without going through the edit pipeline or hitting the API.
      */
-    static _buildQuestionResponse(lower) {
+    static _buildQuestionResponse(prompt) {
+        const lower = String(prompt || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        const french = responseLanguageForMessage(prompt) === 'fr';
         const ctx = ContextGenerator.getStructuredContext();
         const { hasTranscript, transcriptSummary, contentType } = ctx?.MediaMetadata ?? {};
+        const state = useTimelineStore.getState();
+        const chapters = Array.isArray(ctx?.EditedVideoStructure) ? ctx.EditedVideoStructure : [];
+        let timelineWords = Array.isArray(state.captions) ? state.captions
+            .map(word => ({
+                text: String(word?.word || word?.content || word?.text || '').trim(),
+                start: Number(word?.start),
+                end: Number(word?.end),
+            }))
+            .filter(word => word.text && Number.isFinite(word.start) && word.start >= 0)
+            .sort((a, b) => a.start - b.start) : [];
+        if (!timelineWords.length) {
+            const basename = value => String(value || '').split(/[\\/]/).pop();
+            const placements = Array.isArray(ctx?.TimelineState?.sourcePlacements) ? ctx.TimelineState.sourcePlacements : [];
+            timelineWords = placements.flatMap(placement => {
+                const sourceWords = state.transcripts?.[basename(placement.assetName)] || [];
+                const sourceStart = Number(placement.sourceStart) || 0;
+                const sourceEnd = Number(placement.sourceEnd);
+                const timelineStart = Number(placement.timelineStart) || 0;
+                const speed = Number(placement.speed) > 0 ? Number(placement.speed) : 1;
+                return sourceWords.filter(word => Number(word?.start) >= sourceStart && Number(word?.end) <= sourceEnd)
+                    .map(word => ({
+                        text: String(word?.word || word?.content || word?.text || '').trim(),
+                        start: timelineStart + (Number(word.start) - sourceStart) / speed,
+                        end: timelineStart + (Number(word.end) - sourceStart) / speed,
+                    }))
+                    .filter(word => word.text && Number.isFinite(word.start) && word.start >= 0);
+            }).sort((a, b) => a.start - b.start);
+        }
 
-        const isAboutQuestion  = /\b(about|regarding|cover|topic|content|subject)\b/.test(lower);
-        const isSummaryRequest = /\b(summar|overview|recap|synopsis|brief)\b/.test(lower);
-        const isTranscriptAsk  = /\b(transcript|transcription|words|said|dialogue|speech|spoken)\b/.test(lower);
+        const timecode = seconds => {
+            const value = Math.max(0, Math.floor(Number(seconds) || 0));
+            const hours = Math.floor(value / 3600);
+            const minutes = Math.floor((value % 3600) / 60);
+            const secs = value % 60;
+            return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+                : `${minutes}:${String(secs).padStart(2, '0')}`;
+        };
+
+        const asksStructure = /\b(chapters?|structure|outline|sections?|chapitres?|structure|plan|parties?)\b/.test(lower);
+        if (asksStructure && chapters.length) {
+            const lines = chapters.map(chapter => {
+                const start = Number(chapter.start) || 0;
+                const end = Number(chapter.end) || start;
+                return `• ${timecode(start)}–${timecode(end)} — ${chapter.title}`;
+            });
+            return french
+                ? `Voici la structure actuelle du montage :\n${lines.join('\n')}`
+                : `Here’s the current edit structure:\n${lines.join('\n')}`;
+        }
+        if (asksStructure) {
+            return french
+                ? 'Aucun chapitre n’est encore défini sur la timeline. Demandez à ROKA de générer la structure du montage après l’analyse de la transcription.'
+                : 'There are no chapter markers on this timeline yet. Ask ROKA to generate the edit structure after transcript analysis.';
+        }
+
+        // A question about a named subject should return grounded moments from
+        // the complete edited timeline, not a summary excerpt from the first clip.
+        const stopWords = new Set((french
+            ? 'que quoi qui quel quelle quels quelles est sont dans pour avec sur cette video montage parle dit explique montre trouve moi quand ou comment pourquoi les des une un du de la le l et ou a au aux en ce cette ces il elle ils elles'.split(' ')
+            : 'what which who whom whose where when how why does did is are was were the a an of in on for with about this that these those video edit talk says said explain show find me it they he she and or to from'.split(' ')));
+        const queryTerms = lower.replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/)
+            .filter(term => term.length >= 3 && !stopWords.has(term));
+        if (queryTerms.length && timelineWords.length && !/\b(summary|summarize|overview|recap|synopsis|résumé|resume|aperçu|apercu|structure|chapters?|chapitres?)\b/.test(lower)) {
+            const matches = timelineWords.filter(word => {
+                const normalized = word.text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+                return queryTerms.some(term => normalized.includes(term));
+            });
+            const hits = [];
+            for (const match of matches) {
+                if (!hits.length || match.start - hits[hits.length - 1].end > 8) hits.push({ start: match.start, end: match.end || match.start, text: match.text });
+                else {
+                    const hit = hits[hits.length - 1];
+                    hit.end = match.end || match.start;
+                    hit.text += ` ${match.text}`;
+                }
+            }
+            if (hits.length) {
+                const excerpts = hits.slice(0, 3).map(hit => {
+                    const before = timelineWords.filter(word => word.start >= hit.start - 4 && word.start < hit.start).slice(-8).map(word => word.text);
+                    const after = timelineWords.filter(word => word.start > hit.end && word.start <= hit.end + 5).slice(0, 10).map(word => word.text);
+                    return `• ${timecode(hit.start)} — “${[...before, hit.text, ...after].join(' ').slice(0, 220)}”`;
+                });
+                return french
+                    ? `J’ai trouvé ces passages dans le montage :\n${excerpts.join('\n')}`
+                    : `I found these moments in the edit:\n${excerpts.join('\n')}`;
+            }
+            return french
+                ? 'Je n’ai pas trouvé ce sujet dans les sous-titres actuels. Essayez un autre mot-clé ou ajoutez les sous-titres.'
+                : 'I couldn’t find that topic in the current captions. Try another keyword or add captions first.';
+        }
+
+        const isAboutQuestion  = /\b(about|regarding|cover|topic|content|subject|sujet|contenu|parle|aborde)\b/.test(lower);
+        const isSummaryRequest = /\b(summar|overview|recap|synopsis|brief|resume|apercu|fais-moi un resume)\b/.test(lower);
+        const isTranscriptAsk  = /\b(transcript|transcription|words|said|dialogue|speech|spoken|transcription|mots|dit|dialogue|paroles)\b/.test(lower);
 
         if (isTranscriptAsk) {
             if (!hasTranscript)
-                return 'No transcript yet — run "add captions" first and I\'ll be able to read the dialogue.';
+                return french ? 'Il n’y a pas encore de transcription. Ajoutez les sous-titres pour que je puisse lire les dialogues.' : 'No transcript yet. Add captions first and I’ll be able to read the dialogue.';
             const preview = transcriptSummary?.slice(0, 400) ?? '';
-            return `Here's what was said in the video:\n\n"${preview}${preview.length >= 400 ? '…' : ''}"`;
+            return french ? `Voici un extrait de ce qui est dit dans la vidéo :\n\n« ${preview}${preview.length >= 400 ? '…' : ''} »` : `Here’s an excerpt of what is said in the video:\n\n“${preview}${preview.length >= 400 ? '…' : ''}”`;
         }
 
         if (isAboutQuestion || isSummaryRequest) {
             if (!hasTranscript) {
                 return contentType
-                    ? `I can see this is a ${contentType.replace(/_/g, ' ')} video, but I don't have a transcript yet. Run "add captions" and I'll be able to give you a full summary of the content.`
-                    : 'I don\'t have a transcript for this video yet. Run "add captions" and I\'ll be able to tell you exactly what it\'s about.';
+                    ? (french
+                        ? `Je vois une vidéo de type ${contentType.replace(/_/g, ' ')}, mais il n’y a pas encore de transcription. Ajoutez les sous-titres pour que je puisse résumer le contenu.`
+                        : `I can see this is a ${contentType.replace(/_/g, ' ')} video, but I don't have a transcript yet. Run "add captions" and I'll be able to give you a full summary of the content.`)
+                    : (french ? 'Je n’ai pas encore de transcription. Ajoutez les sous-titres pour que je puisse résumer la vidéo.' : 'I don’t have a transcript for this video yet. Run “add captions” and I can summarize it.');
             }
             const preview = transcriptSummary?.slice(0, 500) ?? '';
             const typeLine = contentType ? ` It looks like a **${contentType.replace(/_/g, ' ')}** format.` : '';
-            return `Based on the transcript, here's what the video covers:${typeLine}\n\n"${preview}${preview.length >= 500 ? '…' : ''}"`;
+            const evenlySampled = timelineWords.length > 500
+                ? Array.from({ length: 5 }, (_, index) => timelineWords[Math.round((timelineWords.length - 1) * index / 4)]).filter(Boolean).map(word => `${timecode(word.start)} ${word.text}`).join(' · ')
+                : '';
+            return french
+                ? `D’après la transcription, la vidéo aborde ces sujets.${contentType ? ` Format : ${contentType.replace(/_/g, ' ')}.` : ''}\n\n${evenlySampled || `« ${preview}${preview.length >= 500 ? '…' : ''} »`}`
+                : `Based on the transcript, the video covers these topics:${typeLine}\n\n${evenlySampled || `“${preview}${preview.length >= 500 ? '…' : ''}”`}`;
         }
 
         // Generic question fallback
         if (!hasTranscript) {
-            return 'I\'d need a transcript to answer that. Run "add captions" first and I can analyse the content.';
+            return french ? 'J’ai besoin d’une transcription pour répondre. Ajoutez les sous-titres, puis je pourrai analyser le contenu.' : 'I need a transcript to answer that. Add captions first and I can analyse the content.';
         }
-        return `Here's the transcript so far:\n\n"${(transcriptSummary ?? '').slice(0, 400)}"`;
+        return french ? `Voici un extrait de la transcription :\n\n« ${(transcriptSummary ?? '').slice(0, 400)} »` : `Here’s an excerpt of the transcript:\n\n“${(transcriptSummary ?? '').slice(0, 400)}”`;
     }
 
     /**
@@ -988,10 +1207,18 @@ export class IntentParser {
         // the first clause as contextual-b-roll-only and discard number pops.
         if (leadingCommand?.macro || ['polish_short', 'apply_style_recipe', 'storyboard_video', 'sync_cutaways', 'repurpose_shorts', 'animate_automatically', 'add_motion_component'].includes(leadingCommand?.id)) return null;
         const clauses = cleanPrompt
-            .split(/\s+(?:and then|then|and also|also|and|plus|et puis|et aussi|et)\s+|\s*;\s*|,\s*(?=(?:please\s+)?(?:add|remove|delete|cut|trim|translate|denoise|normalize|normalise|enhance|make|set|export|ajoute|supprime|coupe|traduis|nettoie)\b)/i)
+            .split(/\s+(?:and then|then|and also|also|and|plus(?!\s+(?:de|d['’]|que|qu['’]|long|longue|longs|tard|tôt|vite|bas|haut)\b)|et puis|et aussi|et ensuite|puis|ensuite|et)\s+|\s*;\s*|,\s*(?=(?:please\s+)?(?:add|remove|delete|cut|trim|translate|denoise|normalize|normalise|enhance|make|create|generate|set|export|ajoute|ajouter|g[eé]n[eè]re|g[eé]n[eé]rer|cr[eé]e|cr[eé]er|mets|mettre|enl[eè]ve|enlever|supprime|supprimer|retire|retirer|coupe|couper|[eé]limine|[eé]liminer|traduis|traduire|nettoie|nettoyer)\b)/i)
             .map(part => part.trim().replace(/^[,.;\s]+|[,.;\s]+$/g, ''))
             .filter(Boolean);
-        if (clauses.length < 2 || clauses.length > 6) return null;
+        if (clauses.length < 2 || clauses.length > 6) {
+            // If the user clearly asked for multiple actions but the local
+            // splitter cannot safely identify their boundaries, let the AI
+            // parser interpret the complete request instead of matching only
+            // its first recognizable command.
+            const compoundCue = /\b(?:and|then|also|plus|et|puis|ensuite|également|ainsi que|as well as|tout en|while)\b|;/i.test(cleanPrompt)
+                || /,\s*(?=(?:please\s+)?(?:add|remove|delete|cut|trim|translate|create|generate|ajoute|ajouter|g[eé]n[eè]re|cr[eé]e|mets|enl[eè]ve|supprime|retire|coupe|nettoie)\b)/i.test(cleanPrompt);
+            return compoundCue ? { _deferToAI: true } : null;
+        }
 
         const commands = [];
         const requestCoverage = [];
@@ -1038,13 +1265,16 @@ export class IntentParser {
             requestCoverage.push({ text: clause, status: 'understood', operation });
         }
         if (ambiguousClauses.length) {
+            const french = responseLanguageForMessage(prompt) === 'fr';
             return {
                 needs_clarification: true,
                 confidence: 'LOW',
-                reason: `I found more than one possible action in ${ambiguousClauses.map(item => `"${item.text}"`).join('; ')}.`,
+                reason: french
+                    ? `J’ai trouvé plusieurs actions possibles dans ${ambiguousClauses.map(item => `« ${item.text} »`).join('; ')}.`
+                    : `I found more than one possible action in ${ambiguousClauses.map(item => `"${item.text}"`).join('; ')}.`,
                 requestCoverage,
                 questions: ambiguousClauses.map((item, index) => ({
-                    question: `Which action did you mean for "${item.text}"? ${item.labels.join(' or ')}`,
+                    question: french ? `Que souhaitez-vous faire exactement pour « ${item.text} » ?` : `Which action did you mean for "${item.text}"? ${item.labels.join(' or ')}`,
                     parameter: `command_${index + 1}`,
                     type: 'text',
                 })),
@@ -1053,19 +1283,27 @@ export class IntentParser {
         }
         if (commands.length < 2 && !unresolvedClause) return { _deferToAI: true };
         if (unresolvedClause) {
+            // A partial local read must not execute a subset and then tell the
+            // user the rest was unsupported. Give the complete sentence to the
+            // language model, which can resolve phrasing and clause boundaries.
+            // If the model is unavailable, ask rather than run only the part
+            // that was understood.
             const understood = requestCoverage.filter(item => item.status === 'understood').map(item => item.text);
             const notUnderstood = requestCoverage.filter(item => item.status !== 'understood').map(item => item.text);
             return {
-                needs_clarification: true,
-                confidence: 'LOW',
-                reason: `I understood ${understood.length ? understood.join('; ') : 'none of the requested actions'}, but could not map ${notUnderstood.join('; ')} to a supported edit.`,
-                requestCoverage,
-                questions: [{
-                    question: `I can identify: ${understood.join('; ') || 'no supported action'}. What should I do about: ${notUnderstood.join('; ')}?`,
-                    parameter: 'unsupported_actions',
-                    type: 'text',
-                }],
-                originalPrompt: prompt,
+                _deferToAI: true,
+                _fallbackClarification: {
+                    needs_clarification: true,
+                    confidence: 'LOW',
+                    reason: `I understood ${understood.length ? understood.join('; ') : 'none of the requested actions'}, but could not map ${notUnderstood.join('; ')} to a supported edit.`,
+                    requestCoverage,
+                    questions: [{
+                        question: `I can identify: ${understood.join('; ') || 'no supported action'}. What should I do about: ${notUnderstood.join('; ')}?`,
+                        parameter: 'unsupported_actions',
+                        type: 'text',
+                    }],
+                    originalPrompt: prompt,
+                },
             };
         }
 
@@ -1102,6 +1340,8 @@ export class IntentParser {
             parameters: {
                 editMode: 'CLEAN_EDIT',
                 actions,
+                ...(parseSilenceMinDuration(prompt) != null ? { min_duration: parseSilenceMinDuration(prompt) } : {}),
+                originalPrompt: prompt,
                 reason: 'Combined clean-up request — only the named clean-up actions',
             },
             confidence: 'HIGH',
@@ -1219,7 +1459,7 @@ export class IntentParser {
             return {
                 intent: 'chat',
                 operation: 'chat',
-                message: this._buildQuestionResponse(lower),
+                message: this._buildQuestionResponse(prompt),
                 confidence: 'HIGH',
                 missingParameters: [],
             };
@@ -1277,7 +1517,7 @@ export class IntentParser {
 
         // ── Silence removal (unambiguous verb + object) ──
         if (lower.match(/^(remove|cut|delete|trim)\s+(silence|silences|dead\s*air|pauses|quiet\s*parts|gaps)$/)) {
-            return { intent: 'edit', operation: 'silence_removal', parameters: { threshold: '-30dB' }, confidence: 'HIGH', missingParameters: [] };
+            return { intent: 'edit', operation: 'silence_removal', parameters: { threshold: '-30dB', ...(parseSilenceMinDuration(prompt) != null ? { min_duration: parseSilenceMinDuration(prompt) } : {}) }, confidence: 'HIGH', missingParameters: [] };
         }
 
         // ── French: silence / low-audio removal ──
@@ -1293,10 +1533,11 @@ export class IntentParser {
             // vs strict silence (-30dB) to catch more borderline quiet segments.
             // NOTE: must use `constraints` (not `parameters`) — validateAndNormalize reads constraints.
             const isQuietSpeech = /\b(trop\s+bas|quiet|low)\b/.test(lower);
+            const minDuration = parseSilenceMinDuration(prompt);
             return {
                 intent: 'edit',
                 operation: 'silence_removal',
-                constraints: { threshold: isQuietSpeech ? '-20dB' : '-30dB' },
+                constraints: { threshold: isQuietSpeech ? '-20dB' : '-30dB', ...(minDuration != null ? { min_duration: minDuration } : {}) },
                 confidence: 'HIGH',
                 missingParameters: []
             };
@@ -1333,6 +1574,8 @@ export class IntentParser {
                     parameters: {
                         editMode: 'CLEAN_EDIT',
                         actions: ['silence_removal', 'remove_filler_words'],
+                        ...(parseSilenceMinDuration(prompt) != null ? { min_duration: parseSilenceMinDuration(prompt) } : {}),
+                        originalPrompt: prompt,
                         reason: 'Combined "remove silences and filler words" request — cleanup only, no rhythm',
                     },
                     confidence: 'HIGH',
@@ -1345,21 +1588,43 @@ export class IntentParser {
         // Must run before the virtualMulticam / rhythmZoom blocks so "multicam" in
         // "split speakers and add multicam" doesn't get swallowed by rhythmZoom.
         // ─────────────────────────────────────────────────────────────────────────
-        const hasSplitSpeakersToken = matches('splitSpeakers') || /\b(split\s+speakers?|separate\s+speakers?|diarize)\b/.test(lower);
+        const hasSplitSpeakersToken = matches('splitSpeakers') || /\b(split\s+speakers?|separate\s+speakers?|diarize|decoupe\s+par\s+locuteur|separe\s+les\s+intervenants)\b/.test(lower);
         const hasMulticamSignal = !negatesCameraEdit(lower) && (matches('virtualMulticam') || /\b(add\s+(virtual\s+)?multi[\s-]?cam(era)?|add\s+multicam)\b/.test(lower));
 
         // Explicit layouts for two people in one recorded shot. These remain
         // separate from camera switching: a split/PiP is a composition choice,
         // while multicam chooses whose full-frame close-up is active.
-        if (/\b(split\s+(?:screen\s+)?(?:the\s+)?(?:two\s+)?(?:interview\s+)?speakers?|(?:interview\s+)?speakers?\s+split\s+screen|show\s+both\s+interview\s+speakers\s+split)\b/.test(lower)) {
+        if (/\b(split\s+(?:screen\s+)?(?:the\s+)?(?:two\s+)?(?:interview\s+)?speakers?|(?:interview\s+)?speakers?\s+split\s+screen|show\s+both\s+interview\s+speakers\s+split|mets\s+les\s+en\s+ecran\s+partage|mets\s+les\s+deux\s+en\s+ecran\s+partage)\b/.test(lower)) {
             return { intent: 'edit', operation: 'interview_layout', parameters: { layout: 'split' }, confidence: 'HIGH', missingParameters: [] };
+        }
+        if (/\b(?:mets|place|garde|affiche)\s+l.?intervieweur\s+dans\s+(?:une\s+)?(?:petite\s+fenetre|un\s+petit\s+cadre|un\s+coin)\b/.test(lower)) {
+            return { intent: 'edit', operation: 'interview_layout', parameters: { layout: 'pip', mainSpeaker: 'guest', smallSpeaker: 'interviewer' }, confidence: 'HIGH', missingParameters: [] };
         }
         if (/\b(?:guest|speaker)\s+(?:in\s+)?(?:picture\s+in\s+picture|pip|a\s+small\s+window|a\s+corner)\b/.test(lower)
             || /\b(?:keep|put|show)\s+the\s+guest\s+in\s+(?:a\s+)?(?:small\s+window|corner)\b/.test(lower)) {
-            return { intent: 'edit', operation: 'interview_layout', parameters: { layout: 'pip' }, confidence: 'HIGH', missingParameters: [] };
+            return { intent: 'edit', operation: 'interview_layout', parameters: { layout: 'pip', mainSpeaker: 'interviewer', smallSpeaker: 'guest' }, confidence: 'HIGH', missingParameters: [] };
+        }
+        if (/\b(?:mets\s+l.?invite\s+en\s+plein\s+ecran|affiche\s+l.?invite\s+en\s+plein\s+ecran|show\s+each\s+speaker\s+full\s+screen|full\s+screen\s+speaker\s+framing|show\s+the\s+interview\s+speaker\s+full\s+screen)\b/.test(lower)) {
+            const selectedRange = ContextGenerator.getTimelineContext()?.selectedTimelineRange;
+            if (selectedRange?.end > selectedRange?.start) {
+                return { intent: 'edit', operation: 'interview_layout', parameters: { layout: 'fullscreen', speaker: 'guest', scope: 'range', range: { start: selectedRange.start, end: selectedRange.end } }, confidence: 'HIGH', missingParameters: [] };
+            }
+            if (/\b(?:toute\s+la\s+video|sur\s+toute\s+la\s+video|whole\s+video|entire\s+video)\b/.test(lower)) {
+                return { intent: 'edit', operation: 'interview_layout', parameters: { layout: 'fullscreen', speaker: 'guest', scope: 'whole' }, confidence: 'HIGH', missingParameters: [] };
+            }
+            return {
+                needs_clarification: true,
+                confidence: 'LOW',
+                reason: 'Avant de recadrer l’invité, choisissez la portée.',
+                originalPrompt: prompt,
+                questions: [{ parameter: 'scope', question: 'Sur quel passage ?', type: 'option', options: [
+                    { label: 'Toute la vidéo', value: 'mets l’invité en plein écran sur toute la vidéo' },
+                    { label: 'Annuler', value: 'annule' },
+                ] }],
+            };
         }
         if (/\b(?:show\s+each\s+speaker\s+full\s+screen|full\s+screen\s+speaker\s+framing|show\s+the\s+interview\s+speaker\s+full\s+screen)\b/.test(lower)) {
-            return { intent: 'edit', operation: 'interview_layout', parameters: { layout: 'fullscreen' }, confidence: 'HIGH', missingParameters: [] };
+            return { intent: 'edit', operation: 'interview_layout', parameters: { layout: 'fullscreen', speaker: 'guest', scope: 'whole' }, confidence: 'HIGH', missingParameters: [] };
         }
 
         if (hasSplitSpeakersToken && hasMulticamSignal) {
@@ -1482,7 +1747,8 @@ export class IntentParser {
         // from speakerMap at execution time (interviewer → SPEAKER_00 or SPEAKER_01).
         const keepGuestOnly = /\bkeep\s+(?:only\s+)?(?:the\s+)?guest(?:'s)?\s+answers?\b/i.test(lower)
             || /\bkeep\s+only\s+answers?\s+from\s+the\s+guest\b/i.test(lower)
-            || /\b(?:remove|cut)\s+the\s+questions?\s+but\s+keep\s+the\s+answers?\b/i.test(lower);
+            || /\b(?:remove|cut)\s+the\s+questions?\s+but\s+keep\s+the\s+answers?\b/i.test(lower)
+            || /\b(?:garde|gardez)\s+seulement\s+les\s+reponses\s+de\s+l.?invite\b/i.test(lower.normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
         if (keepGuestOnly || matches('removeSpeaker')) {
             const roleMatch = lower.match(/\b(interview(?:er|ee)?|host|guest|speaker\s*\d*)\b/i);
             const rawRole   = (roleMatch?.[1] || '').toLowerCase();
@@ -1503,9 +1769,9 @@ export class IntentParser {
         // Confirm interview names once, then retain them against the stable
         // project role so all source clips and generated cards use the same name.
         const roleNameMatch = (role) => {
-            const escaped = role === 'interviewer' ? 'interviewer|host' : 'guest';
-            const match = lower.match(new RegExp(`\\b(?:${escaped})\\s*(?:is|=|:|named)\\s*([^,;\\n]+)`, 'iu'));
-            return match?.[1]?.trim().split(/\s+and\s+(?=(?:the\s+)?(?:guest|interviewer|host)\b)/i)[0].trim() || null;
+            const escaped = role === 'interviewer' ? 'interviewer|host|intervieweur|intervieweuse' : 'guest|invitee?';
+            const match = lower.match(new RegExp(`\\b(?:${escaped})\\s*(?:is|est|=|:|named|s appelle)\\s*([^,;\\n]+)`, 'iu'));
+            return match?.[1]?.trim().split(/\s+(?:and|et)\s+(?=(?:(?:the|le)\s+|l[’']\s*)?(?:guest|interviewer|host|invite|intervieweur|intervieweuse)\b)/i)[0].trim() || null;
         };
         const interviewerName = roleNameMatch('interviewer');
         const guestName = roleNameMatch('guest');
@@ -1649,7 +1915,7 @@ export class IntentParser {
                 // the mobile chat. The server adds this rule when the flag is true.
                 body: JSON.stringify({
                     prompt, context, conversationHistory,
-                    responseLanguage: uiLanguage(),
+                    responseLanguage: responseLanguageForMessage(prompt),
                 }),
                 signal: controller.signal
             });
@@ -2079,7 +2345,7 @@ export class IntentParser {
         const smart = this._buildContextualSuggestion(lower, context);
         if (smart) return smart;
 
-        return this._buildCommandSuggestions();
+        return this._buildCommandSuggestions(prompt);
     }
 
     /**

@@ -63,7 +63,7 @@ function loadTracks(list, extra = {}) {
     tm.fromLegacyTracks(JSON.parse(JSON.stringify(list)));
     S.setState({ tracks: tm.toLegacyTracks(), past: [], future: [], selectedClipIds: [], editingStyle: null, currentTime: 0, shorts: [],
         uploadedFile: { name: 'IMG.MOV' }, assets: [{ id: 'a', type: 'video', name: 'IMG.MOV', duration: 60, resolution: { w: 1080, h: 1920 }, proxyUrl: 'raw/u/IMG.MOV' }],
-        captions: [], transcripts: {}, transcriptVerified: {}, ...extra });
+        captions: [], transcripts: {}, transcriptsByAsset: {}, transcriptVerified: {}, ...extra });
 }
 const FRESH = [
     { id: 'track-default-video', type: 'video', name: 'V', clips: [{ id: 'v1', assetId: 'a', type: 'video', name: 'IMG.MOV', start: 0, duration: 20, offset: 0, speed: 1 }] },

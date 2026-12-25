@@ -69,7 +69,7 @@ const WordsBlock = memo(function WordsBlock({ words, selFirst, selLast, fillerSe
 function TranscriptBody({ onClose }) {
     const { t } = useTranslation('editor');
     const data = useTimelineStore(useShallow(s => ({
-        transcripts: s.transcripts, transcriptVerified: s.transcriptVerified,
+        transcripts: s.transcripts, transcriptsByAsset: s.transcriptsByAsset, transcriptVerified: s.transcriptVerified,
         tracks: s.tracks, assets: s.assets, captions: s.captions,
         setSelectedTimelineRange: s.setSelectedTimelineRange,
     })));

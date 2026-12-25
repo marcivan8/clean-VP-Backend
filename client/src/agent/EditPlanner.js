@@ -11,6 +11,7 @@
 
 import { authFetch } from '../utils/authFetch.js';
 import { describeAiFailure } from '../lib/aiRequestError.js';
+import { responseLanguageForMessage } from '../utils/uiLanguage.js';
 import { ContextGenerator } from './ContextGenerator.js';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { ClarificationGenerator } from './ClarificationGenerator.js';
@@ -87,9 +88,9 @@ import { zoneFromText } from './zoneQuery.js'; // R99
 import { platformsFromText, shortCountFromText, requestedShortCountFromText, autoShortCount, getPlatformProfile, MAX_SHORT_COUNT } from './PlatformProfiles.js'; // R92 round B
 // R106 — 15-second default floor for anything presented as a "short".
 import { MIN_SHORT_SECONDS } from './shortLength.js';
-import { uiLanguage } from '../utils/uiLanguage.js';
 import { contractFor, deriveResources } from './CapabilityGraph.js';
 import { COMMANDS } from './CommandRegistry.js';
+import { groupSpeakerRangesByAsset, mapSourceRangesToTimeline, mergeTimelineRanges } from './interviewTimelineRanges.js';
 
 export class EditPlanner {
 
@@ -239,16 +240,23 @@ export class EditPlanner {
         if (!videoSources.length) return null;
 
         const prompt = String(intent?.originalPrompt || '').toLowerCase();
+        const requestedSource = intent?.constraints?.source_asset ?? intent?.parameters?.source_asset;
+        const requestedSourceId = typeof requestedSource === 'object'
+            ? String(requestedSource.value ?? requestedSource.id ?? '')
+            : String(requestedSource ?? '');
         const normalizeName = value => String(value || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        const requestedSourceName = normalizeName(requestedSourceId);
         const namedMatches = videoSources.filter(asset => {
             const name = normalizeName(asset.name);
             return name.length >= 4 && normalizeName(prompt).includes(name);
         });
-        const selected = namedMatches.length === 1
+        const selectedByAnswer = videoSources.find(asset => String(asset.id) === requestedSourceId
+            || (requestedSourceName && normalizeName(asset.name) === requestedSourceName)) || null;
+        const selected = selectedByAnswer || (namedMatches.length === 1
             ? namedMatches[0]
             : namedMatches.length > 1
                 ? null
-                : videoSources.length === 1 ? videoSources[0] : null;
+                : videoSources.length === 1 ? videoSources[0] : null);
 
         if (!selected) {
             const names = videoSources.slice(0, 4).map(asset => asset.name).join(', ');
@@ -260,7 +268,9 @@ export class EditPlanner {
                     questions: [{
                         question: `Choose the source video: ${names}${videoSources.length > 4 ? ', and more' : ''}`,
                         parameter: 'source_asset',
-                        type: 'text',
+                        type: 'option',
+                        options: videoSources.slice(0, videoSources.length > 4 ? 3 : 4).map(source => ({ label: source.name, value: source.id })),
+                        ...(videoSources.length > 4 ? { allowTextReply: true } : {}),
                     }],
                     originalIntent: intent,
                 },
@@ -369,7 +379,7 @@ export class EditPlanner {
         const operation = intent.operation;
         if (operation === 'multi_command') {
             const requested = Array.isArray(intent.commands) ? intent.commands : [];
-            if (requested.length < 2) return this.errorPlan(planId, 'A combined edit needs at least two recognized actions.');
+            if (requested.length < 1) return this.errorPlan(planId, 'No supported edit actions were recognized.');
             const steps = [];
             let requiresApproval = false;
             for (let commandIndex = 0; commandIndex < requested.length; commandIndex++) {
@@ -401,6 +411,7 @@ export class EditPlanner {
             return this.buildPlan(planId, 'multi_command', steps, {
                 requiresApproval,
                 commandOperations: requested.map(command => command.operation),
+                requestCoverage: intent.requestCoverage || [],
             });
         }
         const targets = intent.targets || [];
@@ -460,12 +471,12 @@ export class EditPlanner {
             case 'locate_visual_targets': return this.planLocateVisualTargets(planId, constraints);
             case 'search_uploaded_assets': return this.planSearchUploadedAssets(planId, constraints);
             case 'apply_target_ranges': return this.planApplyTargetRanges(planId, constraints);
-            case 'adjust_volume': return this.planVolumeAdjust(planId, clip, constraints);
-            case 'add_transition': return this.planAddTransition(planId, clip, constraints, intent.originalPrompt);
-            case 'add_filter': return this.planAddFilter(planId, clip, constraints);
+            case 'adjust_volume': return this.planVolumeAdjust(planId, clip, { ...constraints, _explicitTargetClip: !!targets[0] });
+            case 'add_transition': return this.planAddTransition(planId, clip, { ...constraints, _explicitTargetClip: !!targets[0] }, intent.originalPrompt);
+            case 'add_filter': return this.planAddFilter(planId, clip, { ...constraints, _explicitTargetClip: !!targets[0] });
             case 'add_text':
             case 'add_text_overlay': return this.planAddText(planId, constraints);
-            case 'color_grade': return this.planColorGrade(planId, clip, constraints, intent.originalPrompt);
+            case 'color_grade': return this.planColorGrade(planId, clip, { ...constraints, _explicitTargetClip: !!targets[0] }, intent.originalPrompt);
             case 'export_video': return this.planExport(planId, constraints);
             case 'compare_versions': return this.planCompare(planId);
             case 'undo_action': return this.planUndo(planId);
@@ -591,6 +602,12 @@ export class EditPlanner {
                 // effects" → sound the whole edit (transitions, pops), at the
                 // level the editing style allows.
                 const query = sfxQueryFromText(intent.originalPrompt) || constraints?.query || null;
+                const chapterChanges = /(?:each|every|all)\s+(?:topic|chapter)|(?:à|a)\s+chaque\s+(?:changement\s+de\s+sujet|chapitre)/i.test(String(intent.originalPrompt || ''));
+                if (chapterChanges) {
+                    return this.buildPlan(planId, 'add_sfx', [
+                        { step_id: 'step_1', action: 'auto_sfx', args: { chapterChanges: true, level: 'subtle' }, reason: 'Place a soft sound at each chapter or topic change, below the speech' },
+                    ]);
+                }
                 if (query) {
                     return this.buildPlan(planId, 'add_sfx', [
                         { step_id: 'step_1', action: 'place_sfx', args: { query }, reason: `Add a ${query} sound at the playhead` },
@@ -808,6 +825,15 @@ export class EditPlanner {
                 }]);
             }
             case 'open_design_studio': return this.planSingleStep(planId, 'open_design_studio', 'Open the Figma-class Design Studio');
+            case 'open_saved_design': return this.planSingleStep(planId, 'open_saved_design', 'Open the saved design for this video project');
+            case 'open_planner': return this.planSingleStep(planId, 'open_planner', 'Save this project and open the Planner');
+            case 'list_scheduled_posts': return this.planSingleStep(planId, 'list_scheduled_posts', 'Read upcoming scheduled posts');
+            case 'prepare_social_post': return this.buildPlan(planId, 'prepare_social_post', [{
+                step_id: 'step_1', action: 'prepare_social_post', args: {
+                    platform: constraints?.platform || constraints?.provider || null,
+                    request: intent.originalPrompt || '',
+                }, reason: 'Open a Planner draft for this project; do not schedule or publish it',
+            }]);
             case 'add_motion_component': {
                 const raw = String(intent.originalPrompt || '');
                 const text = raw.toLowerCase();
@@ -875,7 +901,14 @@ export class EditPlanner {
             case 'layout_split_screen':       return this.planSingleStep(planId, 'layout_split_screen', 'Split screen: speaker top, b-roll bottom');
             case 'layout_picture_in_picture': return this.planSingleStep(planId, 'layout_picture_in_picture', 'Picture in picture');
             case 'interview_layout': return this.buildPlan(planId, 'interview_layout', [
-                { step_id: 'step_1', action: 'interview_layout', args: { layout: constraints?.layout || 'fullscreen' }, reason: 'Apply the requested two-speaker interview composition' },
+                { step_id: 'step_1', action: 'interview_layout', args: {
+                    layout: constraints?.layout || 'fullscreen',
+                    speaker: constraints?.speaker || 'guest',
+                    mainSpeaker: constraints?.mainSpeaker,
+                    smallSpeaker: constraints?.smallSpeaker,
+                    scope: constraints?.scope,
+                    range: constraints?.range,
+                }, reason: 'Apply the requested two-speaker interview composition' },
             ]);
             case 'set_speaker_identity': return this.buildPlan(planId, 'set_speaker_identity', [
                 { step_id: 'step_1', action: 'set_speaker_identity', args: { identities: constraints?.identities || {} }, reason: 'Save the user-confirmed speaker names for this interview' },
@@ -994,6 +1027,7 @@ export class EditPlanner {
             case 'resume_failed_job': return this.planSingleStep(planId, 'resume_failed_job', 'Continue the last edit from where it stopped'); // R131
             case 'reset_crop':  return this.planResetCrop(planId);
             case 'split_speakers': return this.planSplitSpeakers(planId);
+            case 'remove_speaker': return this.planRemoveSpeaker(planId, constraints || {}, intent.originalPrompt || '');
             case 'compound_clean_dynamic': return this.planCompoundCleanDynamic(planId, constraints, intent.originalPrompt);
             case 'compound_clean_virtual_multicam': return this.planCompoundCleanVirtualMulticam(planId);
             case 'compound_split_speakers_virtual_multicam': return this.planSplitSpeakersVirtualMulticam(planId);
@@ -1243,8 +1277,12 @@ export class EditPlanner {
 
     /** Resolve explicit single-clip audio scope; all is the safe default. */
     static audioTargetState(state, constraints = {}) {
-        if (constraints.target !== 'clip' && constraints.scope !== 'clip') return state;
-        const selected = new Set([state?.activeClipId, ...(state?.selectedClipIds || [])].filter(Boolean).map(String));
+        const selectedIds = (state?.selectedClipIds || []).map(String).filter(Boolean);
+        const explicitClipScope = constraints.target === 'clip' || constraints.scope === 'clip';
+        if (!explicitClipScope && !(constraints.target !== 'all' && selectedIds.length === 1)) return state;
+        const selected = new Set(explicitClipScope
+            ? [state?.activeClipId, ...selectedIds].filter(Boolean).map(String)
+            : selectedIds);
         const tracks = state?.tracks || [];
         const chosen = tracks.filter(track => track.type === 'video').flatMap(track => track.clips || [])
             .find(clip => selected.has(String(clip.id)) || selected.has(String(clip.clipId)));
@@ -1309,25 +1347,46 @@ export class EditPlanner {
         const candidateClipId = clip?.id || state.activeClipId || state.selectedClipIds?.[0] || null;
         const selectedClipId = (state.tracks || []).filter(track => track.type === 'video')
             .some(track => (track.clips || []).some(item => item.id === candidateClipId)) ? candidateClipId : null;
-        const targetClipId = constraints?.target === 'clip' ? selectedClipId : '$ALL_CLIPS';
-        return this.buildPlan(planId, 'adjust_volume', [
-            { step_id: 'step_1', action: ACTIONS.ADJUST_VOLUME, clip_id: targetClipId, volume: constraints.volume ?? constraints.amount, normalize: constraints.normalize || false,
-              target_count: constraints?.target === 'clip' ? 1 : allClips, target: constraints?.target || 'all' }
-        ]);
+        const selectedIds = (state.selectedClipIds || []).filter(id => (state.tracks || []).some(track => track.type === 'video' && (track.clips || []).some(item => item.id === id)));
+        const namedIds = constraints?._explicitTargetClip && clip?.id ? [clip.id] : [];
+        const targetIds = constraints?.target === 'all' ? ['$ALL_CLIPS']
+            : constraints?.target === 'clip' ? (namedIds.length ? namedIds : selectedIds.length ? selectedIds : [selectedClipId].filter(Boolean))
+                : namedIds.length ? namedIds : selectedIds.length ? selectedIds : ['$ALL_CLIPS'];
+        return this.buildPlan(planId, 'adjust_volume', targetIds.map((targetClipId, index) => ({
+            step_id: `step_${index + 1}`, action: ACTIONS.ADJUST_VOLUME, clip_id: targetClipId,
+            volume: constraints.volume ?? constraints.amount, normalize: constraints.normalize || false,
+            target_count: targetClipId === '$ALL_CLIPS' ? allClips : targetIds.length,
+            target: targetClipId === '$ALL_CLIPS' ? 'all' : 'clip',
+        })));
     }
 
     static planAddTransition(planId, clip, constraints, originalPrompt = '') {
-        return this.buildPlan(planId, 'add_transition', [
+        const state = useTimelineStore.getState();
+        const explicitIds = constraints?._explicitTargetClip && clip?.id ? [clip.id] : [constraints?.clip_id || constraints?.clipId].filter(Boolean);
+        const selectedIds = (state.selectedClipIds || []).filter(Boolean);
+        const targetIds = constraints.target === 'all' ? ['$ALL_CLIPS']
+            : constraints.target === 'clip' ? (explicitIds.length ? explicitIds : selectedIds.length ? selectedIds : [clip?.id].filter(Boolean))
+                : explicitIds.length ? explicitIds : selectedIds.length ? selectedIds : ['$ALL_CLIPS'];
+        return this.buildPlan(planId, 'add_transition', targetIds.map((targetId, index) => ({
             // R89: the type is resolved onto the pack here (free text → pack
-            // name); "between all the clips" → every cut, else the selected clip's end.
-            { step_id: 'step_1', action: ACTIONS.ADD_TRANSITION, clip_id: constraints.target === 'all' ? '$ALL_CLIPS' : clip?.id, type: normalizeTransitionType(constraints.type) || transitionFromText(constraints.type) || transitionFromText(originalPrompt) || getEditingStyle(useTimelineStore.getState().editingStyle)?.transition || 'dip', duration: constraints.duration || null, position: 'between_clips' }
-        ]);
+            // name). Whole-project by default; honor a named or selected clip.
+            step_id: `step_${index + 1}`, action: ACTIONS.ADD_TRANSITION, clip_id: targetId,
+            type: normalizeTransitionType(constraints.type) || transitionFromText(constraints.type) || transitionFromText(originalPrompt) || getEditingStyle(state.editingStyle)?.transition || 'dip',
+            duration: constraints.duration || null, position: 'between_clips',
+        })));
     }
 
     static planAddFilter(planId, clip, constraints) {
-        return this.buildPlan(planId, 'add_filter', [
-            { step_id: 'step_1', action: ACTIONS.ADD_FILTER, clip_id: clip?.id, filter_type: constraints.type, intensity: constraints.intensity || 0.5 }
-        ]);
+        const state = useTimelineStore.getState();
+        const explicitIds = constraints?._explicitTargetClip && clip?.id ? [clip.id] : [constraints?.clip_id || constraints?.clipId].filter(Boolean);
+        const selectedIds = (state.selectedClipIds || []).filter(Boolean);
+        const targetIds = constraints.target === 'all' ? ['$ALL_CLIPS']
+            : constraints.target === 'clip' ? (explicitIds.length ? explicitIds : selectedIds.length ? selectedIds : [clip?.id].filter(Boolean))
+                : explicitIds.length ? explicitIds : selectedIds.length ? selectedIds : ['$ALL_CLIPS'];
+        return this.buildPlan(planId, 'add_filter', targetIds.map((targetId, index) => ({
+            step_id: `step_${index + 1}`, action: ACTIONS.ADD_FILTER, clip_id: targetId,
+            filter_type: constraints.type, intensity: constraints.intensity ?? 0.5,
+        })));
     }
 
     static planAddText(planId, constraints) {
@@ -1344,8 +1403,12 @@ export class EditPlanner {
             ? constraints.adjustments
             : Object.fromEntries(supported.filter(key => constraints?.[key] !== undefined).map(key => [key, constraints[key]]));
         if (Object.keys(supplied).length) {
-            const applyToAll = constraints?.target === 'all' || constraints?.applyToAll === true || constraints?.apply_to_all === true;
-            const clipId = applyToAll ? '$ALL_CLIPS' : (constraints?.clipId || constraints?.clip_id || clip?.id || constraints?.targets?.[0] || '$first_clip');
+            const state = useTimelineStore.getState();
+            const selectedId = state.selectedClipIds?.length === 1 ? state.selectedClipIds[0] : null;
+            const namedId = constraints?.clipId || constraints?.clip_id || constraints?.targets?.[0] || null;
+            const applyToAll = constraints?.target === 'all' || constraints?.applyToAll === true || constraints?.apply_to_all === true
+                || (constraints?.target !== 'clip' && !constraints?._explicitTargetClip && !namedId && !selectedId);
+            const clipId = applyToAll ? '$ALL_CLIPS' : (constraints?._explicitTargetClip ? clip?.id : namedId || selectedId || clip?.id || '$first_clip');
             return this.buildPlan(planId, 'color_grade', [
                 {
                     step_id: 'step_1',
@@ -1370,23 +1433,31 @@ export class EditPlanner {
             ]);
         }
         const query = colorLookQuery(constraints, originalPrompt);
+        const state = useTimelineStore.getState();
+        const selectedId = state.selectedClipIds?.length === 1 ? state.selectedClipIds[0] : null;
+        const singleClipId = constraints?._explicitTargetClip ? clip?.id : constraints?.clipId || constraints?.clip_id || selectedId || null;
+        const applyToAll = constraints?.target === 'all' || (!singleClipId && constraints?.target !== 'clip');
         return this.buildPlan(planId, 'color_grade', [
             {
                 step_id: 'step_1',
                 action: 'apply_lut',
                 lut_id: lutId,
                 query,
-                apply_to_all: false,
+                apply_to_all: applyToAll,
+                ...(singleClipId ? { clip_id: singleClipId } : {}),
                 reason: `Apply a "${query}" colour look to the video`,
             }
         ]);
     }
 
     static planExport(planId, constraints) {
+        const resolution = /^\d{3,4}p$/i.test(String(constraints.resolution || constraints.quality || ''))
+            ? String(constraints.resolution || constraints.quality).toLowerCase() : '1080p';
+        // Opening Export is a screen handoff, not an export job. Keep the
+        // user's final confirmation in ExportModal and don't require a clip
+        // preflight merely to open the settings screen.
         return this.buildPlan(planId, 'export_video', [
-            { step_id: 'step_1', action: ACTIONS.VALIDATE_EXPORT_SETTINGS, format: constraints.format || 'mp4', quality: constraints.quality || '1080p' },
-            { step_id: 'step_2', action: ACTIONS.PREPARE_EXPORT, format: constraints.format || 'mp4', quality: constraints.quality || '1080p', codec: 'h264', audio_codec: 'aac' },
-            { step_id: 'step_3', action: ACTIONS.QUEUE_EXPORT }
+            { step_id: 'step_1', action: 'open_export_modal', format: constraints.format || 'mp4', resolution },
         ]);
     }
 
@@ -1697,7 +1768,13 @@ export class EditPlanner {
             ]);
         }
         const query       = constraints?.query || (lutId ? '' : colorLookQuery(constraints, originalPrompt));
-        const applyToAll  = constraints?.target === 'all';
+        // Same targeting as every other per-clip edit: an explicit/selected
+        // clip wins; with nothing named or selected the look goes on all clips.
+        const lutState    = useTimelineStore.getState();
+        const selectedId  = lutState.selectedClipIds?.length === 1 ? lutState.selectedClipIds[0] : null;
+        const namedId     = constraints?.clipId || constraints?.clip_id || constraints?.targets?.[0] || null;
+        const targetClip  = namedId || selectedId || null;
+        const applyToAll  = constraints?.target === 'all' || !targetClip;
         return this.buildPlan(planId, 'apply_lut', [
             {
                 step_id: 'step_1',
@@ -1705,6 +1782,7 @@ export class EditPlanner {
                 lut_id:  lutId,
                 query,
                 apply_to_all: applyToAll,
+                ...(applyToAll ? {} : { clip_id: targetClip }),
                 reason: query
                     ? `Apply a LUT matching: "${query}"${applyToAll ? ' (all clips)' : ''}`
                     : `Apply LUT${lutId ? `: ${lutId}` : ''}${applyToAll ? ' (all clips)' : ''}`,
@@ -1759,6 +1837,51 @@ export class EditPlanner {
                 reason: 'Separate speaker tracks using diarization',
             }
         ]);
+    }
+
+    static planRemoveSpeaker(planId, constraints = {}, originalPrompt = '') {
+        const state = useTimelineStore.getState();
+        const role = String(constraints.role || 'interviewer').toLowerCase();
+        const match = Object.entries(state.speakerMap || {}).find(([, info]) =>
+            String(info?.role || '').toLowerCase() === role);
+        if (!match) return {
+            plan_id: planId,
+            operation: 'remove_speaker',
+            step_count: 0,
+            steps: [],
+            needs_clarification: true,
+            message: 'Je dois d’abord identifier les voix avant de retirer les questions. Lance « Découpe par locuteur », puis réessaie.',
+            questions: [{ parameter: 'speaker_data', question: 'Identifier les voix maintenant ?', type: 'option', options: [
+                { label: 'Oui, identifier les voix', value: 'découpe par locuteur' },
+                { label: 'Annuler', value: 'annule' },
+            ] }],
+        };
+        const speaker = match[0];
+        const speakerInfo = match[1];
+        const sourceWords = speakerInfo?.wordsByAsset && Object.keys(speakerInfo.wordsByAsset).length
+            ? speakerInfo.wordsByAsset
+            : (speakerInfo?.words || []).reduce((groups, word) => {
+                if (word.assetId) (groups[word.assetId] ||= []).push(word);
+                return groups;
+            }, {});
+        const sourceRanges = groupSpeakerRangesByAsset(sourceWords, 0.12);
+        const placements = (state.tracks || []).filter(track => track.type === 'video')
+            .flatMap(track => (track.clips || []).map(clip => ({ ...clip, _trackId: track.id })));
+        const removedRanges = mergeTimelineRanges(Object.entries(sourceRanges).flatMap(([assetId, ranges]) =>
+            mapSourceRangesToTimeline(ranges, placements, assetId)));
+        const before = Math.max(0, ...placements.map(clip => (Number(clip.start) || 0) + (Number(clip.duration) || 0)));
+        const removed = removedRanges.reduce((sum, range) => sum + Math.max(0, range.end - range.start), 0);
+        const after = Math.max(0, before - removed);
+        const fmt = value => `${Math.floor(value / 60)}:${String(Math.round(value % 60)).padStart(2, '0')}`;
+        const french = responseLanguageForMessage(originalPrompt) === 'fr';
+        const reason = removedRanges.length
+            ? (french
+                ? `Retirer les questions de l’intervieweur et garder les réponses complètes · ${fmt(before)} → environ ${fmt(after)} (${Math.round(removed)} s retirées)`
+                : `Remove interviewer questions and keep complete answers · ${fmt(before)} → about ${fmt(after)} (${Math.round(removed)} s removed)`)
+            : (french ? 'Retirer les passages de l’intervieweur après vérification des voix' : 'Remove interviewer passages after verifying speaker turns');
+        return this.buildPlan(planId, 'remove_speaker', [
+            { step_id: 'step_1', action: 'remove_speaker', role, speakerId: speaker, reason },
+        ], { estimatedDuration: { seconds: after, lowerMinutes: after / 60, upperMinutes: after / 60 } });
     }
 
     /**
@@ -1946,7 +2069,11 @@ export class EditPlanner {
             // FIX: replaced fetch() with authFetch()
             const response = await authFetch('/api/ai/generate-plan', {
                 method: 'POST',
-                body: JSON.stringify({ intent, context, responseLanguage: uiLanguage() }),
+                body: JSON.stringify({
+                    intent,
+                    context,
+                    responseLanguage: intent?.responseLanguage || responseLanguageForMessage(intent?.originalPrompt || ''),
+                }),
                 signal: controller.signal
             });
 

@@ -1129,6 +1129,7 @@ const VideoPlayer = () => {
                 <video
                     ref={fallbackVideoRef}
                     playsInline
+                    crossOrigin="anonymous"
                     className="transition-transform duration-75"
                     style={{
                         position: 'absolute',

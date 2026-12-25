@@ -28,7 +28,7 @@
 import React from 'react';
 import {
     Layers, Type, FileText, Palette, Smartphone, BadgeCheck,
-    Repeat, Sparkles, Mic, Move, Settings, Lock, Wand2,
+    Repeat, Sparkles, Mic, Move, Settings, Lock, Wand2, MoreHorizontal,
 } from 'lucide-react';
 import classNames from 'classnames';
 
@@ -42,6 +42,10 @@ export const RAIL_TABS = [
     { id: 'captions',   Icon: Type },
     { id: 'transcript', Icon: FileText },
     { id: 'color',      Icon: Palette },
+    { id: 'shorts',     Icon: Smartphone, paid: true },
+];
+
+export const RAIL_MORE_TABS = [
     { id: 'brand',      Icon: BadgeCheck },
     // R166 — the effects panel. EffectsPanel, EffectControls and PresetBrowser
     // were written against live infrastructure (useEffects -> timelineManager
@@ -52,7 +56,6 @@ export const RAIL_TABS = [
     { id: 'assets',     Icon: Sparkles },
     { id: 'audio',      Icon: Mic },
     { id: 'transform',  Icon: Move },
-    { id: 'shorts',     Icon: Smartphone, paid: true },
     { id: 'iterations', Icon: Repeat },
 ];
 
@@ -71,6 +74,7 @@ export const RAIL_FOOTER_TABS = [
  */
 const PanelRail = ({ activeTab, collapsed, onSelect, isFree, t }) => {
     const railRef = React.useRef(null);
+    const [moreOpen, setMoreOpen] = React.useState(false);
 
     /**
      * Arrow keys move between the icons; Home and End jump to the ends.
@@ -118,7 +122,7 @@ const PanelRail = ({ activeTab, collapsed, onSelect, isFree, t }) => {
      * cheap half of the 'interview'/'marketplace' problem R163 found, and the
      * next panel opened from elsewhere should not break the keyboard.
      */
-    const allIds = [...RAIL_TABS, ...RAIL_FOOTER_TABS].map((tab) => tab.id);
+    const allIds = [...RAIL_TABS, ...RAIL_MORE_TABS, ...RAIL_FOOTER_TABS].map((tab) => tab.id);
     const focusId = allIds.includes(activeTab) ? activeTab : allIds[0];
 
     const renderButton = ({ id, Icon, paid }) => {
@@ -165,6 +169,20 @@ const PanelRail = ({ activeTab, collapsed, onSelect, isFree, t }) => {
         >
             <div className="panel-rail-group">
                 {RAIL_TABS.map(renderButton)}
+                <div style={{ position: 'relative' }}>
+                    <button type="button" className={classNames('panel-rail-btn', moreOpen && 'active', RAIL_MORE_TABS.some(tab => tab.id === activeTab) && 'active')}
+                        aria-label={t('ideLayout.tabs.more', 'More tools')} aria-haspopup="menu" aria-expanded={moreOpen}
+                        onClick={() => setMoreOpen(value => !value)}>
+                        <MoreHorizontal className="w-[18px] h-[18px]" strokeWidth={1.6} />
+                        <span className="panel-rail-label">{t('ideLayout.tabs.more', 'More')}</span>
+                    </button>
+                    {moreOpen && <div role="menu" style={{ position: 'absolute', top: 0, left: 'calc(100% + 8px)', zIndex: 120, minWidth: 168, padding: 6, borderRadius: 12, background: 'var(--bg-2)', border: '1px solid var(--line-strong)', boxShadow: '0 12px 32px rgba(0,0,0,.4)' }}>
+                        {RAIL_MORE_TABS.map(({ id, Icon, paid }) => <button key={id} role="menuitem" type="button" onClick={() => { setMoreOpen(false); onSelect(id); }}
+                            style={{ display: 'flex', width: '100%', alignItems: 'center', gap: 9, padding: '9px 10px', border: 0, borderRadius: 8, color: 'var(--fg)', background: activeTab === id ? 'var(--glass-2)' : 'transparent', textAlign: 'left', cursor: 'pointer' }}>
+                            <Icon size={16} aria-hidden="true" /><span>{t(`ideLayout.tabs.${id}`)}</span>{paid && isFree && <Lock size={12} />}
+                        </button>)}
+                    </div>}
+                </div>
             </div>
             <div className="panel-rail-group panel-rail-footer">
                 {RAIL_FOOTER_TABS.map(renderButton)}

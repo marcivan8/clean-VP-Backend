@@ -5,7 +5,7 @@ import useTimelineStore from '../store/useTimelineStore';
 import { getProject } from '../lib/projectsApi.js';
 import { ensureMediaSession } from '../utils/mediaSession.js';
 import { ensureEditorFonts } from '../lib/editorFonts.js';
-import { loadRokaUndoCheckpoint } from '../agent/rokaUndoCheckpoint.js';
+import { loadRokaUndoCheckpointAsync } from '../agent/rokaUndoCheckpoint.js';
 
 console.log('[EditorPage] Component Rendered');
 
@@ -65,7 +65,7 @@ const EditorPage = () => {
                 loadProject(project.timeline_state ?? {});
                 setProjectId(project.id);
                 setProjectName(project.name);
-                const rokaCheckpoint = loadRokaUndoCheckpoint(project.id);
+                const rokaCheckpoint = await loadRokaUndoCheckpointAsync(project.id);
                 if (rokaCheckpoint) {
                     // loadProject clears session undo history. Reattach the
                     // durable pre-ROKA baseline so the editor's existing Undo
@@ -115,6 +115,26 @@ const EditorPage = () => {
 
         fetchAndHydrate();
     }, [projectId, loadProject, setProjectId, setProjectName, navigate]);
+
+    // A project opened from the desktop editor can have no route id. Restore
+    // its local IndexedDB checkpoint asynchronously, while preserving the
+    // synchronous localStorage bootstrap used by older sessions.
+    useEffect(() => {
+        if (projectId) return;
+        let current = true;
+        let localId = 'local';
+        try { localId = localStorage.getItem('vp_project_id') || 'local'; } catch (_) {}
+        loadRokaUndoCheckpointAsync(localId).then(checkpoint => {
+            if (!current || !checkpoint) return;
+            const state = useTimelineStore.getState();
+            const alreadyAttached = state.past?.some(item => item?._rokaDurableCheckpoint
+                && String(item._rokaCheckpointProjectId || '') === String(localId));
+            if (!alreadyAttached) {
+                useTimelineStore.setState({ past: [...(state.past || []), checkpoint].slice(-50), future: [] });
+            }
+        });
+        return () => { current = false; };
+    }, [projectId]);
 
     // Cross-surface ROKA tasks can return from Design Studio or Planner to an
     // editor step. Consume the handoff only after the saved timeline is loaded,

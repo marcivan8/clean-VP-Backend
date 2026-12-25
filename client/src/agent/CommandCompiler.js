@@ -534,17 +534,25 @@ function compileAddTransition(step, ctx) {
         return validationError(step.step_id, `Unknown transition type "${raw}". Use one of: ${Object.keys(TRANSITION_PACK_DURATIONS).join(', ')}`, VALIDATION_ERRORS.INVALID_ENUM);
     }
     const duration = Number(step.duration) > 0 ? Number(step.duration) : TRANSITION_PACK_DURATIONS[type];
-    return ok(step.step_id, [
-        cmd(ENGINE.STORE, 'addTransition', { clipId: step.clip_id || '$first_clip', type, duration },
-            { source_step_id: step.step_id, description: `Add ${type} transition` }),
-    ]);
+    const clipIds = step.clip_id === '$ALL_CLIPS'
+        ? (ctx?.state?.tracks || []).filter(track => track.type === 'video').flatMap(track => (track.clips || []).slice(1).map(clip => clip.id).filter(Boolean))
+        : [step.clip_id || '$first_clip'];
+    if (!clipIds.length) return validationError(step.step_id, 'No video clips are available for the transition', VALIDATION_ERRORS.MISSING_FIELD);
+    return ok(step.step_id, clipIds.map(clipId =>
+        cmd(ENGINE.STORE, 'addTransition', { clipId, type, duration },
+            { source_step_id: step.step_id, description: `Add ${type} transition` })
+    ));
 }
 
 function compileAddFilter(step, ctx) {
-    return ok(step.step_id, [
-        cmd(ENGINE.STORE, 'addFilter', { clipId: step.clip_id || '$first_clip', filterType: step.filter_type, intensity: step.intensity || 0.5 },
-            { source_step_id: step.step_id, description: `Add ${step.filter_type} filter` }),
-    ]);
+    const clipIds = step.clip_id === '$ALL_CLIPS'
+        ? (ctx?.state?.tracks || []).filter(track => track.type === 'video').flatMap(track => (track.clips || []).map(clip => clip.id).filter(Boolean))
+        : [step.clip_id || '$first_clip'];
+    if (!clipIds.length) return validationError(step.step_id, 'No video clips are available for the effect', VALIDATION_ERRORS.MISSING_FIELD);
+    return ok(step.step_id, clipIds.map(clipId =>
+        cmd(ENGINE.STORE, 'addFilter', { clipId, filterType: step.filter_type, intensity: step.intensity ?? 0.5 },
+            { source_step_id: step.step_id, description: `Add ${step.filter_type} filter` })
+    ));
 }
 
 function compileAddText(step, ctx) {
@@ -669,6 +677,7 @@ function compileQueueExport(step, ctx) {
         cmd(ENGINE.STORE, 'open_export_modal', {
             format: step.format || null,
             platform: step.platform || null,
+            resolution: step.resolution || (/^\d{3,4}p$/i.test(String(step.quality || '')) ? String(step.quality).toLowerCase() : null),
         }, { source_step_id: step.step_id, description: 'Open export settings for review' }),
     ]);
 }
@@ -1076,8 +1085,10 @@ function compileApplyLUT(step, ctx) {
         return validationError(step.step_id, 'apply_lut requires lut_id or query', VALIDATION_ERRORS.MISSING_PARAM);
     }
     const applyToAll = !!(step.apply_to_all || step.applyToAll);
+    const clipId = step.clip_id || step.clipId || null;
+    if (!applyToAll && !clipId) return validationError(step.step_id, 'Select a clip or apply the colour look to all clips', VALIDATION_ERRORS.MISSING_FIELD);
     return ok(step.step_id, [
-        cmd(ENGINE.STORE, 'apply_lut', { lutId, query, applyToAll },
+        cmd(ENGINE.STORE, 'apply_lut', { lutId, query, applyToAll, clipId },
             { source_step_id: step.step_id, description: lutId
                 ? `Apply LUT: ${lutId}${applyToAll ? ' (all clips)' : ''}`
                 : `Apply a LUT matching: "${query}"${applyToAll ? ' (all clips)' : ''}` }),
@@ -1236,6 +1247,8 @@ const COMMAND_REGISTRY = new Map([
     ['add_motion_component',       { compiler: compileAtomicStore('addMotionComponent', 'Add a motion graphics component') }],
     ['design_scene',              { compiler: compileAtomicStore('design_scene', 'Design a graphics sequence from the brief') }],
     ['open_design_studio',        { compiler: compileAtomicStore('open_design_studio', 'Open the Figma-class Design Studio') }],
+    ['open_planner',              { compiler: compileAtomicStore('open_planner', 'Save this project and open the Planner') }],
+    ['open_saved_design',         { compiler: compileAtomicStore('open_saved_design', 'Open this project’s saved design') }],
     ['apply_motion_effect_stack', { compiler: compileAtomicStore('apply_motion_effect_stack', 'Apply a footage effect stack') }],
     ['set_brand_kit',             { compiler: compileAtomicStore('set_brand_kit', 'Store the brand colours and fonts') }],
     ['storyboard_video',          { compiler: compileAtomicStore('storyboard_video', 'Plan and place graphics across the whole video') }],
@@ -1297,6 +1310,14 @@ const COMMAND_REGISTRY = new Map([
     ['validate_export_settings', { compiler: compileValidateExportSettings }],
     ['prepare_export', { compiler: compilePrepareExport }],
     ['queue_export', { compiler: compileQueueExport }],
+    ['open_export_modal', { compiler: compileQueueExport }],
+    ['prepare_social_post', { compiler: step => ok(step.step_id, [cmd(ENGINE.STORE, 'prepare_social_post', {
+        platform: step.args?.platform || null,
+        request: step.args?.request || '',
+    }, { source_step_id: step.step_id, description: 'Open a Planner post draft for review' })]) }],
+    ['list_scheduled_posts', { compiler: step => ok(step.step_id, [cmd(ENGINE.STORE, 'list_scheduled_posts', {}, {
+        source_step_id: step.step_id, description: 'Read upcoming Planner posts',
+    })]) }],
 
     // Long-Form AI
     ['analyze_structure', { compiler: compileAnalyzeStructure }],

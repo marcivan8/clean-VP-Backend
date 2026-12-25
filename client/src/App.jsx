@@ -5,6 +5,7 @@ import { MARKET_ENABLED } from './lib/marketFlag';
 import ConsentBanner from './components/ConsentBanner';
 import { supabase } from './lib/supabaseClient';
 import useSessionStore from './store/useSessionStore';
+import { RecoveryErrorBoundary } from './components/ErrorBoundary';
 
 // Route-level loading keeps the editor, landing 3D scene, and account/legal
 // screens out of the initial app bundle until the visitor opens them.
@@ -80,8 +81,8 @@ function AppRouteSet() {
                     <Route path="/dashboard" element={<DashboardPage />} />
 
                     {/* Editor — /editor for new/anonymous, /editor/:projectId to open a saved project */}
-                    <Route path="/editor"            element={<EditorPage />} />
-                    <Route path="/editor/:projectId" element={<EditorPage />} />
+                    <Route path="/editor" element={<RecoveryErrorBoundary scope="editor"><EditorPage /></RecoveryErrorBoundary>} />
+                    <Route path="/editor/:projectId" element={<RecoveryErrorBoundary scope="editor"><EditorPage /></RecoveryErrorBoundary>} />
 
                     {/* Studio & Crew Marketplace — Pro & Business member network */}
                     {/* VIBED Market is hidden until it runs on real data (R102):

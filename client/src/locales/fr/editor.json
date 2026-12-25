@@ -202,9 +202,19 @@
       "namePlaceholder": "Ma marque",
       "nameRequired": "Donnez un nom à la charte avant de l’enregistrer.",
       "colorsHeading": "Couleurs",
-      "colors": { "accent": "Accent", "accent2": "Accent secondaire", "text": "Texte", "surface": "Fond" },
+      "colors": {
+        "accent": "Accent",
+        "accent2": "Accent secondaire",
+        "text": "Texte",
+        "surface": "Fond"
+      },
       "typographyHeading": "Typographie",
-      "fonts": { "display": "Titres", "label": "Libellés", "body": "Corps", "mono": "Monospace" },
+      "fonts": {
+        "display": "Titres",
+        "label": "Libellés",
+        "body": "Corps",
+        "mono": "Monospace"
+      },
       "logoHeading": "Logo",
       "logoPreviewAlt": "Aperçu du logo de marque",
       "logoAdded": "Logo prêt",
@@ -270,6 +280,9 @@
     "cancel": "Annuler",
     "cancelOperation": "Annuler cette opération",
     "operationCancelled": "Opération annulée.",
+    "clarificationActions": "Actions de clarification",
+    "clarificationReplyHint": "Répondez ici pour continuer.",
+    "playSample": "Écouter l’extrait",
     "stepsHint": "Les étapes apparaissent ci-dessus au fur et à mesure. Cela peut prendre 10 à 30 s pour les vidéos plus longues.",
     "rokaWorking": "ROKA travaille…",
     "rokaWorkingNoEllipsis": "ROKA travaille",
@@ -360,7 +373,9 @@
       "graphics": "Motion & graphismes",
       "framing": "Cadrage",
       "finish": "Finition"
-    }
+    },
+    "journalUnderMinute": "moins d’une minute restante",
+    "journalMinutesLeft": "{{count}} min restantes"
   },
   "timeline": {
     "removeFromFavorites": "Retirer des favoris",
@@ -974,6 +989,8 @@
     "send": "Envoyer",
     "thinking": "Réflexion…",
     "queuedReply": "C'est noté. Je commence dès que votre vidéo est prête.",
+    "requestQueued": "Demande mise en attente. Je la lancerai après le montage en cours.",
+    "queueRequest": "Mettre cette demande en attente",
     "queueStarting": "Votre vidéo est prête. Je commence.",
     "queueWaiting_one": "En attente de votre vidéo · {{count}} demande",
     "queueWaiting_other": "En attente de votre vidéo · {{count}} demandes",

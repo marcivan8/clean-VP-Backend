@@ -67,9 +67,14 @@ export function listMainTrackSources(tracks, assets) {
         if (clip.type === 'image' || asset?.type === 'image') continue;
         const path = resolveClipSourcePath(clip, assetList);
         const key = basename(path);
-        if (!path || !key || seen.has(key)) continue;
-        seen.add(key);
-        out.push({ key, path, name: asset?.name || key });
+        if (!path || !key) continue;
+        // Distinct assets can share a filename (for example two uploads named
+        // interview.mov). They need independent transcription and lookup even
+        // though older projects only have the basename-keyed transcript index.
+        const sourceId = String(clip.assetId || key);
+        if (seen.has(sourceId)) continue;
+        seen.add(sourceId);
+        out.push({ key, path, name: asset?.name || key, assetId: clip.assetId || null });
     }
     return out;
 }
@@ -100,13 +105,14 @@ function sourceKeysForClip(clip, assets) {
  * @returns {Array} words in TIMELINE time, sorted, each also carrying
  *          srcStart/srcEnd (source time) and sourceKey.
  */
-export function mapTranscriptToTimeline({ tracks, assets, transcripts, fallbackWords = null }) {
+export function mapTranscriptToTimeline({ tracks, assets, transcripts, transcriptsByAsset = null, fallbackWords = null }) {
     const list = Array.isArray(tracks) ? tracks : [];
     const mainId = getMainVideoTrackId(list);
     const main = list.find(t => t?.id === mainId);
     if (!main?.clips?.length) return [];
 
     const map = transcripts && typeof transcripts === 'object' ? transcripts : {};
+    const assetMap = transcriptsByAsset && typeof transcriptsByAsset === 'object' ? transcriptsByAsset : {};
     const clips = main.clips
         .filter(c => Number(c.duration) > 0)
         .slice()
@@ -118,7 +124,14 @@ export function mapTranscriptToTimeline({ tracks, assets, transcripts, fallbackW
     for (const clip of clips) {
         let words = null;
         let sourceKey = null;
-        for (const k of sourceKeysForClip(clip, assets)) {
+        const assetWords = clip.assetId != null ? assetMap[String(clip.assetId)] : null;
+        if (Array.isArray(assetWords) && assetWords.length > 0) {
+            words = assetWords;
+            sourceKey = `asset:${clip.assetId}`;
+        }
+        // Legacy filename lookup is retained for existing projects. Resolve
+        // the clip's own asset first, and only then use the older path keys.
+        if (!words) for (const k of sourceKeysForClip(clip, assets)) {
             if (Array.isArray(map[k]) && map[k].length > 0) { words = map[k]; sourceKey = k; break; }
         }
         if (!words && singleSource && Array.isArray(fallbackWords) && fallbackWords.length > 0) {
@@ -150,6 +163,7 @@ export function mapTranscriptToTimeline({ tracks, assets, transcripts, fallbackW
                 srcStart: ws,
                 srcEnd: we,
                 sourceKey,
+                sourceAssetId: clip.assetId ?? null,
             });
         }
     }

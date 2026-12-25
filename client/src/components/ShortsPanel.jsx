@@ -465,7 +465,8 @@ export default function ShortsPanel({ onExport }) {
                     const profile = PLATFORM_PROFILES[short.platform] || PLATFORM_PROFILES.tiktok;
                     const len = (Number(short.end) || 0) - (Number(short.start) || 0);
                     // Only what needs attention is shown; the rest is in the tooltip.
-                    const notes = profileNotes(short, profile, { hasCaptions });
+                    const finishedWithCaptions = !!short.finishedAt && (short.finishedWith || []).some(item => /^captions\s*\(/i.test(String(item)));
+                    const notes = profileNotes(short, profile, { hasCaptions, finishedWithCaptions });
                     const warnings = notes.filter(n => n.level === 'warn');
                     const progress = busy[short.id];
                     const key = thumbnailKey(short);

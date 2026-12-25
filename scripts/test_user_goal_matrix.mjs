@@ -173,6 +173,7 @@ setup('talking_head', 'talking');
 const unavailable = await runAutopilot('edit it', {
     styleId: 'talking_head', shortTargetSeconds: 30,
     run: async () => ({ success: false, message: 'Tool unavailable in this environment' }),
+    reviewAndApplyColorGrade: async () => ({ success: false, message: 'Tool unavailable in this environment' }),
 });
 assert.equal(unavailable.success, false);
 const unavailableReport = useTimelineStore.getState().autoEditReports?.at(-1);

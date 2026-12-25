@@ -153,6 +153,11 @@ export const CAPABILITIES = Object.freeze({
     // Designs from a written brief, so it needs no timeline state of its own.
     design_scene:        { requires: [] },
     open_design_studio:  { requires: [] },
+    // Navigation / Planner commands: they open a surface and need no timeline state.
+    open_saved_design:   { requires: [] },
+    open_planner:        { requires: [] },
+    list_scheduled_posts:{ requires: [] },
+    prepare_social_post: { requires: [] },
     set_brand_kit:       { requires: [], provides: [R.BRAND_KIT] },
 
     // ── Short-form finishing ─────────────────────────────────────────────────

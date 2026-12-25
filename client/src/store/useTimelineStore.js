@@ -344,6 +344,9 @@ const useTimelineStore = create(
             // Per-file transcript map: { [basename]: Word[] }
             // Accumulates across all uploaded clips so the AI can understand the full timeline.
             transcripts: _preRestoredProject?.transcripts || {},
+            // Asset-id scoped source transcripts avoid filename collisions and
+            // keep words attached to the exact media-bin item used by a clip.
+            transcriptsByAsset: _preRestoredProject?.transcriptsByAsset || {},
             // basename → true for transcripts KNOWN to be in source time (written
             // by setCaptions with a file path after the timeline-mapping fix).
             // Older entries may hold timeline-time words and are not reused for
@@ -963,15 +966,17 @@ const useTimelineStore = create(
             )),
 
             // Captions / beats / pacing
-            setCaptions: (captions, filePath) => {
+            setCaptions: (captions, filePath, assetId = null) => {
                 const basename = filePath ? filePath.split(/[\\/]/).pop() : null;
                 const newTranscripts = { ...get().transcripts };
                 const newVerified = { ...(get().transcriptVerified || {}) };
+                const newTranscriptsByAsset = { ...(get().transcriptsByAsset || {}) };
                 if (basename && captions?.length > 0) {
                     newTranscripts[basename] = captions;
                     newVerified[basename] = true; // every setCaptions(words, file) caller passes SOURCE-time words
                 }
-                set({ captions, captionsFilePath: filePath ?? null, transcriptionAttempted: true, transcripts: newTranscripts, transcriptVerified: newVerified });
+                if (assetId != null && captions?.length > 0) newTranscriptsByAsset[String(assetId)] = captions;
+                set({ captions, captionsFilePath: filePath ?? null, transcriptionAttempted: true, transcripts: newTranscripts, transcriptsByAsset: newTranscriptsByAsset, transcriptVerified: newVerified });
             },
             // Store timeline-derived words without touching the per-file transcripts index.
             // Use this after segment operations so store.transcripts[file] keeps original
@@ -1754,7 +1759,7 @@ const useTimelineStore = create(
                     if (state.transcriptVerified?.[k]) verified[k] = v;
                 }
                 if (Object.keys(verified).length > 0) {
-                    const mapped = mapTranscriptToTimeline({ tracks, assets: state.assets, transcripts: verified });
+                    const mapped = mapTranscriptToTimeline({ tracks, assets: state.assets, transcripts: verified, transcriptsByAsset: state.transcriptsByAsset });
                     if (mapped.length > 0) captions = mapped;
                 }
 
@@ -2170,7 +2175,7 @@ const useTimelineStore = create(
                     if (state.transcriptVerified?.[k]) verified[k] = v;
                 }
                 const mapped = Object.keys(verified).length > 0
-                    ? mapTranscriptToTimeline({ tracks, assets: state.assets, transcripts: verified })
+                    ? mapTranscriptToTimeline({ tracks, assets: state.assets, transcripts: verified, transcriptsByAsset: state.transcriptsByAsset })
                     : [];
                 set({ tracks, ...(mapped.length > 0 ? { captions: mapped } : {}) });
                 return moves.length;
@@ -4435,6 +4440,7 @@ const useTimelineStore = create(
                     // as four separate-looking bugs. They are one bug.
                     captionsFilePath:     state.captionsFilePath || null,
                     transcripts:          state.transcripts || {},
+                    transcriptsByAsset:   state.transcriptsByAsset || {},
                     transcriptVerified:   state.transcriptVerified || {},
                     contentAnalysis:      state.contentAnalysis || null,
                     editingStyle:         state.editingStyle || null,
@@ -4473,7 +4479,7 @@ const useTimelineStore = create(
                 // the heaviest recomputable fields rather than the edit itself.
                 // Order is cheapest-to-lose first — waveforms regenerate from a
                 // local ffmpeg call, transcripts cost real money.
-                const DROP_ORDER = ['waveforms', 'waveformsByAsset', 'conversation', 'sceneAnalysisByAsset', 'diarizationByAsset', 'transcripts'];
+                const DROP_ORDER = ['waveforms', 'waveformsByAsset', 'conversation', 'sceneAnalysisByAsset', 'diarizationByAsset', 'transcriptsByAsset', 'transcripts'];
                 let payload = projectData;
                 for (let attempt = 0; attempt <= DROP_ORDER.length; attempt++) {
                     try {
@@ -4538,6 +4544,10 @@ const useTimelineStore = create(
                     // generated would reintroduce the exact bug being fixed.
                     captionsFilePath:     projectData.captionsFilePath     ?? get().captionsFilePath,
                     transcripts:          projectData.transcripts          ?? get().transcripts,
+                    // This field did not exist in older projects. Start empty
+                    // for those loads so another open project's asset map can
+                    // never leak words into this project's clips.
+                    transcriptsByAsset:   projectData.transcriptsByAsset   ?? {},
                     transcriptVerified:   projectData.transcriptVerified   ?? get().transcriptVerified,
                     contentAnalysis:      projectData.contentAnalysis      ?? get().contentAnalysis,
                     // Per project: a project saved without one opens with none.

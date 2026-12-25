@@ -29,7 +29,7 @@ describe('Malformed JSON', () => {
 describe('Missing required fields', () => {
     it('POST /api/auth/profile without email → 400', async () => {
         const db = require('../config/database').supabaseAdmin;
-        db.auth.getUser.mockResolvedValueOnce({
+        db.auth.getUser.mockResolvedValue({
             data: { user: { id: 'u1', email: 'u@u.com' } }, error: null,
         });
         db._mockSingle.mockResolvedValueOnce({ data: { id: 'u1' }, error: null });

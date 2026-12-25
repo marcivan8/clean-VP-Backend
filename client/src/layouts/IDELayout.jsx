@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Sparkles, Video, Play, Pause, Layers, Settings, Share, Upload, Palette, Move, X, ChevronLeft, ChevronRight, Smartphone, Lock, Wand2, FileText, GitCompareArrows, Mic2, LayoutDashboard } from 'lucide-react';
 import classNames from 'classnames';
 import { Player } from '@revideo/player-react';
@@ -16,7 +16,7 @@ import useTimelineStore from '../store/useTimelineStore';
 import { usePreviewLut } from '../hooks/usePreviewLut.js';
 import { transcriptionManager } from '../agent/TranscriptionManager';
 import { warmReferenceStyleProfile } from '../agent/referenceStyleService.js';
-import ErrorBoundary from '../components/ErrorBoundary';
+import ErrorBoundary, { RecoveryErrorBoundary } from '../components/ErrorBoundary';
 import Timeline from '../components/Timeline/Timeline';
 import ReasoningPanel from '../components/Assistant/ReasoningPanel';
 import { DndContext, useSensor, useSensors, MouseSensor, TouchSensor, pointerWithin, rectIntersection } from '@dnd-kit/core';
@@ -61,6 +61,7 @@ import AssetPanel from '../components/AssetPanel';
 // R108 — the desktop panel switcher. Adding a panel means both a rail entry
 // and a render branch below.
 import PanelRail from '../components/PanelRail';
+import WorkspaceNavigation from '../components/WorkspaceNavigation.jsx';
 import ExportModal from '../components/ExportModal';
 import { Type } from 'lucide-react';
 import { ApprovalDialog } from '../components/ApprovalDialog';
@@ -250,6 +251,7 @@ const RevideoPreviewEffectNotice = ({ tracks }) => {
 const IDELayout = ({ mode = 'editor' }) => {
     const { t } = useTranslation('editor');
     const navigate = useNavigate();
+    const location = useLocation();
     const previewStageRef = useRef(null);
     const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
 
@@ -782,12 +784,36 @@ const IDELayout = ({ mode = 'editor' }) => {
     const [exportError, setExportError] = React.useState(null);
     const [showExportModal, setShowExportModal] = React.useState(false);
     const [exportFormatOverride, setExportFormatOverride] = React.useState(null);
+    const [exportResolutionOverride, setExportResolutionOverride] = React.useState(null);
+
+    // Close screen-scoped overlays before a workspace handoff. The editor can
+    // stay mounted behind Design Studio for a return-to-chat flow, but its
+    // export and transient panels must not float above the destination screen.
+    useEffect(() => {
+        const closeScreenOverlays = () => {
+            setShowExportModal(false);
+            setShowMobileExport(false);
+            setExportFormatOverride(null);
+            setExportResolutionOverride(null);
+            setOpenMenu(null);
+        };
+        window.addEventListener('vibed:navigate', closeScreenOverlays);
+        return () => window.removeEventListener('vibed:navigate', closeScreenOverlays);
+    }, []);
+    useEffect(() => {
+        setShowExportModal(false);
+        setShowMobileExport(false);
+        setExportFormatOverride(null);
+        setExportResolutionOverride(null);
+        setOpenMenu(null);
+    }, [location.pathname, location.search]);
 
     useEffect(() => {
         const handleOpenExport = (e) => {
             if (e.detail?.format) {
                 setExportFormatOverride(e.detail.format);
             }
+            setExportResolutionOverride(e.detail?.resolution || null);
             setShowExportModal(true);
         };
         window.addEventListener('vp:open-export-modal', handleOpenExport);
@@ -1774,15 +1800,19 @@ const IDELayout = ({ mode = 'editor' }) => {
                                             const afterSeconds = Math.max(0, currentSeconds - savedSeconds);
                                             const french = isFrenchUi();
                                             const cleanupLabel = french ? 'Supprimer les silences longs et les mots de remplissage' : 'Remove long silences and filler words';
-                                            const beforeLabel = `${Math.round(currentSeconds)} s`;
-                                            const afterLabel = `~${Math.round(afterSeconds)} s`;
+                                            const formatDuration = value => {
+                                                const seconds = Math.max(0, Math.round(Number(value) || 0));
+                                                return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+                                            };
+                                            const beforeLabel = formatDuration(currentSeconds);
+                                            const afterLabel = formatDuration(afterSeconds);
                                             if ((Number(deadAirCount) || 0) > 0 || (Number(fillerCount) || 0) > 0) {
                                                 aiStore.addLog({
                                                     id: `upload-cleanup-proposal-${assetId}`,
                                                     type: 'command_suggestions',
                                                     message: french
-                                                        ? `Analyse terminée : ${deadAirCount || 0} silences longs, ${fillerCount || 0} mots de remplissage. Durée estimée : ${beforeLabel} → ${afterLabel}.`
-                                                        : `Analysis complete: ${deadAirCount || 0} long silences, ${fillerCount || 0} filler words. Estimated length: ${beforeLabel} → ${afterLabel}.`,
+                                                        ? `Analyse terminée : ${deadAirCount || 0} silences longs, ${fillerCount || 0} hésitations. ${beforeLabel} → environ ${afterLabel}.`
+                                                        : `Analysis complete: ${deadAirCount || 0} long silences, ${fillerCount || 0} fillers. ${beforeLabel} → about ${afterLabel}.`,
                                                     commandSuggestions: [{ command: cleanupLabel, label: french ? 'Appliquer le nettoyage' : 'Apply cleanup', detail: `${beforeLabel} → ${afterLabel}` }],
                                                     timestamp: new Date().toLocaleTimeString(),
                                                 });
@@ -2715,7 +2745,7 @@ const IDELayout = ({ mode = 'editor' }) => {
 
             <ExportModal
                 isOpen={showExportModal}
-                onClose={() => { setShowExportModal(false); setExportFormatOverride(null); }}
+                onClose={() => { setShowExportModal(false); setExportFormatOverride(null); setExportResolutionOverride(null); }}
                 onExport={handleExportConfirm}
                 onMakeThumbnail={handleMakeExportThumbnail}
                 isExporting={isExporting}
@@ -2724,6 +2754,7 @@ const IDELayout = ({ mode = 'editor' }) => {
                 exportError={exportError}
                 onSaveEditingHabits={handleSaveEditingHabits}
                 initialFormat={exportFormatOverride}
+                initialResolution={exportResolutionOverride}
             />
             <ApprovalDialog />
             {isMobile && <MobileFlow onShare={() => setShowMobileExport(true)} />}
@@ -2809,17 +2840,7 @@ const IDELayout = ({ mode = 'editor' }) => {
                             unused showSidebar flag that only dimmed the screen. */}
                         <MobileEditorMenu onOpenSettings={() => { setActiveTab('settings'); setMobileSheet('media'); }} />
                         <span className="studio-mono-label hidden md:inline">vibed/studio</span>
-                        <button
-                            type="button"
-                            onClick={() => navigate('/dashboard')}
-                            title={t('ideLayout.dashboard', 'Dashboard')}
-                            aria-label={t('ideLayout.dashboard', 'Dashboard')}
-                            className="hidden md:inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors hover:bg-secondary hover:text-foreground"
-                            style={{ color: 'var(--fg-2)', border: '1px solid var(--line-soft)', background: 'rgba(255,255,255,0.025)' }}
-                        >
-                            <LayoutDashboard size={14} aria-hidden="true" />
-                            {t('ideLayout.dashboard', 'Dashboard')}
-                        </button>
+                        <div className="hidden md:block"><WorkspaceNavigation compact active="/editor" /></div>
                     </div>
 
                     {/* Centered project name — click to rename */}
@@ -3402,7 +3423,9 @@ const IDELayout = ({ mode = 'editor' }) => {
                     >
 
                         <div className="flex-1 overflow-hidden flex flex-col">
-                            <ReasoningPanel className="flex-1" onImportMedia={async (files) => handleFileImport({ target: { files }, deferTimelinePlacement: true, referenceMaterial: true })} />
+                            <RecoveryErrorBoundary scope="chat">
+                                <ReasoningPanel className="flex-1" onImportMedia={async (files) => handleFileImport({ target: { files }, deferTimelinePlacement: true, referenceMaterial: true })} />
+                            </RecoveryErrorBoundary>
                         </div>
                     </aside>
 

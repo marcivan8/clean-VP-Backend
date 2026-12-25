@@ -13,6 +13,14 @@
     "openMenu": "Open menu",
     "closeMenu": "Close menu"
   },
+  "workspace": {
+    "navigation": "Workspace navigation",
+    "brand": "VIBED",
+    "dashboard": "Projects",
+    "design": "Design Studio",
+    "planner": "Planner",
+    "style": "ROKA’s memory"
+  },
   "actions": {
     "export": "Export",
     "import": "Import",

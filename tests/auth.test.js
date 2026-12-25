@@ -11,7 +11,7 @@ const VALID_USER    = { id: 'user-test-123', email: 'test@example.com' };
 const VALID_PROFILE = { id: 'user-test-123', email: 'test@example.com', subscription_tier: 'explorer' };
 
 function mockAuthSuccess() {
-    db().auth.getUser.mockResolvedValueOnce({ data: { user: VALID_USER }, error: null });
+    db().auth.getUser.mockResolvedValue({ data: { user: VALID_USER }, error: null });
     db()._mockSingle.mockResolvedValueOnce({ data: VALID_PROFILE, error: null });
 }
 
@@ -39,7 +39,7 @@ describe('Auth guard', () => {
     });
 
     it('returns TOKEN_VALIDATION_FAILED when token is invalid', async () => {
-        db().auth.getUser.mockResolvedValueOnce({
+        db().auth.getUser.mockResolvedValue({
             data:  { user: null },
             error: { code: 'invalid_token', message: 'JWT expired', status: 401 },
         });
@@ -51,7 +51,7 @@ describe('Auth guard', () => {
     });
 
     it('returns 404 when user has no profile yet', async () => {
-        db().auth.getUser.mockResolvedValueOnce({ data: { user: VALID_USER }, error: null });
+        db().auth.getUser.mockResolvedValue({ data: { user: VALID_USER }, error: null });
         db()._mockSingle.mockResolvedValueOnce({
             data:  null,
             error: { code: 'PGRST116', message: 'No rows found' },

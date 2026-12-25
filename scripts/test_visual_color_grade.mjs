@@ -61,6 +61,34 @@ assert.equal(sentPayload.scene.colorGradeDirection, 'Keep skin tones natural', '
 assert.equal(fakeStore.seeks.at(-1), 7, 'playhead is restored after sampling');
 assert.equal(fakeStore.isPlaying, true, 'playback is restored after sampling');
 
+const fallbackApplied = [];
+const fallbackResult = await reviewAndApplyColorGrade({
+  style: 'interview', direction: 'Use a warm, natural look',
+  dependencies: {
+    getStore: () => ({ ...fakeStore, isPlaying: false, seek() {}, setIsPlaying() {} }),
+    surface: { querySelectorAll() { return []; } },
+    captureFrame: async () => { throw new Error('Canvas is not readable.'); },
+    tool: { colorGradeClip(args) { fallbackApplied.push(args); return { success: true }; } },
+  },
+});
+assert.equal(fallbackResult.success, true, 'a capture failure still applies the requested look');
+assert.equal(fallbackResult.visuallyChecked, false, 'the result says the fallback was not visually checked');
+assert.match(fallbackResult.message, /could not be checked/i, 'the user is told the visual check was unavailable');
+assert.deepEqual(fallbackApplied.map(item => item.clipId), ['clip-a', 'clip-b'], 'fallback look reaches every ungraded timeline clip');
+assert.deepEqual(fallbackApplied[0].adjustments, { temperature: 12, tint: 1 }, 'fallback respects the requested warm look');
+
+const noSurfaceApplied = [];
+const noSurfaceResult = await reviewAndApplyColorGrade({
+  direction: 'cinematic',
+  dependencies: {
+    getStore: () => ({ ...fakeStore, isPlaying: false, seek() {}, setIsPlaying() {} }),
+    surface: null,
+    tool: { colorGradeClip(args) { noSurfaceApplied.push(args); return { success: true }; } },
+  },
+});
+assert.equal(noSurfaceResult.success, true, 'missing preview surface does not block applying a look');
+assert.deepEqual(noSurfaceApplied[0].adjustments, { contrast: 108, saturate: 96, temperature: 2, highlights: -8, shadows: 5 }, 'the requested cinematic look is used without frame review');
+
 const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 const auto = read('../client/src/agent/StyleAutopilot.js');
 const grader = read('../client/src/agent/visualColorGrade.js');
@@ -69,12 +97,17 @@ const planner = read('../client/src/agent/EditPlanner.js');
 const compiler = read('../client/src/agent/CommandCompiler.js');
 const engine = read('../client/src/agent/MediaExecutionEngine.js');
 const validator = read('../client/src/agent/ValidationService.js');
+const server = read('../index.js');
+const videoPlayer = read('../client/src/components/Player/VideoPlayer.jsx');
 assert.match(auto, /opts\.reviewAndApplyColorGrade \|\| reviewAndApplyColorGrade/, 'Auto routes its grade step through visual review and supports a testable injected grader');
 assert.match(auto, /step\.key === 'grade'/, 'the Auto grade stage uses the visual-grade path');
 assert.match(grader, /captureReviewFrame/, 'the grade path captures actual player pixels');
 assert.match(grader, /reviewMode: 'color_grade'/, 'grade review sends a dedicated visual-review mode');
 assert.match(grader, /tool\.colorGradeClip\(/, 'vision recommendations are applied to timeline clips');
 assert.match(grader, /markManual: false/, 'visual Auto grades remain distinguishable from user-authored grades');
+assert.match(grader, /visuallyChecked: false/, 'fallback grading reports that no visual check was completed');
+assert.match(server, /'wasm-unsafe-eval'/, 'the production CSP permits MediaPipe WebAssembly compilation');
+assert.match(videoPlayer, /crossOrigin="anonymous"/, 'the native preview video opts into CORS before its source is loaded');
 assert.match(route, /reviewMode === 'color_grade'/, 'the vision endpoint has a color-grade review branch');
 assert.match(route, /const bounded = Math\.max\(min, Math\.min\(max, value\)\)/, 'model-authored grade values are bounded server-side');
 assert.match(route, /return res\.json\(\{ mode: 'color_grade', summary:/, 'the endpoint returns sanitized, structured grade results');

@@ -178,11 +178,10 @@ await check('timeline shortcuts leave Ctrl+C/V and native editing keys to chat i
 
 await check('local chat suggestions follow the selected French platform language', async () => {
     const parser = read('../client/src/agent/IntentParser.js');
-    assert.match(parser, /static _buildCommandSuggestions\(\)[\s\S]*?const isFrench = isFrenchUi\(\)/);
-    assert.match(parser, /Je peux vous aider pour ce montage/);
+    assert.match(parser, /static _buildCommandSuggestions\(prompt = ''\)[\s\S]*?const isFrench = responseLanguageForMessage\(prompt\) === 'fr' \|\| \(!prompt && isFrenchUi\(\)\)/);
+    assert.match(parser, /Que souhaitez-vous modifier dans cette vidéo/);
     assert.match(parser, /Dynamiser le montage/);
-    assert.match(parser, /Prêt à monter la vidéo/);
-    assert.match(parser, /Par quoi souhaitez-vous commencer/);
+        assert.match(parser, /Choisissez une action/);
 });
 
 await check('French locale is sent through both AI request paths and enforced server-side', () => {
@@ -192,8 +191,8 @@ await check('French locale is sent through both AI request paths and enforced se
     const controller = read('../controllers/aiAgentController.js');
     const brain = read('../server/brain/EditorialBrain.js');
     const routes = read('../server/routes/brainRoutes.js');
-    assert.match(parser, /responseLanguage: uiLanguage\(\)/);
-    assert.match(planner, /responseLanguage: uiLanguage\(\)/);
+    assert.match(parser, /responseLanguage: responseLanguageForMessage\(prompt\)/);
+    assert.match(planner, /responseLanguage: intent\?\.responseLanguage \|\| responseLanguageForMessage/);
     assert.match(brainHook, /responseLanguage: uiLanguage\(\)/);
     assert.match(controller, /LANGUE DE RÉPONSE[\s\S]*Le français choisi dans les paramètres/);
     assert.match(controller, /languageInstruction = String\(responseLanguage/);

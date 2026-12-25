@@ -38,7 +38,7 @@ const fr = JSON.parse(read('client/src/locales/fr/editor.json'));
 /** Tab ids declared in the rail, in order, including the footer group. */
 const railIds = (() => {
     const ids = [];
-    for (const name of ['RAIL_TABS', 'RAIL_FOOTER_TABS']) {
+    for (const name of ['RAIL_TABS', 'RAIL_MORE_TABS', 'RAIL_FOOTER_TABS']) {
         const i = RAIL.indexOf(`export const ${name} = [`);
         assert.ok(i > 0, `${name} is missing`);
         const body = RAIL.slice(i, RAIL.indexOf('];', i));

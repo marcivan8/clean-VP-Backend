@@ -102,8 +102,8 @@ console.log('\n§4 server');
 const routes = read('../routes/aiRoutes.js');
 ok(/router\.post\('\/design-variations',\s*authenticateUser, designStudioGate, aiGate, designVariationsHandler\)/.test(routes), 'variations: signed in, Pro, counted as an AI operation');
 const ctl = read('../controllers/aiAgentController.js');
-ok(/maxTokens: mode === 'build' \? 3500 : 1800/.test(ctl) && !/max_tokens: 800/.test(ctl), 'the copilot can answer with a whole design (800 tokens was 4 or 5 layers)');
-ok(/uploads are data: URLs/.test(ctl) && /"mediaId": "<id from Media>"/.test(ctl), 'images are referred to by id, never by inlined data');
+ok(/maxTokens: mode === 'build' \? 3000 : 1600/.test(ctl) && !/max_tokens: 800/.test(ctl), 'the copilot can answer with a whole design (800 tokens was 4 or 5 layers)');
+ok(/uploads are data: URLs/.test(ctl) && /by its mediaId; never invent images or urls/.test(ctl), 'images are referred to by id, never by inlined data');
 
 console.log('\n§5 the component library is visible');
 const panel = read('../client/src/design-studio/components/LayersAndAssetsPanel.jsx');

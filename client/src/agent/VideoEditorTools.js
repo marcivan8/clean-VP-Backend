@@ -2425,7 +2425,7 @@ export class VideoEditorTools {
 
             return {
                 success: true,
-                message: `Extracted ${moments.length} quotable moment(s) onto a new Highlights track: ${moments.map(moment => `[${formatTimelineTime(moment.start)}]${moment.topic ? ` ${moment.topic}` : ''}`).join('; ')}. Select a timecode to jump to it.`,
+                message: `Extracted ${moments.length} quotable moment(s) onto a new Highlights track: ${moments.map(moment => `[${formatTimelineTime(moment.start)}–${formatTimelineTime(moment.end)}]${moment.topic ? ` ${moment.topic}` : ''}`).join('; ')}. Select a timecode to jump to it.`,
                 moments,
             };
         } catch (error) {
@@ -3920,7 +3920,7 @@ export class VideoEditorTools {
      *   default those are left untouched, matching the manual UI's guard —
      *   only apply to all when the user explicitly asked for that.
      */
-    async applyLUT({ lutId, query = '', applyToAll = false } = {}) {
+    async applyLUT({ lutId, query = '', applyToAll = false, clipId = null } = {}) {
         if (!lutId && !query) return { success: false, message: 'lutId or query is required' };
         try {
             const { audioEngineAPI } = await import('../audio-engine/AudioEngineAPI.js');
@@ -3949,21 +3949,22 @@ export class VideoEditorTools {
             for (const track of (state.tracks || [])) {
                 if (track.type !== 'video') continue;
                 for (const clip of (track.clips || [])) {
+                    if (!applyToAll && clipId && clip.id !== clipId && clip.clipId !== clipId) continue;
                     if (!applyToAll && clip.grading?._manuallyAdjusted) { skipped++; continue; }
                     state.updateClip?.(track.id, clip.id, { grading });
                     touched++;
                 }
             }
 
-            // Project-level id/CSS filter kept too: the id is what export
-            // reads (R55/R55b), and the CSS filter still grades the canvas.
-            useTimelineStore.setState({ projectLUTId: lutId, projectLUTFilter: cssFilter });
+            // Project-level LUT is used only for an all-clips request. A
+            // selected-clip grade stays on that clip's renderer-backed data.
+            if (applyToAll) useTimelineStore.setState({ projectLUTId: lutId, projectLUTFilter: cssFilter });
 
             const skippedNote = skipped > 0
                 ? ` (left ${skipped} manually-graded clip(s) untouched — say "apply to all clips" to override)`
                 : '';
             return {
-                success: true,
+                success: touched > 0,
                 message: `✓ Applied "${lut.display_name || lut.name || lutId}" to ${touched} clip(s)${skippedNote}.`,
                 lutId, cssFilter, touched, skipped,
             };

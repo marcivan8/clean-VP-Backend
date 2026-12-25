@@ -183,6 +183,15 @@ check('the Shorts panel no longer calls its own output too long', () => {
     }
 });
 
+check('finished shorts with verified captions do not show the missing-caption warning', () => {
+    const profile = PP.PLATFORM_PROFILES.tiktok;
+    const short = { start: 0, end: 30, finishedAt: 123, finishedWith: ['captions (26, generated from the transcript)'] };
+    const notes = PP.profileNotes(short, profile, { hasCaptions: false, finishedWithCaptions: true });
+    assert.equal(notes.some(n => n.code === 'captions'), false);
+    const unfinishedNotes = PP.profileNotes({ start: 0, end: 30 }, profile, { hasCaptions: false });
+    assert.equal(unfinishedNotes.some(n => n.code === 'captions'), true, 'unfinished shorts should still flag genuinely missing captions');
+});
+
 log('\n── 5. Count follows length, not the other way round ──');
 
 check('fewer shorts come back when each one is longer', () => {

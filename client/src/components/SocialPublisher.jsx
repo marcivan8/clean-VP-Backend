@@ -106,13 +106,17 @@ function formatNote(provider, format, t) {
 }
 
 export default function SocialPublisher({ short, mediaUrl, editContext, sourceId, defaultTitle, video, contextProjectId, onScheduled,
-    rokaSourceId, rokaDraft = null, initialRokaRequest = '', onRokaStarted, onRokaPrepared, beforeSubmit, onGoalScheduled, onGoalFailure, allowPublishNow = true }) {
+    rokaSourceId, rokaDraft = null, initialRokaRequest = '', initialProvider = '', onRokaStarted, onRokaPrepared, beforeSubmit, onGoalScheduled, onGoalFailure, allowPublishNow = true }) {
     const { t } = useTranslation('editor');
     const sourceKey = sourceId || short?.id || null;
     const format = useMemo(() => postFormat(video), [video]);
     const [destinations, setDestinations] = useState([]);
     const [posts, setPosts] = useState([]);
-    const [provider, setProvider] = useState(short?.platform === 'reels' ? 'instagram' : 'youtube');
+    const [provider, setProvider] = useState(() => {
+        const requested = String(initialProvider || '').toLowerCase();
+        return ['instagram', 'youtube', 'tiktok', 'facebook'].includes(requested)
+            ? requested : (short?.platform === 'reels' ? 'instagram' : 'youtube');
+    });
     const [title, setTitle] = useState(short?.title || defaultTitle || '');
     const [caption, setCaption] = useState(short?.description || '');
     const [context, setContext] = useState(short?.description || short?.title || defaultTitle || '');

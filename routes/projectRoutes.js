@@ -18,14 +18,110 @@ const storageConfig                      = require('../config/storage');
 const { deleteProjectFiles }             = require('../services/projectFiles');
 const { exportProtection }               = require('../services/social/scheduledExports');
 
+const MAX_ROKA_CHECKPOINT_BYTES = 48 * 1024 * 1024;
+
+// Declared before the first route that uses it (a const is not hoisted).
+const authMiddleware =
+    process.env.NODE_ENV === 'production' ? authenticateUser : optionalAuth;
+
+async function getOwnedProject(projectId, userId) {
+    const { data, error } = await supabaseAdmin.from('projects').select('id, user_id')
+        .eq('id', projectId).eq('user_id', userId).maybeSingle();
+    if (error) throw error;
+    return data;
+}
+
+function rokaCheckpointPath(userId, projectId) {
+    return `roka-checkpoints/${userId}/${projectId}.json`;
+}
+
+function localRokaCheckpointPath(userId, projectId) {
+    return path.join(__dirname, '..', 'uploads', 'roka-checkpoints', userId, `${projectId}.json`);
+}
+
+// Store a recovery copy after the browser has already committed it locally.
+// The editor does not wait on this endpoint before it starts a ROKA action.
+router.put('/:id/roka-checkpoint', authMiddleware, async (req, res) => {
+    const userId = resolveUserId(req);
+    const projectId = req.params.id;
+    const checkpoint = req.body?.checkpoint;
+    if (!userId) return res.status(401).json({ error: 'Sign in required' });
+    if (!checkpoint || checkpoint.version !== 1 || checkpoint.projectId !== projectId || !checkpoint.snapshot?._timelineState) {
+        return res.status(400).json({ error: 'Invalid recovery checkpoint' });
+    }
+    try {
+        const project = await getOwnedProject(projectId, userId);
+        if (!project) return res.status(404).json({ error: 'Project not found' });
+        const serialized = JSON.stringify(checkpoint);
+        if (Buffer.byteLength(serialized, 'utf8') > MAX_ROKA_CHECKPOINT_BYTES) {
+            return res.status(413).json({ error: 'Recovery checkpoint is too large' });
+        }
+        if (storageConfig.bucket && !storageConfig.useLocalStorage) {
+            await storageConfig.bucket.file(rokaCheckpointPath(userId, projectId)).save(serialized, {
+                contentType: 'application/json', resumable: false,
+            });
+        } else {
+            const filePath = localRokaCheckpointPath(userId, projectId);
+            fs.mkdirSync(path.dirname(filePath), { recursive: true });
+            fs.writeFileSync(filePath, serialized, 'utf8');
+        }
+        return res.json({ saved: true });
+    } catch (error) {
+        console.error('[projects] ROKA checkpoint backup failed:', error.message);
+        return res.status(503).json({ error: 'Could not save recovery checkpoint' });
+    }
+});
+
+router.get('/:id/roka-checkpoint', authMiddleware, async (req, res) => {
+    const userId = resolveUserId(req);
+    const projectId = req.params.id;
+    if (!userId) return res.status(401).json({ error: 'Sign in required' });
+    try {
+        const project = await getOwnedProject(projectId, userId);
+        if (!project) return res.status(404).json({ error: 'Project not found' });
+        let serialized;
+        if (storageConfig.bucket && !storageConfig.useLocalStorage) {
+            const file = storageConfig.bucket.file(rokaCheckpointPath(userId, projectId));
+            const [exists] = await file.exists();
+            if (!exists) return res.status(404).json({ error: 'No recovery checkpoint' });
+            const [contents] = await file.download();
+            serialized = contents.toString('utf8');
+        } else {
+            const filePath = localRokaCheckpointPath(userId, projectId);
+            if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'No recovery checkpoint' });
+            serialized = fs.readFileSync(filePath, 'utf8');
+        }
+        return res.type('application/json').send(serialized);
+    } catch (error) {
+        console.error('[projects] ROKA checkpoint read failed:', error.message);
+        return res.status(503).json({ error: 'Could not load recovery checkpoint' });
+    }
+});
+
+router.delete('/:id/roka-checkpoint', authMiddleware, async (req, res) => {
+    const userId = resolveUserId(req);
+    const projectId = req.params.id;
+    if (!userId) return res.status(401).json({ error: 'Sign in required' });
+    try {
+        const project = await getOwnedProject(projectId, userId);
+        if (!project) return res.status(404).json({ error: 'Project not found' });
+        if (storageConfig.bucket && !storageConfig.useLocalStorage) {
+            await storageConfig.bucket.file(rokaCheckpointPath(userId, projectId)).delete({ ignoreNotFound: true });
+        } else {
+            fs.rmSync(localRokaCheckpointPath(userId, projectId), { force: true });
+        }
+        return res.json({ deleted: true });
+    } catch (error) {
+        console.error('[projects] ROKA checkpoint delete failed:', error.message);
+        return res.status(503).json({ error: 'Could not delete recovery checkpoint' });
+    }
+});
+
 // Accept the thumbnail in memory (max 2 MB — more than enough for a JPEG thumb)
 const upload = multer({
     storage: multer.memoryStorage(),
     limits:  { fileSize: 2 * 1024 * 1024 },
 });
-
-const authMiddleware =
-    process.env.NODE_ENV === 'production' ? authenticateUser : optionalAuth;
 
 function resolveUserId(req) {
     if (req.user?.id) return req.user.id;
@@ -126,6 +222,9 @@ router.delete('/:id', authMiddleware, async (req, res) => {
 
         const { error: delErr } = await supabaseAdmin.from('projects').delete().eq('id', projectId).eq('user_id', userId);
         if (delErr) throw delErr;
+        if (!storageConfig.bucket || storageConfig.useLocalStorage) {
+            fs.rmSync(localRokaCheckpointPath(userId, projectId), { force: true });
+        }
 
         console.log(`[projects] DELETE ${projectId}: ${report.deleted.length} file(s) deleted, ${report.kept.length} kept (used by another project)`);
         return res.json({ success: true, filesDeleted: report.deleted.length, filesKept: report.kept.length });

@@ -45,7 +45,7 @@ const PROVIDER_LABEL = { youtube: 'YouTube', instagram: 'Instagram', tiktok: 'Ti
 
 const surface = { background: '#ffffff', border: '1px solid var(--line)', borderRadius: 18, boxShadow: '0 12px 30px rgba(20,31,48,.07)' };
 const ghostBtn = {
-    background: '#ffffff', color: 'var(--fg)', border: '1px solid rgba(17,24,39,.14)', borderRadius: 999,
+    background: '#ffffff', color: '#111827', border: '1px solid rgba(17,24,39,.14)', borderRadius: 999,
     minHeight: 44, padding: '0 16px', fontFamily: 'var(--f-sans)', fontSize: 14, fontWeight: 600,
     cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8,
 };
@@ -110,8 +110,10 @@ export default function PlannerPage() {
     const [dragId, setDragId] = useState(null);
     const [hasAnyPosts, setHasAnyPosts] = useState(null);
     const [newPostOpen, setNewPostOpen] = useState(false);
+    const [returnProject, setReturnProject] = useState(null);
     const [newPostSourceId, setNewPostSourceId] = useState(null);
     const [newPostRequest, setNewPostRequest] = useState('');
+    const [newPostPlatform, setNewPostPlatform] = useState('');
     const [newPostProjectId, setNewPostProjectId] = useState(null);
     const [platformRunId, setPlatformRunId] = useState('');
     const [platformStepId, setPlatformStepId] = useState('');
@@ -130,6 +132,14 @@ export default function PlannerPage() {
     useEffect(() => {
         try {
             const url = new URL(window.location.href);
+            const returnProjectId = url.searchParams.get('returnProjectId');
+            const returnProjectName = url.searchParams.get('returnProjectName');
+            if (returnProjectId) {
+                setReturnProject({ id: returnProjectId, name: returnProjectName || 'video project' });
+                url.searchParams.delete('returnProjectId');
+                url.searchParams.delete('returnProjectName');
+                window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+            }
             const plannerPostProjectId = url.searchParams.get('plannerPostProjectId');
             const plannerPostError = url.searchParams.get('plannerPostError');
             if (plannerPostProjectId) {
@@ -144,6 +154,7 @@ export default function PlannerPage() {
             }
             if (url.searchParams.get('rokaCompose') !== '1') return;
             setNewPostRequest(String(url.searchParams.get('rokaRequest') || '').slice(0, 500));
+            setNewPostPlatform(String(url.searchParams.get('rokaPlatform') || '').toLowerCase());
             setNewPostSourceId(null);
             setNewPostOpen(true);
             setNewPostProjectId(url.searchParams.get('rokaProjectId'));
@@ -152,6 +163,7 @@ export default function PlannerPage() {
             url.searchParams.delete('rokaProjectId');
             url.searchParams.delete('rokaCompose');
             url.searchParams.delete('rokaRequest');
+            url.searchParams.delete('rokaPlatform');
             url.searchParams.delete('rokaRunId');
             url.searchParams.delete('rokaStepId');
             window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
@@ -329,9 +341,10 @@ export default function PlannerPage() {
                 initialExportId={newPostSourceId}
                 initialRequest={newPostRequest}
                 initialProjectId={newPostProjectId}
+                initialPlatform={newPostPlatform}
                 platformRunId={platformRunId}
                 platformStepId={platformStepId}
-                onClose={() => { setNewPostOpen(false); setNewPostSourceId(null); setNewPostRequest(''); setNewPostProjectId(null); setPlatformRunId(''); setPlatformStepId(''); }}
+                onClose={() => { setNewPostOpen(false); setNewPostSourceId(null); setNewPostRequest(''); setNewPostProjectId(null); setNewPostPlatform(''); setPlatformRunId(''); setPlatformStepId(''); }}
                 onScheduled={async (post) => {
                     if (platformRunId && platformStepId && post) {
                         const { completePlatformWorkflowStep, blockPlatformWorkflowStep } = await import('../agent/runs/platformWorkflowRuntime.js');
@@ -377,6 +390,9 @@ export default function PlannerPage() {
                         </p>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        {returnProject && <button type="button" onClick={() => navigate(`/editor/${encodeURIComponent(returnProject.id)}`)} style={{ ...ghostBtn, minHeight: 44 }}>
+                            <ArrowLeft size={14} /> {`Back to ${returnProject.name}`}
+                        </button>}
                         {view !== 'performance' && <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: 4, border: '1px solid var(--line)', borderRadius: 999, background: 'rgba(255,255,255,.025)' }}>
                             <button type="button" aria-label={t('planner.prev', 'Previous month')} onClick={() => shiftMonth(-1)} style={{ ...ghostBtn, minHeight: 36, width: 36, justifyContent: 'center', padding: 0, border: 'none', background: 'transparent' }}><ChevronLeft size={16} /></button>
                             <span style={{ minWidth: isMobile ? 124 : 150, textAlign: 'center', fontWeight: 650, textTransform: 'capitalize', fontSize: 14 }}>{monthLabel}</span>
@@ -665,7 +681,7 @@ function PostCard({ post, isPro, busy, timeFmt, t, onReschedule, onCancel, onMar
  * R175: pick one of the user's recent exports (any project), then the same
  * publisher the Shorts panel and Export screen use.
  */
-function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = null, initialProjectId = null, initialRequest = '', platformRunId = '', platformStepId = '' }) {
+function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = null, initialProjectId = null, initialRequest = '', initialPlatform = '', platformRunId = '', platformStepId = '' }) {
     const navigate = useNavigate();
     const [state, setState] = useState({ loading: true, exports: [], error: null, storageUnavailable: false });
     const [exportReloadKey, setExportReloadKey] = useState(0);
@@ -933,6 +949,7 @@ function NewPostDialog({ t, isMobile, onClose, onScheduled, initialExportId = nu
                             rokaSourceId={picked.id}
                             rokaDraft={rokaDraft}
                             initialRokaRequest={initialRequest}
+                            initialProvider={initialPlatform}
                             contextProjectId={picked.projectId || null}
                             defaultTitle={picked.projectName || ''}
                             video={video}

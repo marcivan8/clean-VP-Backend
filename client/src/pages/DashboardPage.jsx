@@ -13,6 +13,7 @@ import ReactDOM from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Logo } from '../components/Logo.jsx';
+import WorkspaceNavigation from '../components/WorkspaceNavigation.jsx';
 import {
     Lock, Search, Sparkles, Film, Palette, Users, ArrowRight, ArrowUpRight,
     ShieldCheck, Menu, X,
@@ -74,6 +75,8 @@ function blankProjectSkeleton() {
 }
 
 function projectDurationFromTimeline(project) {
+    const storedDuration = Number(project?.duration);
+    if (Number.isFinite(storedDuration) && storedDuration > 0) return storedDuration;
     const timeline = project?.timeline_state || project?.timelineState || {};
     return contentEndOf(timeline.tracks || [], 0);
 }
@@ -282,7 +285,7 @@ function ProjectCard({ project, onOpen, onRename, onDuplicate, onDelete, isMobil
                     display: 'flex', alignItems: 'center', gap: 6,
                     pointerEvents: 'none',
                 }}>
-                    <span style={{
+                    {!project.isDesign && <span style={{
                         padding: '2px 6px',
                         borderRadius: 'var(--r-xs)',
                         background: 'rgba(0,0,0,0.55)',
@@ -295,7 +298,7 @@ function ProjectCard({ project, onOpen, onRename, onDuplicate, onDelete, isMobil
                         color: 'var(--fg-2)',
                     }}>
                         {isLandscape ? '16:9' : '9:16'}
-                    </span>
+                    </span>}
                     {project.isDesign && (
                         <span style={{
                             padding: '2px 6px',
@@ -370,9 +373,9 @@ function ProjectCard({ project, onOpen, onRename, onDuplicate, onDelete, isMobil
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="caption" style={{ fontSize: 12 }}>
+                    {!project.isDesign && <span className="caption" style={{ fontSize: 12 }}>
                         {formatDuration(projectDurationFromTimeline(project))}
-                    </span>
+                    </span>}
                     <span className="caption" style={{ marginLeft: 'auto', fontSize: 12 }}>
                         {formatDate(project.updated_at, t, i18n.language)}
                     </span>
@@ -1120,99 +1123,8 @@ export default function DashboardPage() {
                         </span>
                     </button>
 
-                    {/* Desktop Navigation Links */}
-                    <div className="nav-only-desktop font-medium" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <button
-                            onClick={() => navigate('/dashboard')}
-                            style={{
-                                background: 'rgba(255, 255, 255, 0.09)',
-                                border: '1px solid rgba(255, 255, 255, 0.16)',
-                                color: '#FFFFFF',
-                                fontSize: 13,
-                                fontWeight: 600,
-                                padding: '6px 14px',
-                                borderRadius: 999,
-                                cursor: 'pointer',
-                                display: 'flex', alignItems: 'center', gap: 7,
-                                boxShadow: '0 2px 10px rgba(0, 0, 0, 0.25)',
-                            }}
-                        >
-                            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#00E5FF', boxShadow: '0 0 8px rgba(0, 229, 255, 0.6)' }} />
-                            Projects
-                        </button>
-
-                        {MARKET_ENABLED && <button
-                            onClick={() => navigate('/marketplace')}
-                            style={{
-                                background: 'transparent',
-                                border: 'none',
-                                color: 'var(--fg-3)',
-                                fontSize: 13,
-                                padding: '6px 12px',
-                                borderRadius: 999,
-                                cursor: 'pointer',
-                                transition: 'color 0.15s',
-                            }}
-                            onMouseEnter={e => e.currentTarget.style.color = 'var(--fg)'}
-                            onMouseLeave={e => e.currentTarget.style.color = 'var(--fg-3)'}
-                        >
-                            Marketplace
-                        </button>}
-
-                        <button
-                            onClick={() => navigate('/design')}
-                            style={{
-                                background: 'transparent',
-                                border: 'none',
-                                color: 'var(--fg-3)',
-                                fontSize: 13,
-                                padding: '6px 12px',
-                                borderRadius: 999,
-                                cursor: 'pointer',
-                                transition: 'color 0.15s',
-                            }}
-                            onMouseEnter={e => e.currentTarget.style.color = 'var(--fg)'}
-                            onMouseLeave={e => e.currentTarget.style.color = 'var(--fg-3)'}
-                        >
-                            Design Studio
-                        </button>
-
-                        <button
-                            onClick={() => navigate('/planner')}
-                            style={{
-                                background: 'transparent',
-                                border: 'none',
-                                color: 'var(--fg-3)',
-                                fontSize: 13,
-                                padding: '6px 12px',
-                                borderRadius: 999,
-                                cursor: 'pointer',
-                                transition: 'color 0.15s',
-                            }}
-                            onMouseEnter={e => e.currentTarget.style.color = 'var(--fg)'}
-                            onMouseLeave={e => e.currentTarget.style.color = 'var(--fg-3)'}
-                        >
-                            {t('planner.title', 'Planner')}
-                        </button>
-
-                        <button
-                            onClick={() => navigate('/style')}
-                            style={{
-                                background: 'transparent',
-                                border: 'none',
-                                color: 'var(--fg-3)',
-                                fontSize: 13,
-                                padding: '6px 12px',
-                                borderRadius: 999,
-                                cursor: 'pointer',
-                                transition: 'color 0.15s',
-                            }}
-                            onMouseEnter={e => e.currentTarget.style.color = 'var(--fg)'}
-                            onMouseLeave={e => e.currentTarget.style.color = 'var(--fg-3)'}
-                        >
-                            {t('yourStyleShort', 'ROKA’s memory')}
-                        </button>
-                    </div>
+                    {/* Shared workspace destinations; account, search and billing remain in this shell. */}
+                    <div className="nav-only-desktop"><WorkspaceNavigation embedded active="/dashboard" /></div>
 
                     {/* Pro Status Badge & Quota Stats (Strictly NO EMOJIS) */}
                     <div className="nav-only-desktop" style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>

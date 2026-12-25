@@ -10,12 +10,12 @@ import { mapTranscriptToTimeline } from './transcriptMap.js';
  * in source time (transcriptVerified); older projects without that marker use
  * every entry; with no per-file transcript, the store's timeline captions.
  */
-export function getDisplayWords({ transcripts, transcriptVerified, tracks, assets, captions }) {
+export function getDisplayWords({ transcripts, transcriptsByAsset, transcriptVerified, tracks, assets, captions }) {
     const all = transcripts && typeof transcripts === 'object' ? transcripts : {};
     if (Object.keys(all).length > 0) {
         const verified = Object.fromEntries(Object.entries(all).filter(([k]) => transcriptVerified?.[k]));
         const source = Object.keys(verified).length > 0 ? verified : all;
-        const mapped = mapTranscriptToTimeline({ tracks, assets, transcripts: source });
+        const mapped = mapTranscriptToTimeline({ tracks, assets, transcripts: source, transcriptsByAsset });
         if (mapped.length > 0) return mapped;
     }
     return (Array.isArray(captions) ? captions : [])

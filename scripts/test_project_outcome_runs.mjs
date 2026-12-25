@@ -60,7 +60,7 @@ const api = await readFile(new URL('../client/src/agent/runs/runsApi.js', import
 ok(/activities: run\.activities/.test(api) && /currentDomain: run\.currentDomain/.test(api), 'domain activity checkpoints persist with the task');
 const designCopilot = await readFile(new URL('../client/src/design-studio/components/DesignStudioAiDirector.jsx', import.meta.url), 'utf8');
 ok(/loadLatest\(projectId\)/.test(designCopilot) && /run\.stage === 'design_studio' && run\.retrySafe/.test(designCopilot), 'Design Studio restores only its own safely retryable task');
-ok(/handleExecute\(recoverableRun\.goal\?\.request, recoverableRun\)/.test(designCopilot) && /Resume saved request/.test(designCopilot), 'Design Studio resumes the exact saved prompt after a blocker');
+ok(/handleExecute\(recoverableRun\.goal\?\.request, recoverableRun\)/.test(designCopilot) && /Try again/.test(designCopilot), 'Design Studio resumes the exact saved prompt after a blocker');
 const planner = await readFile(new URL('../client/src/pages/PlannerPage.jsx', import.meta.url), 'utf8');
 ok(/\/api\/agent-runs\/active/.test(planner) && /planner-agent-runs/.test(planner) && /navigate\(`\/editor\//.test(planner), 'the Planner surfaces active outcomes, blockers, and a route back to the owning project');
 const compiler = await readFile(new URL('../client/src/agent/CommandCompiler.js', import.meta.url), 'utf8');

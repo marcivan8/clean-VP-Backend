@@ -184,8 +184,8 @@
       "execution": "This Brain response is advisory only; do not claim Auto ran or report an edit as complete."
     }
   },
-  "commandCount": 77,
-  "registryDeclaredCount": 75,
+  "commandCount": 81,
+  "registryDeclaredCount": 79,
   "supplementCount": 2,
   "commands": [
     {
@@ -232,6 +232,25 @@
       "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
       "destructive": false,
       "readOnly": true,
+      "macro": null
+    },
+    {
+      "id": "list_scheduled_posts",
+      "executes": "list_scheduled_posts",
+      "phrase": "what posts are scheduled",
+      "category": "analysis",
+      "registryDeclared": true,
+      "label": "List scheduled posts",
+      "summary": "Read the upcoming Planner publications and report their date, platform and status.",
+      "requires": [],
+      "prefers": [],
+      "provides": [],
+      "inputs": [],
+      "effects": "May update timeline or project state.",
+      "cost": "local",
+      "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
+      "destructive": false,
+      "readOnly": false,
       "macro": null
     },
     {
@@ -750,8 +769,38 @@
       "macro": null
     },
     {
+      "id": "prepare_social_post",
+      "executes": "prepare_social_post",
+      "phrase": "Prepare a social post",
+      "category": "export",
+      "registryDeclared": true,
+      "label": "Prepare a social post",
+      "summary": "Open a Planner draft with this project and the user’s post brief; scheduling still requires approval.",
+      "requires": [],
+      "prefers": [],
+      "provides": [],
+      "inputs": [
+        {
+          "name": "platform",
+          "type": "enum",
+          "values": [
+            "instagram",
+            "tiktok",
+            "youtube",
+            "facebook"
+          ]
+        }
+      ],
+      "effects": "May update timeline or project state.",
+      "cost": "local",
+      "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
+      "destructive": false,
+      "readOnly": false,
+      "macro": null
+    },
+    {
       "id": "queue_export",
-      "executes": "queue_export",
+      "executes": "export_video",
       "phrase": "Export",
       "category": "export",
       "registryDeclared": true,
@@ -767,6 +816,17 @@
           "name": "platform",
           "type": "text",
           "optional": true
+        },
+        {
+          "name": "resolution",
+          "type": "enum",
+          "values": [
+            "480p",
+            "720p",
+            "1080p",
+            "1440p",
+            "4k"
+          ]
         }
       ],
       "effects": "May update timeline or project state.",
@@ -1045,6 +1105,44 @@
       "registryDeclared": true,
       "label": "Open Design Studio",
       "summary": "Opens the Figma-class Design Studio to create video thumbnails, social graphics, packaging, or marketing collateral.",
+      "requires": [],
+      "prefers": [],
+      "provides": [],
+      "inputs": [],
+      "effects": "May update timeline or project state.",
+      "cost": "local",
+      "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
+      "destructive": false,
+      "readOnly": false,
+      "macro": null
+    },
+    {
+      "id": "open_planner",
+      "executes": "open_planner",
+      "phrase": "Open Planner",
+      "category": "text",
+      "registryDeclared": true,
+      "label": "Open Planner",
+      "summary": "Save the current video project and open its publishing Planner.",
+      "requires": [],
+      "prefers": [],
+      "provides": [],
+      "inputs": [],
+      "effects": "May update timeline or project state.",
+      "cost": "local",
+      "verification": "Require a checked execution result and verify the resulting timeline or asset state before reporting success.",
+      "destructive": false,
+      "readOnly": false,
+      "macro": null
+    },
+    {
+      "id": "open_saved_design",
+      "executes": "open_saved_design",
+      "phrase": "open saved thumbnail",
+      "category": "text",
+      "registryDeclared": true,
+      "label": "Open this project’s saved design",
+      "summary": "Open a saved thumbnail or design associated with the current video project.",
       "requires": [],
       "prefers": [],
       "provides": [],
