@@ -6,6 +6,9 @@ import { mapSourceIntervalToTimelineSegments, mapSourceTimeToTimeline, mapTimeli
 import { resampleMonoPcm } from './audioResample.js';
 import { handleWebGLContextLost, handleWebGLContextRestored } from './webglContextLifecycle.js';
 import { audioEngineAPI } from '../audio-engine/AudioEngineAPI.js';
+import colorGradeScale from '../../../shared/colorGradeScale.cjs';
+
+const { normalizeColorGradeScale } = colorGradeScale;
 
 /**
  * Playback State Machine
@@ -890,15 +893,15 @@ class PlaybackEngine {
             const parsed = Number(value);
             return Number.isFinite(parsed) ? parsed : fallback;
         };
-        const readPercent = value => Math.max(0, Math.min(200, readValue(value, 100)));
+        const scale = normalizeColorGradeScale(params);
 
         // Global
         // Zero is a valid authored value (black, no contrast, or grayscale),
         // so use nullish/finite defaults rather than `value || default`.
         // Keep preview limits identical to color_grade's export compiler.
-        this.gradingParams.brightness = readPercent(params.brightness) / 100.0;
-        this.gradingParams.contrast = readPercent(params.contrast) / 100.0;
-        this.gradingParams.saturation = readPercent(params.saturate ?? params.saturation) / 100.0;
+        this.gradingParams.brightness = scale.brightness;
+        this.gradingParams.contrast = scale.contrast;
+        this.gradingParams.saturation = scale.saturation;
         this.gradingParams.hueRotate = Math.max(-180, Math.min(180, readValue(params.hueRotate, 0)));
 
         // Selective
@@ -938,12 +941,12 @@ class PlaybackEngine {
             const v = readValue(value, fallback);
             return Math.max(min, Math.min(max, v));
         };
-        this.gradingParams.temperature = readClamp(params.temperature, -100, 100, 0) / 100.0;
-        this.gradingParams.tint = readClamp(params.tint, -100, 100, 0) / 100.0;
-        this.gradingParams.exposure = readClamp(params.exposure, -100, 100, 0) / 100.0;
-        this.gradingParams.highlights = readClamp(params.highlights, -100, 100, 0) / 100.0;
-        this.gradingParams.shadows = readClamp(params.shadows, -100, 100, 0) / 100.0;
-        this.gradingParams.vibrance = readClamp(params.vibrance, -100, 100, 0) / 100.0;
+        this.gradingParams.temperature = scale.temperature;
+        this.gradingParams.tint = scale.tint;
+        this.gradingParams.exposure = scale.exposure;
+        this.gradingParams.highlights = scale.highlights;
+        this.gradingParams.shadows = scale.shadows;
+        this.gradingParams.vibrance = scale.vibrance;
 
         // Color Wheels conversion (puck coords x,y in range -46..46, level in -100..100)
         const parseWheel = (wheel) => {

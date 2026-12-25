@@ -423,10 +423,24 @@ export async function runAutopilot(request, opts = {}) {
             const label = stepLabel(step.key);
             if (res?.success) done.push(label);
             else skipped.push(describeSkipped(label, res?.message ? String(res.message).slice(0, 90) : ''));
-            const sceneQualityWarning = step.key === 'finish' && res?.details?.visualQuality?.status === 'needs_review'
-                ? (Array.isArray(res.details.visualQuality.reasons) ? res.details.visualQuality.reasons : []).join(' ')
-                : '';
-            if (sceneQualityWarning) skipped.push(uiLanguage() === 'fr' ? 'La composition graphique doit être vérifiée.' : `Scene composition needs review: ${sceneQualityWarning}`);
+            const finishWarnings = [];
+            if (step.key === 'finish' && res?.details?.visualQuality?.status === 'needs_review') {
+                const reasons = Array.isArray(res.details.visualQuality.reasons) ? res.details.visualQuality.reasons : [];
+                finishWarnings.push(reasons.join(' ') || (isFrench() ? 'La composition graphique doit être vérifiée.' : 'The graphic composition needs review.'));
+            }
+            if (step.key === 'finish' && res?.details?.cameraMotion?.generated > 0
+                && res.details.cameraMotion.stored < res.details.cameraMotion.generated) {
+                finishWarnings.push(isFrench() ? 'Certains mouvements de caméra n’ont pas été enregistrés.' : 'Some camera moves were not stored.');
+            }
+            if (step.key === 'finish' && res?.details?.motionGraphics?.generated > 0
+                && res.details.motionGraphics.stored < res.details.motionGraphics.generated) {
+                finishWarnings.push(isFrench() ? 'Certains graphismes n’ont pas été enregistrés.' : 'Some motion graphics were not stored.');
+            }
+            if (step.key === 'finish'
+                && Number(res?.details?.capabilities?.soundEffects?.requested) > Number(res?.details?.capabilities?.soundEffects?.placed)) {
+                finishWarnings.push(isFrench() ? 'Certains effets sonores n’ont pas été ajoutés.' : 'Some sound effects were not added.');
+            }
+            if (finishWarnings.length) skipped.push(`${label} (${finishWarnings.join(' ')})`);
             const details = step.key === 'finish' && res?.details && typeof res.details === 'object'
                 ? {
                     ...(Array.isArray(res.details.applied) ? { applied: res.details.applied.slice(0, 12) } : {}),
@@ -440,6 +454,14 @@ export async function runAutopilot(request, opts = {}) {
                         targetBodyScenes: Number(res.details.visualQuality.targetBodyScenes) || 0,
                         longestGraphicFreeStretch: Number(res.details.visualQuality.longestGraphicFreeStretch) || 0,
                         reasons: (Array.isArray(res.details.visualQuality.reasons) ? res.details.visualQuality.reasons : []).slice(0, 5).map(value => String(value).slice(0, 180)),
+                    } } : {}),
+                    ...(res.details.cameraMotion && typeof res.details.cameraMotion === 'object' ? { cameraMotion: {
+                        generated: Number(res.details.cameraMotion.generated) || 0,
+                        stored: Number(res.details.cameraMotion.stored) || 0,
+                    } } : {}),
+                    ...(res.details.motionGraphics && typeof res.details.motionGraphics === 'object' ? { motionGraphics: {
+                        generated: Number(res.details.motionGraphics.generated) || 0,
+                        stored: Number(res.details.motionGraphics.stored) || 0,
                     } } : {}),
                     ...(Array.isArray(res.details.techniques) ? { techniques: res.details.techniques.slice(0, 8).map(x => String(x).slice(0, 60)) } : {}),
                     ...(res.details.quality?.checked ? { quality: {
@@ -466,7 +488,7 @@ export async function runAutopilot(request, opts = {}) {
             stepReports.push({
                 key: step.key,
                 label,
-                status: sceneQualityWarning ? 'needs_review' : res?.success ? 'complete' : 'skipped',
+                status: finishWarnings.length ? 'needs_review' : res?.success ? 'complete' : 'skipped',
                     ...(res?.message ? { message: safeStepReason(res.message) || String(res.message).slice(0, 240) } : {}),
                 ...(details ? { details } : {}),
             });

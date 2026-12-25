@@ -275,7 +275,7 @@ await check('POST /api/audio/enhance queues the "enhance" action', () => {
     const src = read('routes/audioRoutes.js');
     assert.match(src, /router\.post\('\/enhance', optionalAuth/);
     assert.match(src, /action: 'enhance'/);
-    assert.match(read('jobs/audioProcessor.js'), /case 'enhance': \{[\s\S]{0,600}audioFilters\(ENHANCE_VOICE_FILTERS\)/);
+    assert.match(read('jobs/audioProcessor.js'), /case 'enhance': \{[\s\S]{0,1500}audioFilters\(ENHANCE_VOICE_FILTERS\)/);
 });
 let hasFfmpeg = false;
 try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); hasFfmpeg = true; } catch { /* optional */ }

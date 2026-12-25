@@ -26,6 +26,9 @@ import PresetCard                from './PresetCard.jsx';
 import StockCard                 from './StockCard.jsx';
 import BrollSuggestionCard       from './BrollSuggestionCard.jsx';
 import PresetApprovalModal       from './PresetApprovalModal.jsx';
+import stockAssetSafety from '../../../shared/stockAssetSafety.cjs';
+
+const { isLicensedPlayableStock, timelineVideoEnd, clampStockInterval } = stockAssetSafety;
 
 const TABS = [
     { key: 'sfx',     labelKey: 'assetPanel.tabSfx',     icon: Music2  },
@@ -200,15 +203,25 @@ export default function AssetPanel({ onClose, initialTab = 'sfx' }) {
 
     // Stock action handlers
     const handleStockAddToTimeline = useCallback(item => {
+        if (!isLicensedPlayableStock(item)) {
+            setStockError(t('assetPanel.stockNotLicensed', 'This preview is watermarked or has no verified license, so it cannot be added.'));
+            return;
+        }
         const store = useTimelineStore.getState();
+        const interval = clampStockInterval(store.currentTime, item.duration || 4, timelineVideoEnd(store));
+        if (!interval) { setStockError(t('assetPanel.stockOutsideVideo', 'There is no room left in the video for this clip.')); return; }
         const exists = (store.assets || []).some(a => a.id === item.id);
         if (!exists) {
             store.addAssets?.([item]);
         }
-        store.addAssetToTimeline?.(item);
+        store.addOverlayClip?.(item, { ...interval, scale: 4, x: 50, y: 50, kind: 'video' });
     }, []);
 
     const handleStockAddToBin = useCallback(item => {
+        if (!isLicensedPlayableStock(item)) {
+            setStockError(t('assetPanel.stockNotLicensed', 'This preview is watermarked or has no verified license, so it cannot be added.'));
+            return;
+        }
         const store = useTimelineStore.getState();
         const exists = (store.assets || []).some(a => a.id === item.id);
         if (!exists) {
@@ -217,7 +230,13 @@ export default function AssetPanel({ onClose, initialTab = 'sfx' }) {
     }, []);
 
     const handleStockAddAsOverlay = useCallback(item => {
+        if (!isLicensedPlayableStock(item)) {
+            setStockError(t('assetPanel.stockNotLicensed', 'This preview is watermarked or has no verified license, so it cannot be added.'));
+            return;
+        }
         const store = useTimelineStore.getState();
+        const interval = clampStockInterval(store.currentTime, item.duration || 4, timelineVideoEnd(store));
+        if (!interval) { setStockError(t('assetPanel.stockOutsideVideo', 'There is no room left in the video for this clip.')); return; }
         const exists = (store.assets || []).some(a => a.id === item.id);
         if (!exists) {
             store.addAssets?.([item]);
@@ -226,7 +245,7 @@ export default function AssetPanel({ onClose, initialTab = 'sfx' }) {
             scale: 4,
             x: 50,
             y: 50,
-            duration: item.duration || 4,
+            ...interval,
             kind: item.type === 'video' ? 'video' : 'image',
         });
     }, []);
@@ -270,7 +289,16 @@ export default function AssetPanel({ onClose, initialTab = 'sfx' }) {
     }, [isFree, t]);
 
     const handleApproveBrollSuggestion = useCallback((suggestion, asset) => {
+        if (!isLicensedPlayableStock(asset)) {
+            setSuggestionsError(t('assetPanel.stockNotLicensed', 'This preview is watermarked or has no verified license, so it cannot be added.'));
+            return;
+        }
         const store = useTimelineStore.getState();
+        const interval = clampStockInterval(suggestion.timelineTime, suggestion.duration || asset.duration || 3.5, timelineVideoEnd(store));
+        if (!interval) {
+            setSuggestionsError(t('assetPanel.stockOutsideVideo', 'There is no room left in the video for this clip.'));
+            return;
+        }
         const exists = (store.assets || []).some(a => a.id === asset.id);
         if (!exists) {
             store.addAssets?.([asset]);
@@ -279,8 +307,7 @@ export default function AssetPanel({ onClose, initialTab = 'sfx' }) {
             scale: 4,
             x: 50,
             y: 50,
-            start: suggestion.timelineTime,
-            duration: suggestion.duration || asset.duration || 3.5,
+            ...interval,
             kind: 'video',
             transitions: suggestion.transitions,
             behindSubject: suggestion.behindSubject || (suggestion.speakerLayout === 'behind_speaker'),

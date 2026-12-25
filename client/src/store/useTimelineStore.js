@@ -3488,12 +3488,25 @@ const useTimelineStore = create(
                 const kit = opts.brand === null ? null : (opts.brand || get().brandKit);
                 const p = templateParams(kind, kit ? applyBrand(kind, params, kit, TEMPLATE_DEFAULTS[kind]) : params);
                 const size = templateSize(kind, p);
+                const ratioParts = String(get().aspectRatio || '16:9').match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
+                const frameAspect = ratioParts ? Number(ratioParts[1]) / Number(ratioParts[2]) : 16 / 9;
+                const targetWidthFraction = TEMPLATE_WIDTH_FRACTION[kind] || 0.5;
+                // Keep the entire graphic inside the current frame. The old
+                // width-only scale pushed tall cards outside 9:16 even when
+                // their center was nominally at the edge.
+                const widthFraction = Math.min(targetWidthFraction, 0.84 * frameAspect * (size.w / Math.max(1, size.h)));
+                const halfWidthPercent = widthFraction * 50;
+                const halfHeightPercent = widthFraction * (size.h / Math.max(1, size.w)) / frameAspect * 50;
                 let track = get().tracks.find(t => t.type === 'overlay');
                 const trackId = track ? track.id : get().addTrack('overlay', opts.skipHistory ? { skipHistory: true } : undefined);
                 const start = Number.isFinite(Number(opts.start)) ? Number(opts.start) : get().currentTime;
                 const duration = Number(opts.duration) > 0 ? Number(opts.duration) : (kind === 'code-window' ? 5 : 3);
                 const defaultY = { 'counter': 20, 'price-pop': 42, 'logo-card': 78, 'code-window': 50, 'glass-notification': 32, 'framed-headline': 34, 'phrase-chips': 68, 'editorial-title': 32, 'halftone-title': 28, 'kinetic-word-cards': 42 }[kind];
                 const id = `tpl-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+                const requestedX = Number.isFinite(Number(opts.x)) ? Number(opts.x) : 50;
+                const requestedY = Number.isFinite(Number(opts.y)) ? Number(opts.y) : defaultY ?? 50;
+                const safeX = Math.max(halfWidthPercent + 2, Math.min(98 - halfWidthPercent, requestedX));
+                const safeY = Math.max(halfHeightPercent + 2, Math.min(98 - halfHeightPercent, requestedY));
                 get().addClip(trackId, {
                     id,
                     type: 'template',
@@ -3505,11 +3518,11 @@ const useTimelineStore = create(
                     metadata: { resolution: { w: size.w, h: size.h } },
                     start,
                     duration,
-                    x: Number.isFinite(Number(opts.x)) ? Number(opts.x) : 50,
-                    y: Number.isFinite(Number(opts.y)) ? Number(opts.y) : defaultY,
+                    x: safeX,
+                    y: safeY,
                     // GraphicOverlay/Compositor draw an overlay at 25% of the
                     // frame width × scale; this lands each template at its own width.
-                    scale: (TEMPLATE_WIDTH_FRACTION[kind] || 0.5) / 0.25,
+                    scale: widthFraction / 0.25,
                     rotation: 0,
                     opacity: 1,
                 }, opts.skipHistory ? { skipHistory: true } : undefined);
@@ -3859,7 +3872,7 @@ const useTimelineStore = create(
                 set({ tracks: timelineManager.toLegacyTracks() });
             },
 
-            addTextOverlay: (text, position, duration, style) => {
+            addTextOverlay: (text, position, duration, style, clipId = null, start = null, color = null) => {
                 let tracks = timelineManager.toLegacyTracks();
                 let textTrack = tracks.find(t => t.type === 'text');
                 if (!textTrack) {
@@ -3868,12 +3881,14 @@ const useTimelineStore = create(
                 }
                 if (textTrack) {
                     get().addClip(textTrack.id, {
-                        id: `text-${Date.now()}`,
-                        start: get().currentTime,
+                        id: clipId || `text-${Date.now()}`,
+                        start: Number.isFinite(Number(start)) && Number(start) >= 0 ? Number(start) : get().currentTime,
                         duration: duration || 5,
                         name: text,
                         content: text,
                         position,
+                        ...(style && typeof style === 'object' && !Array.isArray(style) ? style : {}),
+                        ...(typeof color === 'string' && color.trim() ? { color: color.trim() } : {}),
                         style,
                         type: 'text'
                     });

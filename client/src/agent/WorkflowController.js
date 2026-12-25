@@ -45,7 +45,7 @@ const OPERATION_META = {
     animate_automatically: { description: 'The most interesting moments — reveals, punchlines, emphasis, and emotional beats — now have motion graphics applied automatically.', suggestion: 'Add captions', suggestionPrompt: 'Add captions' },
 
     // R91 — Auto mode (editing style playbook) and the Reel short picker
-    auto_edit:         { description: 'Your editing style was applied from start to finish. One undo reverts the whole edit.', suggestion: 'Export for social', suggestionPrompt: 'Export for TikTok' },
+    auto_edit:         { description: 'Auto edit finished. Review the completed and skipped steps; one undo reverts the changes.', suggestion: 'Export for social', suggestionPrompt: 'Export for TikTok' },
     design_scene:      { description: 'A graphics sequence was designed from the brief: titles, points and a call to action, timed in order.', suggestion: null, suggestionPrompt: null },
     add_motion_component: { description: 'An editable multi-layer motion composition was added to the timeline.', suggestion: 'Animate the new title or graphic', suggestionPrompt: 'Animate the new title with a subtle, polished entrance' },
     apply_motion_effect_stack: { description: 'The requested footage effects were applied to the selected video clip or the clip under the playhead.', suggestion: 'Fine-tune the effect stack', suggestionPrompt: null, suggestionTab: 'effects' },

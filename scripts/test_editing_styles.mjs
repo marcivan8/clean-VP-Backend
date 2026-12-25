@@ -516,7 +516,7 @@ await check('a weak Pro Finish composition is surfaced as needs-review, not comp
     const finish = r.details?.report?.steps?.find(step => step.key === 'finish');
     assert.equal(r.details?.report?.status, 'partial');
     assert.equal(finish?.status, 'needs_review');
-    assert.match(r.message, /Scene composition needs review/);
+    assert.match(r.message, /No transcript-led story scene was saved/);
 });
 await check('reference-guided Reel Auto keeps reference media out of the source timeline', async () => {
     setTimeline(40, { captions: words, assets: [

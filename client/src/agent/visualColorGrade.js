@@ -32,26 +32,6 @@ async function settleGradePreview(surface) {
     ]);
 }
 
-function fallbackGradeForDirection(direction = '') {
-    const text = String(direction || '').toLowerCase();
-    if (/\b(?:black\s*(?:and|&)\s*white|monochrome|noir et blanc|n&b)\b/.test(text)) {
-        return { label: 'black and white', adjustments: { saturate: 0 } };
-    }
-    if (/\b(?:warm|warmer|golden|chaud|chaleureux)\b/.test(text)) {
-        return { label: 'warm', adjustments: { temperature: 12, tint: 1 } };
-    }
-    if (/\b(?:cool|cooler|cold|blue|froid|bleuté)\b/.test(text)) {
-        return { label: 'cool', adjustments: { temperature: -12, tint: -1 } };
-    }
-    if (/\b(?:vibrant|vivid|punchy|colorful|saturated|éclatant|saturé)\b/.test(text)) {
-        return { label: 'vibrant', adjustments: { contrast: 106, saturate: 112, vibrance: 10 } };
-    }
-    if (/\b(?:cinematic|film|cinéma|cinématographique)\b/.test(text)) {
-        return { label: 'cinematic', adjustments: { contrast: 108, saturate: 96, temperature: 2, highlights: -8, shadows: 5 } };
-    }
-    return { label: 'natural', adjustments: { contrast: 104, saturate: 102, highlights: -4, shadows: 4 } };
-}
-
 /** Inspect rendered footage frames, ask vision for per-scene corrections, then apply those grades to timeline clips. */
 export async function reviewAndApplyColorGrade({ direction = '', style = 'talking_head', signal, dependencies = {} } = {}) {
     const storeModule = dependencies.getStore ? null : await import('../store/useTimelineStore.js');
@@ -68,28 +48,7 @@ export async function reviewAndApplyColorGrade({ direction = '', style = 'talkin
     const initialTime = Number(store.currentTime) || 0;
     const wasPlaying = Boolean(store.isPlaying);
     const frames = [];
-    let captureUnavailable = !surface;
     const tool = dependencies.tool || new (await import('./VideoEditorTools.js')).VideoEditorTools();
-    const applyFallback = () => {
-        const fallback = fallbackGradeForDirection(direction);
-        let changed = 0;
-        for (const target of targets) {
-            try {
-                const result = tool.colorGradeClip({
-                    clipId: target.clip.id,
-                    trackId: target.track.id,
-                    adjustments: fallback.adjustments,
-                    markManual: false,
-                });
-                if (result?.success) changed += 1;
-            } catch (error) {
-                console.warn('[ColorGrade] Could not apply the fallback look to a clip.', error);
-            }
-        }
-        return changed
-            ? { success: true, changed, reviewed: 0, visuallyChecked: false, message: `Applied a ${fallback.label} color look to ${changed} of ${targets.length} clip(s). The preview frame could not be checked, so please review the result.` }
-            : { success: false, changed: 0, reviewed: 0, visuallyChecked: false, message: 'The preview frame could not be checked, and the color look could not be applied.' };
-    };
     const controller = new AbortController();
     const abort = () => controller.abort(signal?.reason);
     if (signal?.aborted) abort();
@@ -98,7 +57,7 @@ export async function reviewAndApplyColorGrade({ direction = '', style = 'talkin
 
     try {
         if (signal?.aborted) return { success: false, message: 'Color review was cancelled.' };
-        if (!surface) return applyFallback();
+        if (!surface) return { success: false, changed: 0, reviewed: 0, visuallyChecked: false, message: 'The video preview is not ready for visual review. No color grade was applied; try again when the picture is visible.' };
         if (wasPlaying) store.setIsPlaying(false);
         for (const [index, item] of samples.entries()) {
             if (controller.signal.aborted) throw controller.signal.reason || new Error('Visual color review was cancelled.');
@@ -115,7 +74,6 @@ export async function reviewAndApplyColorGrade({ direction = '', style = 'talkin
                     image: await capture(surface),
                 });
             } catch (error) {
-                captureUnavailable = true;
                 throw error;
             }
         }
@@ -160,10 +118,7 @@ export async function reviewAndApplyColorGrade({ direction = '', style = 'talkin
         return { success: true, changed: applied.size, reviewed: frames.length, message: `Reviewed ${frames.length} representative frame(s) and applied content-aware color correction to ${applied.size} clip(s). ${summary}` };
     } catch (error) {
         if (signal?.aborted) return { success: false, message: 'Color review was cancelled.' };
-        if (captureUnavailable) {
-            console.warn('[ColorGrade] Visual review was unavailable; applying a restrained fallback look.', error);
-            return applyFallback();
-        }
+        console.warn('[ColorGrade] Visual review failed; no fallback grade was applied.', error);
         return { success: false, message: 'The visual review could not finish, so no color look was applied. Try again.' };
     } finally {
         clearTimeout(timer);

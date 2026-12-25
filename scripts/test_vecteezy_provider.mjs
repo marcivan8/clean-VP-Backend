@@ -86,6 +86,9 @@ const mockVecteezyVideo = {
     title: 'Drone shot of city skyscrapers at sunset',
     content_type: 'video',
     preview_url: 'https://static.vecteezy.com/system/resources/previews/998877/preview.mp4',
+    // Only a licensed download file may become timeline media; the preview is watermarked.
+    download_url: 'https://cdn.vecteezy.test/licensed/998877/video.mp4',
+    license_type: 'commercial',
     thumbnail_url: 'https://static.vecteezy.com/system/resources/thumbnails/998877/thumb.jpg',
     thumbnail_2x_url: 'https://static.vecteezy.com/system/resources/thumbnails/998877/thumb_2x.jpg',
     dimensions: {
@@ -107,7 +110,9 @@ check('normalizeVideoAsset builds complete VIBED video asset schema', () => {
     assert.strictEqual(asset.id, 'vecteezy-video-998877');
     assert.strictEqual(asset.name, 'Drone shot of city skyscrapers at sunset');
     assert.strictEqual(asset.type, 'video');
-    assert.strictEqual(asset.url, 'https://static.vecteezy.com/system/resources/previews/998877/preview.mp4');
+    assert.strictEqual(asset.url, 'https://cdn.vecteezy.test/licensed/998877/video.mp4');
+    assert.strictEqual(asset.licensedForUse, true);
+    assert.strictEqual(asset.previewUrl, 'https://static.vecteezy.com/system/resources/previews/998877/preview.mp4');
     assert.strictEqual(asset.sourceUrl, asset.url);
     assert.strictEqual(asset.proxyUrl, asset.url);
     assert.strictEqual(asset.thumbnail, 'https://static.vecteezy.com/system/resources/thumbnails/998877/thumb_2x.jpg');

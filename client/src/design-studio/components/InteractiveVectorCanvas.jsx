@@ -815,7 +815,7 @@ export default function InteractiveVectorCanvas({
                                     href={layer.src}
                                     width={lw}
                                     height={lh}
-                                    preserveAspectRatio={layer.imageFit === 'contain' ? 'xMidYMid meet' : 'xMidYMid slice'}
+                                    preserveAspectRatio={layer.imageFit === 'contain' ? 'xMidYMid meet' : `${['xMinYMin', 'xMidYMin', 'xMaxYMin', 'xMinYMid', 'xMidYMid', 'xMaxYMid', 'xMinYMax', 'xMidYMax', 'xMaxYMax'].includes(layer.imageAlign) ? layer.imageAlign : 'xMidYMid'} slice`}
                                 />
                             )}
 

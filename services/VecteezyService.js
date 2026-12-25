@@ -82,10 +82,10 @@ function deriveResourceName(resource, fallbackType = 'Media') {
  * Normalizes a raw Vecteezy video resource into VIBED's asset schema.
  */
 function normalizeVideoAsset(resource) {
-    const resolvedUrl = resource.preview_url
-        || resource.thumbnail_2x_url
-        || resource.thumbnail_url
-        || '';
+    // The Vecteezy API preview is a watermarked review file. The API response
+    // used here exposes downloadable size metadata, but not a licensed file
+    // URL; never treat the preview as timeline media.
+    const resolvedUrl = resource.download_url || resource.file_url || '';
     const thumbnail = resource.thumbnail_2x_url
         || resource.thumbnail_url
         || resource.preview_url
@@ -113,6 +113,9 @@ function normalizeVideoAsset(resource) {
         resolution,
         provider: 'vecteezy',
         providerId: String(resource.id),
+        licensedForUse: Boolean((resource.download_url || resource.file_url) && (resource.license || resource.license_type || resource.usage_rights)),
+        watermarked: !resource.download_url && !resource.file_url,
+        previewUrl: resource.preview_url || null,
         attribution: {
             provider: 'vecteezy',
             providerUrl: resource.preview_url || 'https://www.vecteezy.com',

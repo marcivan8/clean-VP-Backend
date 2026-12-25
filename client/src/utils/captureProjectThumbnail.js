@@ -84,6 +84,23 @@ export function buildVideoUrls(asset) {
     ].filter(Boolean))];
 }
 
+/** Prefer the uploaded original when a design needs a high-resolution still. */
+export function buildOriginalVideoUrl(asset) {
+    if (!asset?.sourceUrl) return null;
+    const source = String(asset.sourceUrl);
+    if (source.startsWith('https://storage.googleapis.com/')) {
+        try {
+            const segments = new URL(source).pathname.split('/').filter(Boolean);
+            segments.shift(); // bucket name
+            return `/api/proxy/gcs-media/${segments.join('/')}`;
+        } catch { return null; }
+    }
+    if (source.startsWith('blob:')) return null;
+    if (source.startsWith('/')) return source;
+    if (/^(raw|processed|thumbnails|assets)\//i.test(source)) return `/api/proxy/gcs-media/${source}`;
+    return source;
+}
+
 // ─── Canvas frame capture ─────────────────────────────────────────────────────
 
 /**

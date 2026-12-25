@@ -432,7 +432,13 @@ function compileEnhanceAudio(step, ctx) {
         cmd(ENGINE.API, 'audioEnhance', {
             endpoint: '/api/audio/enhance',
             method: 'POST',
-            payload: { filename },
+            payload: {
+                filename,
+                sourceAssetId: step.asset_id || null,
+                sourceClipId: step.source_clip_id || step.clip_id || null,
+                clipScopeOnly: Boolean(step.clip_scope_only),
+                expectedSourceDuration: Number(step.source_duration) || null,
+            },
             ...(step.asset_id ? { asset_id: step.asset_id } : {}),
             ...(Array.isArray(step.asset_ids) && step.asset_ids.length ? { asset_ids: step.asset_ids } : {}),
             ...(step.clip_id ? { clip_id: step.clip_id } : {}),
@@ -535,7 +541,12 @@ function compileAddTransition(step, ctx) {
     }
     const duration = Number(step.duration) > 0 ? Number(step.duration) : TRANSITION_PACK_DURATIONS[type];
     const clipIds = step.clip_id === '$ALL_CLIPS'
-        ? (ctx?.state?.tracks || []).filter(track => track.type === 'video').flatMap(track => (track.clips || []).slice(1).map(clip => clip.id).filter(Boolean))
+        // A transition is attached to the outgoing clip. Exclude the last
+        // clip in each track, not the first; slice(1) missed the opening cut
+        // and put a transition on the final clip where no cut follows.
+        ? (ctx?.state?.tracks || []).filter(track => track.type === 'video').flatMap(track => [...(track.clips || [])]
+            .sort((a, b) => (Number(a.start) || 0) - (Number(b.start) || 0))
+            .slice(0, -1).map(clip => clip.id).filter(Boolean))
         : [step.clip_id || '$first_clip'];
     if (!clipIds.length) return validationError(step.step_id, 'No video clips are available for the transition', VALIDATION_ERRORS.MISSING_FIELD);
     return ok(step.step_id, clipIds.map(clipId =>
@@ -560,7 +571,15 @@ function compileAddText(step, ctx) {
         return validationError(step.step_id, 'Text content required', VALIDATION_ERRORS.MISSING_FIELD);
     }
     return ok(step.step_id, [
-        cmd(ENGINE.STORE, 'addTextOverlay', { text: String(step.text).trim(), position: step.position || 'center', duration: step.duration || 5.0, style: step.style || 'default' },
+        cmd(ENGINE.STORE, 'addTextOverlay', {
+            text: String(step.text).trim(),
+            position: step.position || 'center',
+            duration: step.duration || 5.0,
+            style: step.style || 'default',
+            ...(Number.isFinite(Number(step.start)) && Number(step.start) >= 0 ? { start: Number(step.start) } : {}),
+            ...(typeof step.color === 'string' && step.color.trim() ? { color: step.color.trim() } : {}),
+            ...(step.clip_id ? { clipId: step.clip_id } : {}),
+        },
             { source_step_id: step.step_id, description: `Add text: "${step.text}"` }),
     ]);
 }

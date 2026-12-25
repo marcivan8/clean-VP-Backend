@@ -120,10 +120,11 @@ function registerFonts(CanvasModule) {
 async function renderTemplateFrames(template, opts) {
     const Canvas = opts.canvasModule || require('@napi-rs/canvas');
     registerFonts(Canvas);
-    const kind = template?.kind;
     const params = template.params || {};
-    const richText = kind === 'rich-text';
+    const rawKind = template?.kind;
+    const richText = rawKind === 'rich-text';
     const G = richText ? await loadRichTextEngine() : await loadTemplateGraphics();
+    const kind = G.normalizeTemplateKind ? G.normalizeTemplateKind(rawKind) : rawKind;
     const FX = await loadLayerEffects();
     const MB = await loadTemporalMotionBlur();
     if (!richText && !G.TEMPLATE_KINDS.includes(kind)) throw new Error(`unknown template kind "${kind}"`);

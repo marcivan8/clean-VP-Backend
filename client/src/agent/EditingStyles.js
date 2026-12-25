@@ -143,7 +143,7 @@ export function hasSingleAngleInterviewSource(videoClips = [], assets = []) {
 }
 
 // A request that only says "go": the playbook alone is the edit.
-const GENERIC_REQUEST = /^(please\s+)?(edit|edit it|edit this|edit this video|edit this clip|edit the video|edit my video|edit my clip|go|start|do it|run|auto edit|make it|make the edit|fais le montage|monte la vid[eé]o|monte|vas[- ]y|lance|lance le montage|[eé]dite|[eé]dite la vid[eé]o|[eé]dite ma vid[eé]o)[\s.!]*$/i;
+const GENERIC_REQUEST = /^(please\s+)?(edit|edit it|edit this|edit this video|edit this clip|edit the video|edit my video|edit my clip|go|start|do it|run|auto edit|make it|make the edit|fais le montage|monte (?:la vid[eé]o|ce reel|ce r[eé]el)|monte|vas[- ]y|lance|lance le montage|[eé]dite|[eé]dite la vid[eé]o|[eé]dite ma vid[eé]o)[\s.!]*$/i;
 // Naming the selected format/style is still a generic request to run its Auto
 // playbook. Without this, "edit this interview" was routed as a bespoke edit
 // request and the intent planner asked for clarification instead.

@@ -97,7 +97,8 @@ export function renderBackgroundVisualSvg(layers, frameDataUrl, format) {
         else if (layer.type === 'image') {
             const src = layer.origin === 'design-studio-source-frame' ? frameDataUrl
                 : /^data:image\/(?:png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(layer.src || '') ? layer.src : '';
-            if (src) content = `<image href="${escapeXml(src)}" width="${w}" height="${h}" preserveAspectRatio="${layer.imageFit === 'contain' ? 'xMidYMid meet' : 'xMidYMid slice'}"/>`;
+            const imageAlign = ['xMinYMin', 'xMidYMin', 'xMaxYMin', 'xMinYMid', 'xMidYMid', 'xMaxYMid', 'xMinYMax', 'xMidYMax', 'xMaxYMax'].includes(layer.imageAlign) ? layer.imageAlign : 'xMidYMid';
+            if (src) content = `<image href="${escapeXml(src)}" width="${w}" height="${h}" preserveAspectRatio="${layer.imageFit === 'contain' ? 'xMidYMid meet' : `${imageAlign} slice`}"/>`;
         } else if (layer.type === 'text') {
             const fontSize = clamp(layer.fontSize, 8, 500, 48);
             const align = ['center', 'right'].includes(layer.textAlign) ? layer.textAlign : 'left';

@@ -8,6 +8,9 @@ COPY client/ ./
 # "../../Vibed Design System/", i.e. /app/Vibed Design System here. Without
 # this copy the build fails: ENOENT '../../Vibed Design System/styles.css'.
 COPY ["Vibed Design System/", "/app/Vibed Design System/"]
+# client/src imports ../../../shared/*.cjs (modules also used by the backend),
+# which resolves to /app/shared here.
+COPY shared/ /app/shared/
 
 ARG VITE_SUPABASE_URL
 ARG VITE_SUPABASE_ANON_KEY

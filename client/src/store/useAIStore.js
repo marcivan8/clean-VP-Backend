@@ -64,6 +64,10 @@ const useAIStore = create((set) => ({
         logs: [...state.logs, { ...log, _seq: log._seq ?? nextSeq(), _at: log._at ?? Date.now() }]
     })),
 
+    updateLog: (id, patch) => set(state => ({
+        logs: state.logs.map(log => log.id === id ? { ...log, ...patch, data: patch?.data ? { ...(log.data || {}), ...patch.data } : log.data } : log),
+    })),
+
     resolveCommandSuggestion: (id, message) => set((state) => ({
         logs: state.logs.map(log => log.id === id
             ? { ...log, type: 'assistant', message, commandSuggestions: undefined, resolved: true }

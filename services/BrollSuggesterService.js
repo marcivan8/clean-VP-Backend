@@ -17,6 +17,7 @@
 
 const { pexelsService } = require('./PexelsService');
 const { vecteezyService } = require('./VecteezyService');
+const { isLicensedPlayableStock } = require('../shared/stockAssetSafety.cjs');
 
 function getActiveStockService() {
     const pref = String(process.env.STOCK_PROVIDER || '').toLowerCase().trim();
@@ -236,7 +237,20 @@ class BrollSuggesterService {
                     }
                 }
 
-                const results = searchRes?.results || [];
+                let results = (searchRes?.results || []).filter(isLicensedPlayableStock);
+                // Vecteezy preview URLs are watermarked and are not licensed
+                // timeline sources. Fall through to licensed Pexels files.
+                if (results.length === 0 && activeService !== pexelsService && pexelsService.isConfigured()) {
+                    try {
+                        const fallback = await pexelsService.searchVideos(moment.query, {
+                            perPage: 3,
+                            orientation: 'landscape',
+                        });
+                        results = (fallback?.results || []).filter(isLicensedPlayableStock);
+                    } catch (fallbackError) {
+                        console.warn('[BrollSuggesterService] licensed stock fallback failed:', fallbackError.message);
+                    }
+                }
                 if (results.length > 0) {
                     const primaryAsset = results[0];
                     const alternativeAssets = results.slice(1);

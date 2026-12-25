@@ -33,7 +33,7 @@ function ComponentPreview({ component }) {
                     const w = Math.max(1, Number(layer.w) || 1);
                     const h = Math.max(1, Number(layer.h) || 1);
                     if (layer.type === 'image' && layer.src) {
-                        return <image key={layer.id} href={layer.src} x={x} y={y} width={w} height={h} preserveAspectRatio={layer.imageFit === 'contain' ? 'xMidYMid meet' : 'xMidYMid slice'} />;
+                        return <image key={layer.id} href={layer.src} x={x} y={y} width={w} height={h} preserveAspectRatio={layer.imageFit === 'contain' ? 'xMidYMid meet' : `${['xMinYMin', 'xMidYMin', 'xMaxYMin', 'xMinYMid', 'xMidYMid', 'xMaxYMid', 'xMinYMax', 'xMidYMax', 'xMaxYMax'].includes(layer.imageAlign) ? layer.imageAlign : 'xMidYMid'} slice`} />;
                     }
                     if (layer.type === 'ellipse') {
                         return <ellipse key={layer.id} cx={x + w / 2} cy={y + h / 2} rx={w / 2} ry={h / 2} fill={layer.fill || 'transparent'} stroke={layer.stroke || 'none'} strokeWidth={layer.strokeWidth || 0} />;

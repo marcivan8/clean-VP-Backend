@@ -94,13 +94,14 @@ let helpers = null;
     let src = vetSrcRaw
         // The tool schema reads the shared template catalogue at module
         // scope. These pure helper tests strip imports and do not use it.
-        .replace(/^\s*import\s+\{\s*TEMPLATE_KINDS\s*\}\s+from\s+'\.\.\/motion\/TemplateGraphics\.js';\s*$/m, 'const TEMPLATE_KINDS = [];')
+        .replace(/^\s*import\s+\{[^}]*\bTEMPLATE_KINDS\b[^}]*\}\s+from\s+'\.\.\/motion\/TemplateGraphics\.js';\s*$/m, 'const TEMPLATE_KINDS = [];')
         .replace(/^\s*import\s+\{\s*(?:checkToolApprovalReceipt,\s*)?describeToolCapabilities,\s*validateToolInvocation\s*\}\s+from\s+'\.\/ToolCapabilityCatalog\.js';\s*$/m, 'const checkToolApprovalReceipt = () => ({ ok: true }); const describeToolCapabilities = definitions => definitions; const validateToolInvocation = () => ({ success: true });')
         // Module-scope tool definitions also read these registries. The pure
         // B-roll helpers do not use them, so keep this eval harness isolated.
         .replace(/^\s*import\s+\{\s*effectRegistry\s*\}\s+from\s+'\.\.\/effects\/EffectRegistry\.js';\s*$/m, 'const effectRegistry = { get: () => null };')
         .replace(/^\s*import\s+\{\s*COMPONENT_IDS(?:,\s*COMPONENT_PRESETS)?\s*\}\s+from\s+'\.\.\/motion\/ComponentLibrary\.js';\s*$/m, 'const COMPONENT_IDS = [];')
         .replace(/^\s*import\s+\{\s*isReferenceAsset\s*\}\s+from\s+'\.\.\/utils\/assetRoles\.js';\s*$/m, 'const isReferenceAsset = asset => asset?.assistantReference === true || asset?.isReference === true || asset?.is_reference === true || asset?.role === "reference";')
+        .replace(/^\s*import\s+stockAssetSafety\s+from\s+'[^']*stockAssetSafety\.cjs';\s*$/m, 'const stockAssetSafety = __stockAssetSafety;')
         .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
         .replace(/\bexport\s+(const|function|class)\b/g, '$1');
 
@@ -111,7 +112,7 @@ let helpers = null;
 
     try {
         // eslint-disable-next-line no-new-func
-        helpers = new Function(src)();
+        helpers = new Function('__stockAssetSafety', src)(require('../shared/stockAssetSafety.cjs'));
     } catch (err) {
         failed++; console.log(`  ✗ could not evaluate VideoEditorTools.js helpers — ${err.message}`);
     }
@@ -317,7 +318,7 @@ section('6 · Static wiring — placeContextualBroll uses the boundary-aware cal
     // no visual text signal at all, since chapter markers render nothing.
     check('placeContextualBroll matches against the media BIN (state.assets), not just placed clips',
         /buildBrollCandidates\(profiles,\s*candidateAssets\)/.test(vetSrcRaw)
-        && /candidateAssets\s*=\s*autoMode[\s\S]{0,200}state\.assets[\s\S]{0,400}:\s*state\.assets;/.test(vetSrcRaw)
+        && /candidateAssets\s*=\s*\(state\.assets\s*\|\|\s*\[\]\)\.filter\([\s\S]{0,300}isStock[\s\S]{0,200}\);/.test(vetSrcRaw)
         && !/buildBrollCandidates\(profiles,\s*state\.tracks\)/.test(vetSrcRaw));
     check('placeContextualBroll computes chapterMarkers via extractChapterMarkers(state.tracks) for title cards',
         /const chapterMarkers = extractChapterMarkers\(state\.tracks\)/.test(vetSrcRaw));

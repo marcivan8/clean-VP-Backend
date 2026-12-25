@@ -168,6 +168,9 @@ for (let changed = true; changed;) {
  * the diff where someone reviews it.
  */
 const EXPECTED_DEAD = [
+    // The export no longer silently renders twice: one request is one render,
+    // and the user chooses whether to retry (IDELayout shows the warning).
+    'utils/exportAutoRetry.js',
     // Unmounted when the Motion tab was removed (ROKA drives motion).
     'components/BackgroundPanel.jsx',
     'components/MotionDirectorPanel.jsx',

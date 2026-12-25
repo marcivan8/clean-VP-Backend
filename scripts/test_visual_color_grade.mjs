@@ -71,11 +71,9 @@ const fallbackResult = await reviewAndApplyColorGrade({
     tool: { colorGradeClip(args) { fallbackApplied.push(args); return { success: true }; } },
   },
 });
-assert.equal(fallbackResult.success, true, 'a capture failure still applies the requested look');
-assert.equal(fallbackResult.visuallyChecked, false, 'the result says the fallback was not visually checked');
-assert.match(fallbackResult.message, /could not be checked/i, 'the user is told the visual check was unavailable');
-assert.deepEqual(fallbackApplied.map(item => item.clipId), ['clip-a', 'clip-b'], 'fallback look reaches every ungraded timeline clip');
-assert.deepEqual(fallbackApplied[0].adjustments, { temperature: 12, tint: 1 }, 'fallback respects the requested warm look');
+assert.equal(fallbackResult.success, false, 'a capture failure applies nothing instead of guessing a look');
+assert.match(fallbackResult.message, /no color look was applied/i, 'the user is told nothing was applied');
+assert.deepEqual(fallbackApplied, [], 'no grade is written when the frames could not be read');
 
 const noSurfaceApplied = [];
 const noSurfaceResult = await reviewAndApplyColorGrade({
@@ -86,8 +84,10 @@ const noSurfaceResult = await reviewAndApplyColorGrade({
     tool: { colorGradeClip(args) { noSurfaceApplied.push(args); return { success: true }; } },
   },
 });
-assert.equal(noSurfaceResult.success, true, 'missing preview surface does not block applying a look');
-assert.deepEqual(noSurfaceApplied[0].adjustments, { contrast: 108, saturate: 96, temperature: 2, highlights: -8, shadows: 5 }, 'the requested cinematic look is used without frame review');
+assert.equal(noSurfaceResult.success, false, 'a missing preview surface applies nothing');
+assert.equal(noSurfaceResult.visuallyChecked, false, 'the result says no visual check happened');
+assert.match(noSurfaceResult.message, /not ready for visual review/i);
+assert.deepEqual(noSurfaceApplied, [], 'no grade is written without a preview surface');
 
 const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 const auto = read('../client/src/agent/StyleAutopilot.js');

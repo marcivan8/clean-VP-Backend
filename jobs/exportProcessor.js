@@ -27,9 +27,11 @@ const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const axios = require('axios');
 const storageConfig = require('../config/storage');
+const { resolveOriginalGcsPath, resolveDirectOriginalUrl, isPreviewUrl } = require('../services/exportSourceResolver');
 // Shared with routes/waveformRoutes.js: one definition of where the bundled
 // sound-effect library lives and how its root-relative URLs resolve to disk.
 const { resolveStaticAudioPath, resolveStaticAudioFile } = require('../utils/waveformPath');
+const { normalizeColorGradeScale } = require('../shared/colorGradeScale.cjs');
 
 ffmpeg.setFfmpegPath(ffmpegPath);
 
@@ -295,8 +297,6 @@ async function renderOverlayEffectGraphSequence(sourcePath, overlay, {
 const gcsBucket = storageConfig.bucket;
 
 // ─── Helpers (mirrors exportRoutes.js) ───────────────────────────────────────
-
-const isServerUsableUrl = (u) => u && !u.startsWith('blob:');
 
 /**
  * The opt-in Revideo worker draws plain text and static image overlays with
@@ -2454,6 +2454,14 @@ function compileTimelineVisualEffects(effects = [], { width = 1080, height = 192
                     break;
                 }
                 case 'color_grade': {
+                    const staticScale = normalizeColorGradeScale({
+                        brightness: read('brightness', 100),
+                        contrast: read('contrast', 100),
+                        saturate: read('saturation', read('saturate', 100)),
+                        temperature: read('temperature', 0), tint: read('tint', 0),
+                        exposure: read('exposure', 0), highlights: read('highlights', 0),
+                        shadows: read('shadows', 0), vibrance: read('vibrance', 0),
+                    });
                     const brightness = animated('brightness', read('brightness', 100), 0, 200);
                     if (brightness) {
                         // CSS brightness is multiplicative. `eq=brightness`
@@ -2463,14 +2471,14 @@ function compileTimelineVisualEffects(effects = [], { width = 1080, height = 192
                         filters.push(`format=rgba,geq=r='clip(r(X,Y)*clip((${timeExpression})/100,0,2),0,255)':g='clip(g(X,Y)*clip((${timeExpression})/100,0,2),0,255)':b='clip(b(X,Y)*clip((${timeExpression})/100,0,2),0,255)':a='alpha(X,Y)'`);
                     } else {
                         const factor = Number(read('brightness', 100));
-                        filters.push(brightnessFilter(Number.isFinite(factor) ? factor / 100 : 1));
+                        filters.push(brightnessFilter(Number.isFinite(factor) ? staticScale.brightness : 1));
                     }
                     const contrastTrack = animated('contrast', read('contrast', 100), 0, 200);
                     const saturationTrack = animated('saturation', read('saturation', read('saturate', 100)), 0, 200);
                     const contrastRaw = Number(read('contrast', 100));
                     const saturationRaw = Number(read('saturation', read('saturate', 100)));
-                    const contrast = contrastTrack ? `'(${contrastTrack})/100'` : String(Math.max(0, Math.min(2, Number.isFinite(contrastRaw) ? contrastRaw / 100 : 1)));
-                    const saturation = saturationTrack ? `'(${saturationTrack})/100'` : String(Math.max(0, Math.min(2, Number.isFinite(saturationRaw) ? saturationRaw / 100 : 1)));
+                    const contrast = contrastTrack ? `'(${contrastTrack})/100'` : String(Number.isFinite(contrastRaw) ? staticScale.contrast : 1);
+                    const saturation = saturationTrack ? `'(${saturationTrack})/100'` : String(Number.isFinite(saturationRaw) ? staticScale.saturation : 1);
                     filters.push(`eq=contrast=${contrast}:saturation=${saturation}:eval=frame`);
                     const hueExpression = animated('hueRotate', read('hueRotate', 0), -180, 180);
                     const hue = hueExpression || Math.max(-180, Math.min(180, read('hueRotate', 0)));
@@ -2480,6 +2488,9 @@ function compileTimelineVisualEffects(effects = [], { width = 1080, height = 192
                     const tintValue = Math.max(-100, Math.min(100, read('tint', 0)));
                     const temperatureTrack = animated('temperature', temperatureValue, -100, 100);
                     const tintTrack = animated('tint', tintValue, -100, 100);
+                    // Temperature and tint stay in their authored -100..100 units
+                    // here: the 0.765 channel factor below is defined for that
+                    // range (staticScale.temperature is already -1..1).
                     const temperature = String(temperatureTrack || temperatureValue.toFixed(6)).replace(/\bt\b/g, 'T');
                     const tint = String(tintTrack || tintValue.toFixed(6)).replace(/\bt\b/g, 'T');
                     if (temperatureTrack || tintTrack || temperatureValue || tintValue) {
@@ -2864,6 +2875,7 @@ function hasColorGrade(grading = {}) {
 
 /** Bake the same per-clip grading controls used by PlaybackEngine into a 3D LUT. */
 function buildColorGradeCube(grading = {}, size = 33) {
+    const scale = normalizeColorGradeScale(grading);
     const ranges = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'];
     const centers = [0, 0.166, 0.333, 0.5, 0.666, 0.833];
     const selective = ranges.map(key => {
@@ -2922,18 +2934,18 @@ function buildColorGradeCube(grading = {}, size = 33) {
         h = ((h + dh + Math.max(-180, Math.min(180, read(grading.hueRotate))) / 360) % 1 + 1) % 1;
         [r, g, b] = hslToRgb(h, clamp01(s + ds), clamp01(l + dl));
 
-        const temperature = Math.max(-100, Math.min(100, read(grading.temperature))) / 100;
-        const tint = Math.max(-100, Math.min(100, read(grading.tint))) / 100;
+        const temperature = scale.temperature;
+        const tint = scale.tint;
         r += temperature * 0.12 - tint * 0.06;
         g += tint * 0.12;
         b -= temperature * 0.12 + tint * 0.06;
-        const exposure = Math.max(-100, Math.min(100, read(grading.exposure))) / 100;
+        const exposure = scale.exposure;
         [r, g, b] = [r, g, b].map(value => value * (2 ** (exposure * 2)));
         const luminance = r * 0.2126 + g * 0.7152 + b * 0.0722;
         const highlightWeight = smoothstep(0.5, 1, luminance);
         const shadowWeight = 1 - smoothstep(0, 0.5, luminance);
-        const highlights = Math.max(-1, Math.min(1, read(grading.highlights))) * 0.5 * highlightWeight;
-        const shadows = Math.max(-1, Math.min(1, read(grading.shadows))) * 0.5 * shadowWeight;
+        const highlights = scale.highlights * 0.5 * highlightWeight;
+        const shadows = scale.shadows * 0.5 * shadowWeight;
         [r, g, b] = [r, g, b].map(value => value + value * highlights + (1 - value) * shadows);
 
         const liftVec = [lift[0] + lift[3], lift[1] + lift[3], lift[2] + lift[3]];
@@ -2946,14 +2958,14 @@ function buildColorGradeCube(grading = {}, size = 33) {
         [r, g, b] = [r, g, b].map((value, i) => value + offsetVec[i] * 0.5);
 
         const max = Math.max(r, g, b), min = Math.min(r, g, b), saturation = max - min;
-        const vibrance = Math.max(-1, Math.min(1, read(grading.vibrance))) * (1 - saturation);
+        const vibrance = scale.vibrance * (1 - saturation);
         const gray = r * 0.299 + g * 0.587 + b * 0.114;
         [r, g, b] = [r, g, b].map(value => gray + (value - gray) * (1 + vibrance));
-        const brightness = Math.max(0, Math.min(200, read(grading.brightness, 100))) / 100;
-        const contrast = Math.max(0, Math.min(200, read(grading.contrast, 100))) / 100;
+        const brightness = scale.brightness;
+        const contrast = scale.contrast;
         [r, g, b] = [r, g, b].map(value => clamp01(value * brightness));
         [r, g, b] = [r, g, b].map(value => clamp01((value - 0.5) * contrast + 0.5));
-        const saturationControl = Math.max(0, Math.min(200, read(grading.saturate ?? grading.saturation, 100))) / 100;
+        const saturationControl = scale.saturation;
         const luma = r * 0.299 + g * 0.587 + b * 0.114;
         [r, g, b] = [r, g, b].map(value => luma + (value - luma) * saturationControl);
         r = sampleGradeCurve(curve.master, clamp01(r));
@@ -3387,41 +3399,16 @@ module.exports = async function processExportJob(job) {
     const sanitizeFilename = (name) =>
         name.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9._-]/g, '');
 
-    const gcsPathFromStorageUrl = (url) => {
-        if (!url || !url.startsWith(`https://storage.googleapis.com/${bucketName}/`)) return null;
-        try { return decodeURIComponent(new URL(url).pathname.replace(`/${bucketName}/`, '')); }
-        catch (_) { return null; }
-    };
-
-    const gcsPathFromProxyUrl = (url) => {
-        if (!url) return null;
-        const match = url.match(/\/api\/proxy\/gcs-media\/([^?#]+)/);
-        return match ? decodeURIComponent(match[1]) : null;
-    };
-
     const resolveGcsPath = async (clip) => {
-        let effectiveClip = clip;
-        if (clip.assetId && assetMap[clip.assetId]) {
-            const asset = assetMap[clip.assetId];
-            const hasUsableUrl = isServerUsableUrl(clip.sourceUrl) || isServerUsableUrl(clip.url) || isServerUsableUrl(clip.proxyUrl);
-            if (!hasUsableUrl) {
-                effectiveClip = { ...clip, sourceUrl: asset.sourceUrl, url: asset.proxyUrl || asset.url, proxyUrl: asset.proxyUrl };
-            }
-        }
-
-        const candidates = [effectiveClip.sourceUrl, effectiveClip.url, effectiveClip.src, effectiveClip.videoUrl, effectiveClip.proxyUrl];
-
-        for (const raw of candidates) {
-            const p = gcsPathFromStorageUrl(raw);
-            if (p) return p;
-        }
-        for (const raw of candidates) {
-            const p = gcsPathFromProxyUrl(raw);
-            if (p) return p;
-        }
-
         const assetForClip = clip.assetId ? assetMap[clip.assetId] : null;
-        const filename = effectiveClip.originalName || assetForClip?.name || effectiveClip.name || clip.name;
+        // Timeline clips can carry a small playback proxy in `url`, even when
+        // their media-bin asset has the full-resolution original. Resolve the
+        // original from the asset first and never accept proxies/processed
+        // derivatives as export footage.
+        const originalPath = resolveOriginalGcsPath(clip, assetForClip, bucketName);
+        if (originalPath) return originalPath;
+
+        const filename = clip.originalName || assetForClip?.name || clip.name;
         if (!filename || !gcsBucket) return null;
 
         const safeName = sanitizeFilename(filename);
@@ -3429,14 +3416,17 @@ module.exports = async function processExportJob(job) {
 
         let listUserId = userId;
         if (listUserId === 'anonymous') {
-            const proxyUrls = [effectiveClip.proxyUrl, effectiveClip.url, effectiveClip.sourceUrl, clip.proxyUrl, clip.url, clip.sourceUrl];
+            const proxyUrls = [assetForClip?.proxyUrl, clip.proxyUrl, clip.url, clip.sourceUrl];
             for (const raw of proxyUrls) {
                 const m = raw?.match(/\/api\/proxy\/gcs-media\/(?:proxies|raw)\/([^/]+)\//);
                 if (m) { listUserId = m[1]; break; }
             }
         }
 
-        for (const name of [rawName, safeName]) {
+        // A filename fallback is safe only when it is an exact match. Fuzzy
+        // suffix matching can silently pick a different recording with the
+        // same camera filename; do not make a 1080p export from that guess.
+        for (const name of [...new Set([rawName, safeName])]) {
             if (!name) continue;
             const exactPath = `raw/${listUserId}/${name}`;
             try {
@@ -3445,41 +3435,29 @@ module.exports = async function processExportJob(job) {
             } catch (_) {}
         }
 
-        try {
-            const [files] = await gcsBucket.getFiles({ prefix: `raw/${listUserId}/` });
-            const match = files.find(f => {
-                const base = f.name.split('/').pop();
-                return base === rawName || base === safeName
-                    || base.endsWith(`-${rawName}`) || base.endsWith(`-${safeName}`);
-            });
-            if (match) return match.name;
-        } catch (_) {}
-
         return null;
     };
 
     const fetchClipSourceUncached = async (clip, localPath) => {
-        let c = clip;
-        if (clip.assetId && assetMap[clip.assetId] && !(isServerUsableUrl(clip.sourceUrl) || isServerUsableUrl(clip.url) || isServerUsableUrl(clip.proxyUrl))) {
-            const asset = assetMap[clip.assetId];
-            c = { ...clip, sourceUrl: asset.sourceUrl, url: asset.proxyUrl || asset.url, proxyUrl: asset.proxyUrl };
-        }
+        const asset = clip.assetId ? assetMap[clip.assetId] : null;
+        const c = { ...clip };
+        const directOriginalUrl = resolveDirectOriginalUrl(clip, asset, bucketName);
 
         if (gcsBucket) {
-            // ── 1. Try proxy/storage URL from clip metadata ──────────────────
+            // ── 1. Download the immutable original object ───────────────────
             const gcsPath = await resolveGcsPath(c);
             if (gcsPath) {
-                console.log(`[ExportJob] GCS download: ${gcsPath}`);
+                console.log(`[ExportJob] Original source download: ${gcsPath}`);
                 try {
                     await gcsBucket.file(gcsPath).download({ destination: localPath });
                     return localPath;
                 } catch (gcsErr) {
-                    console.warn(`[ExportJob] GCS proxy download failed (${gcsPath}): ${gcsErr.message} — trying raw file`);
+                    console.warn(`[ExportJob] Original source download failed (${gcsPath}): ${gcsErr.message}`);
                 }
             }
 
-            // ── 2. Try raw/{userId}/{filename} — uploaded by proxyRoutes ────
-            const clipName = c.name || clip.name;
+            // ── 2. Exact original upload fallback ───────────────────────────
+            const clipName = asset?.name || c.originalName || c.name || clip.name;
             if (clipName) {
                 const safeName = sanitizeFilename(clipName);
                 for (const name of [clipName, safeName]) {
@@ -3494,20 +3472,6 @@ module.exports = async function processExportJob(job) {
                         }
                     } catch (_) {}
                 }
-                // Try listing in case filename was prefixed with a timestamp
-                try {
-                    const [files] = await gcsBucket.getFiles({ prefix: `raw/${userId}/` });
-                    const match = files.find(f => {
-                        const base = f.name.split('/').pop();
-                        return base === clipName || base === safeName
-                            || base.endsWith(`-${clipName}`) || base.endsWith(`-${safeName}`);
-                    });
-                    if (match) {
-                        console.log(`[ExportJob] GCS raw fallback (listed): ${match.name}`);
-                        await gcsBucket.file(match.name).download({ destination: localPath });
-                        return localPath;
-                    }
-                } catch (_) {}
             }
         }
 
@@ -3547,8 +3511,8 @@ module.exports = async function processExportJob(job) {
         }
 
         // ── 4. Absolute HTTP URLs (signed GCS URLs, CDN, etc.) ───────────────
-        for (const raw of [c.sourceUrl, c.url, c.src, c.videoUrl]) {
-            if (raw && !raw.startsWith('blob:') && !raw.includes('/api/proxy') && raw.startsWith('http')) {
+        for (const raw of [directOriginalUrl]) {
+            if (raw && !raw.startsWith('blob:') && raw.startsWith('http')) {
                 let safeUrl = raw;
                 try {
                     const parsed = new URL(raw);
@@ -3566,7 +3530,10 @@ module.exports = async function processExportJob(job) {
 
         // ── 5. Proxy URL via internal server URL (cross-container fallback) ──
         const proxyRelUrl = c.proxyUrl || c.url;
-        if (proxyRelUrl && proxyRelUrl.startsWith('/api/proxy/')) {
+        // Only non-asset utility media may use an internal proxy fallback.
+        // For uploaded assets this would render the low-resolution playback
+        // copy when the full-resolution original is missing.
+        if (!clip.assetId && proxyRelUrl && proxyRelUrl.startsWith('/api/proxy/') && !isPreviewUrl(proxyRelUrl, bucketName)) {
             const serverBase = process.env.PUBLIC_URL
                 || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : null)
                 || `http://localhost:${process.env.PORT || 3000}`;

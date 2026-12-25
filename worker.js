@@ -11,6 +11,7 @@ const traced = (queueName, processor) => (job, ...rest) => runWithTraceContext({
 const { Worker } = require('bullmq');
 const { queue: socialQueue } = require('./services/social/publicationQueue');
 const { connection } = require('./queue/connection');
+const { releaseExportJobLock } = require('./services/exportJobLock');
 // R98: per-worker concurrency comes from env (defaults = the old hard-coded
 // values). See queue/workerConcurrency.js for what is safe to raise.
 const { resolveAllConcurrency } = require('./queue/workerConcurrency');
@@ -92,9 +93,23 @@ const exportWorker = new Worker('export-processing', traced('export-processing',
 
 exportWorker.on('completed', job => {
     console.log(`✅ [ExportQueue] Job ${job.id} completed`);
+    if (job?.data?.exportLockKey) {
+        void releaseExportJobLock(connection, job.data.exportLockKey, job.id)
+            .catch(err => console.warn(`[ExportQueue] Could not release export lock for ${job.id}:`, err.message));
+    }
 });
-exportWorker.on('failed', (job, err) => {
+exportWorker.on('failed', async (job, err) => {
     console.error(`❌ [ExportQueue] Job ${job.id} failed:`, err.message);
+    if (!job?.data?.exportLockKey) return;
+    try {
+        const state = await job.getState();
+        const maxAttempts = Math.max(1, Number(job.opts?.attempts) || 1);
+        if (state === 'failed' && Number(job.attemptsMade) >= maxAttempts) {
+            await releaseExportJobLock(connection, job.data.exportLockKey, job.id);
+        }
+    } catch (releaseError) {
+        console.warn(`[ExportQueue] Could not release failed export lock for ${job.id}:`, releaseError.message);
+    }
 });
 
 // 5. Asset Analysis Worker (Editorial Brain — vision + audio classification)

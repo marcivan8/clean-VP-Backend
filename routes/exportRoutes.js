@@ -1,7 +1,10 @@
 const express = require('express');
 const router = express.Router();
+const crypto = require('crypto');
 const { authenticateUser, optionalAuth } = require('../middleware/auth');
 const { exportQueue } = require('../queue/queues');
+const { connection } = require('../queue/connection');
+const { claimExportJobLock, releaseExportJobLock } = require('../services/exportJobLock');
 
 
 // ============================================================================
@@ -126,22 +129,49 @@ router.post('/', authMiddleware, async (req, res) => {
         sentAssets.forEach(a => { if (a.id) assetMap[a.id] = a; });
 
         const userId = req.user ? req.user.id : 'anonymous';
-
-        // Use a prefixed job ID so findJob() can never confuse this with
-        // a numeric-ID job from the audio or analysis queues (which also
-        // use BullMQ's default incrementing counter).
         const uniqueJobId = `export-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const projectId = typeof settings.projectId === 'string' && settings.projectId.trim()
+            ? settings.projectId.trim()
+            : null;
+        // A project is the natural export lock. For unsaved projects, derive a
+        // stable scope from source placements so rapid duplicate requests for
+        // the same timeline still share one lock without blocking unrelated
+        // timelines owned by the same account.
+        const timelineIdentity = projectId || JSON.stringify({
+            duration: Number(timeline.duration) || 0,
+            clips: timeline.tracks.flatMap(track => (track.clips || []).map(clip => ({
+                assetId: clip.assetId || null,
+                clipId: clip.id || null,
+                start: Number(clip.start) || 0,
+                offset: Number(clip.offset) || 0,
+                duration: Number(clip.duration) || 0,
+            }))),
+        });
+        const lockKey = `export:active:${crypto.createHash('sha256').update(`${userId}:${timelineIdentity}`).digest('hex')}`;
+        const lock = await claimExportJobLock({ redis: connection, queue: exportQueue, key: lockKey, jobId: uniqueJobId });
+        if (!lock.acquired) {
+            if (lock.jobId) return res.json({ jobId: lock.jobId, deduplicated: true, message: 'This project is already exporting.' });
+            return res.status(409).json({ error: 'An export for this project is already starting.', code: 'EXPORT_ALREADY_RUNNING' });
+        }
 
-        const job = await exportQueue.add('render', {
-            timeline,
-            settings,
-            userId,
-            assetMap,
-        }, { jobId: uniqueJobId });
+        let job;
+        try {
+            job = await exportQueue.add('render', {
+                timeline,
+                settings,
+                userId,
+                assetMap,
+                projectId,
+                exportLockKey: lockKey,
+            }, { jobId: uniqueJobId });
+        } catch (error) {
+            await releaseExportJobLock(connection, lockKey, uniqueJobId).catch(() => {});
+            throw error;
+        }
 
-        console.log(`🎬 Export job ${job.id} queued for user ${userId}`);
+        console.log(`🎬 Export job ${job.id} queued`);
 
-        res.json({ jobId: job.id });
+        res.json({ jobId: job.id, deduplicated: false });
 
     } catch (error) {
         console.error('❌ Export enqueue failed:', error);

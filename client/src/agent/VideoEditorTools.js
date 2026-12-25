@@ -1,4 +1,6 @@
 import { chapterAnchorAt } from './chapterAnchors.js';
+import stockAssetSafety from '../../../shared/stockAssetSafety.cjs';
+const { isLicensedPlayableStock, timelineVideoEnd, clampStockInterval } = stockAssetSafety;
 import useTimelineStore from '../store/useTimelineStore.js';
 import { performSilenceRemoval, performFillerRemoval, performAudioDenoise, performAudioNormalization } from '../services/autoEditService.js';
 import { ContentAnalyzer } from './ContentAnalyzer.js';
@@ -12,8 +14,8 @@ import { clampToTimelineRange, wordsInTimelineRange } from '../timeline/targetRa
 import { mapFindingsToTimeline } from '../timeline/targetRangeResolver.js';
 import { pollJobResult } from '../utils/jobPoller.js';
 import { mergeColorGrade, normalizeColorGradeAdjustments } from './colorGradeUtils.js';
-import { TEMPLATE_KINDS } from '../motion/TemplateGraphics.js';
-import { iconFromText } from '../motion/IconLibrary.js';
+import { drawTemplate, templateSize, TEMPLATE_KINDS } from '../motion/TemplateGraphics.js';
+import { hasIcon, iconFromText } from '../motion/IconLibrary.js';
 import { applyPresetToClip } from '../motion/ClipAdapter.js';
 import { checkToolApprovalReceipt, describeToolCapabilities, validateToolInvocation } from './ToolCapabilityCatalog.js';
 import { effectRegistry } from '../effects/EffectRegistry.js';
@@ -301,15 +303,17 @@ export const TOOL_DEFINITIONS = [
     },
     {
         name: "add_text_overlay",
-        description: "Adds a text overlay to the timeline.",
+        description: "Adds the supplied text verbatim at an explicit start time and position. A phrase after 'at/à' is the start time; 'for/pendant' is its duration. Position can be top, center, bottom, or lower_third. Optional color is a CSS color.",
         parameters: {
             type: "object",
             properties: {
                 text: { type: "string", description: "Content of the text" },
-                start: { type: "number", description: "Start time (seconds)" },
-                duration: { type: "number", description: "Duration (seconds)" }
+                start: { type: "number", description: "Timeline start in seconds; use 'at 10 seconds' as start=10." },
+                duration: { type: "number", description: "Duration in seconds; use 'for 10 seconds' as duration=10." },
+                position: { type: "string", enum: ["top", "center", "bottom", "lower_third"] },
+                color: { type: "string", description: "Text color, such as #FFFFFF or #7C3AED." },
             },
-            required: ["text", "start", "duration"]
+            required: ["text"]
         }
     },
 
@@ -473,6 +477,10 @@ export const TOOL_DEFINITIONS = [
         description: "Add an animated graphic, vector icon/illustration, data visualization, social card, or title template at the playhead. Choose a kind from the full template catalogue. For kind 'icon', params.icon names a vector illustration and params.treatment can be solo, badge, frame, or burst.",
         parameters: { type: "object", properties: {
             kind: { type: "string", enum: TEMPLATE_KINDS },
+            start: { type: "number", description: "Timeline start time in seconds. Use this when the user gives a timestamp such as 'at 5 seconds'." },
+            duration: { type: "number", description: "How long the graphic remains on screen, in seconds." },
+            x: { type: "number", minimum: 0, maximum: 100, description: "Horizontal placement as a percentage of frame width (0 left, 100 right)." },
+            y: { type: "number", minimum: 0, maximum: 100, description: "Vertical placement as a percentage of frame height (0 top, 100 bottom)." },
             params: { type: "object", description: "Template-specific fields. For icon use icon (such as rocket, bulb, camera, growth, or heart), treatment (solo, badge, frame, burst), and accent. Examples: counter: label/value/total; price-pop: text/sub; quote-card: quote/attribution; icon-label: icon/text." }
         }, required: ["kind"] }
     },
@@ -1624,7 +1632,7 @@ export class VideoEditorTools {
         };
     }
 
-    applyMotionEffectStack({ clipId, effects, replaceExisting = false } = {}) {
+    applyMotionEffectStack({ clipId, target, effects, replaceExisting = false } = {}) {
         const requested = Array.isArray(effects) ? effects : [];
         if (!requested.length) return { success: false, message: 'Choose at least one footage effect to apply.' };
 
@@ -1681,7 +1689,9 @@ export class VideoEditorTools {
             : [];
         if (clipId && !found.length) return { success: false, message: 'That video clip is no longer on the timeline.' };
         let targets = found;
-        if (!clipId) {
+        if (!clipId && target === 'all') {
+            targets = videoTracks.flatMap(track => (track.clips || []).map(clip => ({ track, clip })));
+        } else if (!clipId) {
             const selected = new Set(state.selectedClipIds || []);
             targets = videoTracks.flatMap(track => (track.clips || []).map(clip => ({ track, clip })))
                 .filter(entry => selected.has(entry.clip.id));
@@ -2227,9 +2237,17 @@ export class VideoEditorTools {
         }
     }
 
-    addTextOverlay({ text, start, duration }) {
-        this.store.addTextOverlay(text, 'center', duration || 5);
-        return { success: true, message: `Added text "${text}" at ${start}s` };
+    addTextOverlay({ text, start, duration, position = 'center', color } = {}) {
+        if (typeof text !== 'string' || !text.length) return { success: false, message: 'Text is required.' };
+        const time = Number.isFinite(Number(start)) && Number(start) >= 0 ? Number(start) : this.store.currentTime;
+        const seconds = Number.isFinite(Number(duration)) && Number(duration) > 0 ? Number(duration) : 5;
+        const safePosition = ['top', 'center', 'bottom', 'lower_third'].includes(position) ? position : 'center';
+        const beforeIds = new Set(this.store.tracks.flatMap(track => track.clips || []).map(clip => clip.id));
+        this.store.addTextOverlay(text, safePosition, seconds, color ? { color } : undefined, null, time);
+        const clipIds = this.store.tracks.flatMap(track => track.clips || []).filter(clip => !beforeIds.has(clip.id)).map(clip => clip.id);
+        return clipIds.length
+            ? { success: true, clipIds, message: `Added the exact text at ${time}s for ${seconds}s.` }
+            : { success: false, message: 'The text layer was not created, so no change was made.' };
     }
 
     setTrackVolume({ trackId, volume }) {
@@ -2923,9 +2941,13 @@ export class VideoEditorTools {
             // Checked against the media BIN, not the timeline — see
             // buildBrollCandidates' doc comment. A match can now be an asset
             // the user imported but never dragged onto a track yet.
-            const candidateAssets = autoMode
-                ? (state.assets || []).filter(asset => !asset?.provider && !asset?.isStock && !asset?.stockProvider && String(asset?.role || '').toLowerCase() !== 'stock')
-                : state.assets;
+            // Recipes and generic contextual matches use footage already in
+            // the project, never stock assets (even if a stock search result
+            // was previously added to the bin). Stock needs its own explicit
+            // approval path in the Assets panel.
+            const includeApprovedStock = args.stockApproved === true;
+            const candidateAssets = (state.assets || []).filter(asset => includeApprovedStock
+                || (!asset?.provider && !asset?.isStock && !asset?.stockProvider && String(asset?.role || '').toLowerCase() !== 'stock'));
             let candidates = buildBrollCandidates(profiles, candidateAssets);
             const preferredAssetIds = new Set((Array.isArray(args.preferredAssetIds) ? args.preferredAssetIds : []).filter(Boolean));
             if (preferredAssetIds.size > 0) {
@@ -2939,24 +2961,11 @@ export class VideoEditorTools {
                 !hasTargetRange || (t >= targetStart && t <= targetEnd)
             );
 
-            if (candidates.length === 0) {
-                // Manual contextual b-roll can use stock as a fallback. Auto
-                // mode is deliberately limited to footage the user already
-                // added to this project.
-                const stock = await this._fetchStockBrollFallback(words, chapterBoundaries, signal, [], hasTargetRange ? { start: targetStart, end: targetEnd } : null, args.maxPlacements);
-                if (stock.inserted > 0) {
-                    return {
-                        success: true,
-                        message: `No analyzed local b-roll to match, so ${stock.inserted} cutaway(s) were pulled from ${stock.provider || 'stock footage'}${hasTargetRange ? ` for ${targetStart.toFixed(1)}–${targetEnd.toFixed(1)}s` : ''} instead.`,
-                        placements: stock.placements,
-                        titleCardsCreated: 0,
-                        fromStock: stock.inserted,
-                        provider: stock.provider,
-                    };
-                }
+            // An explicitly approved stock call may continue with no local candidates.
+            if (candidates.length === 0 && args.stockApproved !== true) {
                 return {
                     success: true,
-                    message: `No analyzed b-roll found in the media bin to match against, and ${stock.reason || 'no stock footage could be fetched either'} — nothing placed.`,
+                    message: 'No analyzed local b-roll matched the dialogue. I left the timeline unchanged; review stock suggestions in Assets before adding any stock footage.',
                     placements: [],
                     titleCardsCreated: 0,
                 };
@@ -3006,21 +3015,28 @@ export class VideoEditorTools {
                 const asset = (state.assets || []).find(a => a.id === match.assetId);
                 if (!asset) continue;
                 const live = useTimelineStore.getState();
+                const matchDuration = Math.min(match.duration, Number(asset.duration) > 0 ? asset.duration : match.duration);
+                const interval = clampStockInterval(
+                    match.timelineTime,
+                    matchDuration,
+                    timelineVideoEnd(live),
+                    hasTargetRange ? { start: targetStart, end: targetEnd } : null,
+                );
+                if (!interval) continue;
                 // Re-running must not stack a second copy of the same cutaway.
                 const dup = (live.tracks || []).some(t => t.type === 'overlay' && (t.clips || []).some(c =>
-                    c.assetId === asset.id && Math.abs((Number(c.start) || 0) - match.timelineTime) < 0.5));
+                    c.assetId === asset.id && Math.abs((Number(c.start) || 0) - interval.start) < 0.5));
                 if (dup) continue;
-                const duration = Math.min(match.duration, asset.duration || match.duration);
                 const trackId = live.addOverlayClip(asset, {
-                    start: match.timelineTime,
-                    duration,
+                    start: interval.start,
+                    duration: interval.duration,
                     kind: asset.type === 'image' ? 'image' : 'video',
                     x: 50,
                     y: 50,
                     scale: 4,
                 });
                 const layoutToApply = args.layout
-                    || (args.autoLayout ? decideAutoLayout(duration, hasSubjectTrackAt(match.timelineTime)) : null)
+                    || (args.autoLayout ? decideAutoLayout(interval.duration, hasSubjectTrackAt(interval.start)) : null)
                     // Unframed stock video inherits its source dimensions (often
                     // 16:9), so it ignores the project's 9:16/1:1 canvas in the
                     // preview. Fullscreen is the correct default cutaway; the
@@ -3028,7 +3044,7 @@ export class VideoEditorTools {
                     || 'fullscreen';
                 if (layoutToApply && trackId) {
                     const placed = (useTimelineStore.getState().tracks.find(t => t.id === trackId)?.clips || [])
-                        .find(c => c.assetId === asset.id && Math.abs((Number(c.start) || 0) - match.timelineTime) < 0.01);
+                        .find(c => c.assetId === asset.id && Math.abs((Number(c.start) || 0) - interval.start) < 0.01);
                     if (placed) useTimelineStore.getState().applyLayout(trackId, placed.id, layoutToApply);
                 }
             }
@@ -3069,7 +3085,7 @@ export class VideoEditorTools {
             // this pass ran only when ZERO local matches existed, so one
             // local cutaway suppressed every Vecteezy result for the rest of
             // the edit.
-            const stock = await this._fetchStockBrollFallback(words, chapterBoundaries, signal, scopedMatches, hasTargetRange ? { start: targetStart, end: targetEnd } : null, Number.isFinite(maxPlacements) ? Math.max(0, maxPlacements - scopedMatches.length) : undefined);
+            const stock = await this._fetchStockBrollFallback(words, chapterBoundaries, signal, scopedMatches, hasTargetRange ? { start: targetStart, end: targetEnd } : null, Number.isFinite(maxPlacements) ? Math.max(0, maxPlacements - scopedMatches.length) : undefined, args.stockApproved === true);
             if (stock.inserted > 0) {
                 return {
                     success: true,
@@ -3135,7 +3151,13 @@ export class VideoEditorTools {
      * @param {{start:number,end:number}|null} [targetRange] clamp placements to this timeline segment
      * @returns {Promise<{inserted:number, placements:Array, provider?:string, reason?:string}>}
      */
-    async _fetchStockBrollFallback(words, chapterBoundaries, signal = null, existingPlacements = [], targetRange = null, maxSuggestions = 6) {
+    async _fetchStockBrollFallback(words, chapterBoundaries, signal = null, existingPlacements = [], targetRange = null, maxSuggestions = 6, stockApproved = false) {
+        // Stock is never inserted by an automatic recipe or an implicit
+        // contextual match. The Asset panel proposal cards are the approval
+        // surface; this path is retained only for an explicitly approved call.
+        if (!stockApproved) {
+            return { inserted: 0, placements: [], reason: 'stock footage needs explicit approval in the Assets panel' };
+        }
         if (currentAutoRunId()) {
             return { inserted: 0, placements: [], reason: 'stock media is disabled in Auto mode; only project footage is used' };
         }
@@ -3160,11 +3182,11 @@ export class VideoEditorTools {
             const placements = [];
             for (const suggestion of suggestions.slice(0, Math.max(0, Number(maxSuggestions) || 0))) {
                 const asset = suggestion.asset;
-                if (!asset) continue;
+                if (!isLicensedPlayableStock(asset)) continue;
                 const live = useTimelineStore.getState();
                 const proposedStart = Math.max(0, Number(suggestion.timelineTime) || 0);
                 const proposedDuration = Number(suggestion.duration) > 0 ? Number(suggestion.duration) : Number(asset.duration) || 3.5;
-                const interval = clampToTimelineRange(proposedStart, proposedDuration, targetRange, 0.5);
+                const interval = clampStockInterval(proposedStart, proposedDuration, timelineVideoEnd(live), targetRange);
                 if (!interval) continue;
                 const { start, duration } = interval;
                 const end = start + duration;
@@ -4098,15 +4120,63 @@ export class VideoEditorTools {
     }
 
     /** R89 / Creative Suite — drop an animated template at the playhead with style compatibility check. */
-    addTemplate({ kind, params = {} } = {}) {
+    addTemplate({ kind, params = {}, start, duration, x, y } = {}) {
         try {
+            const textRequired = {
+                'editorial-title': 'headline', 'framed-headline': 'headline', '3d-title': 'text',
+                'lower-third-minimal': 'name', 'quote-card': 'quote', 'cta-banner': 'text',
+            };
+            if (textRequired[kind] && !String(params?.[textRequired[kind]] || '').trim()) {
+                return { success: false, message: `This ${kind.replaceAll('-', ' ')} needs its requested text before it can be placed.` };
+            }
+            if (kind === 'step-card') {
+                const steps = String(params?.steps || '').split(/[,|\n]/).map(value => value.trim()).filter(Boolean);
+                if (steps.length !== 3) return { success: false, message: 'A three point card needs exactly three point labels before it can be placed.' };
+            }
+            if (kind === 'data-counter' && (String(params?.value ?? '').trim() === '' || !Number.isFinite(Number(params?.value)))) {
+                return { success: false, message: 'A number card needs a numeric value before it can be placed.' };
+            }
+            if (kind === 'icon' && !hasIcon(params?.icon)) {
+                return { success: false, message: 'Choose a supported vector icon before placing the illustration.' };
+            }
+            if (kind === 'icon-row') {
+                const icons = String(params?.icons || '').split(',').map(value => value.trim()).filter(Boolean);
+                if (icons.length < 2 || icons.some(icon => !hasIcon(icon))) return { success: false, message: 'Choose at least two supported vector icons for the icon row.' };
+            }
             const state = useTimelineStore.getState();
             const currentStyle = state.editingStyle || 'talking_head';
             const evalResult = evaluateMotionCompatibility(currentStyle, 'template', kind, params);
             const finalParams = evalResult.adaptedParams || params;
 
-            const r = state.addTemplateClip(kind, finalParams);
+            const options = {
+                ...(Number.isFinite(Number(start)) && Number(start) >= 0 ? { start: Number(start) } : {}),
+                ...(Number(duration) > 0 ? { duration: Number(duration) } : {}),
+                ...(Number.isFinite(Number(x)) ? { x: Math.max(0, Math.min(100, Number(x))) } : {}),
+                ...(Number.isFinite(Number(y)) ? { y: Math.max(0, Math.min(100, Number(y))) } : {}),
+            };
+            const r = state.addTemplateClip(kind, finalParams, options);
             if (!r?.success) return { success: false, message: r?.error || 'The template could not be added.' };
+            const placed = useTimelineStore.getState().tracks.find(track => track.id === r.trackId)?.clips?.find(clip => clip.id === r.clipId);
+            if (!placed?.template || placed.template.kind !== kind || !(Number(placed.duration) > 0)) {
+                return { success: false, message: 'The graphic was not found on the timeline after placement, so it was not counted as complete.' };
+            }
+            const resolvedDuration = Number(placed.duration);
+            const size = templateSize(kind, placed.template.params);
+            const renderCheck = this.verifyTemplateRender(kind, placed.template.params, resolvedDuration, size);
+            const ratioParts = String(useTimelineStore.getState().aspectRatio || '16:9').match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
+            const frameAspect = ratioParts ? Number(ratioParts[1]) / Number(ratioParts[2]) : 16 / 9;
+            const widthFraction = Math.max(0, Number(placed.scale) || 0) * 0.25;
+            const heightFraction = widthFraction * (Number(size.h) / Math.max(1, Number(size.w))) / frameAspect;
+            const geometryVerified = Number(placed.x) - widthFraction * 50 >= 0
+                && Number(placed.x) + widthFraction * 50 <= 100
+                && Number(placed.y) - heightFraction * 50 >= 0
+                && Number(placed.y) + heightFraction * 50 <= 100;
+            if ((renderCheck.checked && !renderCheck.visible) || !geometryVerified) {
+                useTimelineStore.getState().removeClip(r.trackId, r.clipId);
+                return { success: false, message: renderCheck.checked && !renderCheck.visible
+                    ? 'The graphic did not produce visible pixels in the shared renderer, so it was removed.'
+                    : 'The graphic would extend outside the video frame, so it was removed.' };
+            }
             const names = {
                 'counter': 'Flip counter', 'price-pop': 'Number pop', 'logo-card': 'Logo card', 'code-window': 'Code window',
                 'line-graph': 'Line graph', 'circular-meter': 'Circular meter', 'data-counter': 'Data counter',
@@ -4115,18 +4185,47 @@ export class VideoEditorTools {
                 'retention-progress-bar': 'Retention progress bar', 'quote-card': 'Quote card',
             };
             const label = names[kind] || 'Template';
+            const appliedStart = Number.isFinite(Number(start)) && Number(start) >= 0 ? Number(start) : Number(state.currentTime) || 0;
+            const appliedDuration = Number(duration) > 0 ? Number(duration) : (kind === 'code-window' ? 5 : 3);
             const styleNote = (!evalResult.compatible || evalResult.verdict === 'caution')
                 ? ` [Style notice: ${evalResult.reason}]`
                 : '';
             return {
                 success: true,
-                message: `${label} added at the playhead.${styleNote}`,
+                message: `${label} added at ${appliedStart.toFixed(2)}s for ${appliedDuration.toFixed(2)}s.${styleNote}`,
                 clipId: r.clipId,
+                clipIds: [r.clipId],
+                details: { verified: true, visibleLayer: true, renderedVisible: renderCheck.checked ? renderCheck.visible : null, renderPreflightAvailable: renderCheck.checked, geometryVerified: true, renderedPixels: renderCheck.pixels, start: placed.start, duration: placed.duration, trackId: r.trackId },
                 compatibility: evalResult,
             };
         } catch (error) {
             console.error('[VideoEditorTools] addTemplate error:', error);
             return { success: false, message: `Could not add the template: ${error.message}` };
+        }
+    }
+
+    /** Render a midpoint through the same canvas drawing function used by preview and export. */
+    verifyTemplateRender(kind, params, duration, size = templateSize(kind, params)) {
+        if (typeof drawTemplate !== 'function') return { checked: false, visible: false, pixels: 0 };
+        const canvas = typeof document !== 'undefined'
+            ? document.createElement('canvas')
+            : typeof OffscreenCanvas !== 'undefined'
+                ? new OffscreenCanvas(Math.max(1, Math.round(Number(size.w) || 1)), Math.max(1, Math.round(Number(size.h) || 1)))
+                : null;
+        if (!canvas) return { checked: false, visible: false, pixels: 0 };
+        canvas.width = Math.max(1, Math.min(1600, Math.round(Number(size.w) || 1)));
+        canvas.height = Math.max(1, Math.min(1600, Math.round(Number(size.h) || 1)));
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        if (!context) return { checked: false, visible: false, pixels: 0 };
+        try {
+            drawTemplate(context, kind, params, Math.max(0.01, duration * 0.55), duration);
+            const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+            let pixels = 0;
+            for (let i = 3; i < data.length; i += 4) if (data[i] > 16) pixels++;
+            return { checked: true, visible: pixels >= 12, pixels };
+        } catch (error) {
+            console.warn('[VideoEditorTools] template render preflight failed:', error);
+            return { checked: false, visible: false, pixels: 0 };
         }
     }
 
@@ -4342,6 +4441,22 @@ export class VideoEditorTools {
             : requestedBaseIds
                 ? sourceAssets.filter(asset => !requestedBaseIds.includes(String(asset.id)))
                 : [];
+        // Moving-picture assets belong to the main sequence by default. A
+        // model role mistake used to stack several interview videos as
+        // overlays, making the picture duplicate and their speech overlap.
+        // Keep video overlays only when the brief explicitly asks for a
+        // picture-in-picture, split, overlay, B-roll or cutaway composition.
+        const briefForRoles = String(args.selectionBrief || args.brief || '').toLowerCase();
+        const explicitVideoOverlay = /\b(?:overlay|picture[ -]?in[ -]?picture|pip|split[ -]?screen|b[ -]?roll|cutaway|reaction inset|small window)\b/.test(briefForRoles)
+            || /\b(?:reference|like this)\b/.test(briefForRoles);
+        if (!explicitVideoOverlay) {
+            const misplacedVideoOverlays = overlayAssets.filter(asset => String(asset.type || '').toLowerCase() === 'video');
+            if (misplacedVideoOverlays.length) {
+                const misplacedIds = new Set(misplacedVideoOverlays.map(asset => String(asset.id)));
+                baseAssets = [...baseAssets, ...misplacedVideoOverlays];
+                overlayAssets = overlayAssets.filter(asset => !misplacedIds.has(String(asset.id)));
+            }
+        }
         const preserveSourceOrderRequested = args.preserveSourceOrder === true
             && !(args.targetDuration != null && Number.isFinite(Number(args.targetDuration)) && Number(args.targetDuration) > 0);
         if (preserveSourceOrderRequested) {
@@ -4728,6 +4843,11 @@ export class VideoEditorTools {
                     if (placed && isCutaway) {
                         const layout = ['fullscreen', 'split', 'pip'].includes(placement.layout) ? placement.layout : 'fullscreen';
                         useTimelineStore.getState().applyLayout(trackId, placed.id, layout);
+                    }
+                    // Cutaway picture is visual support. Its source interview
+                    // audio must not stack over the main track's dialogue.
+                    if (placed && isCutaway && assetType === 'video') {
+                        useTimelineStore.getState().updateClip(trackId, placed.id, { volume: 0, muted: true }, { skipHistory: true });
                     }
                     overlaysCreated++;
                 }

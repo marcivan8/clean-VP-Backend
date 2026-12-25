@@ -6,7 +6,9 @@
  */
 
 const FRAME_POINTS = [0.16, 0.34, 0.52, 0.70, 0.86];
-const MAX_FRAME_WIDTH = 640;
+// Keep enough detail for a 1280 px thumbnail. The old 640 px sample was
+// enlarged to fill the artboard and made faces visibly soft.
+const MAX_FRAME_WIDTH = 1280;
 
 function waitFor(target, eventName, timeoutMs = 12000) {
     return new Promise((resolve, reject) => {

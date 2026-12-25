@@ -709,6 +709,7 @@ const TextOverlay = ({ placementFilter = 'all' }) => {
         }
         if (clip.position === 'top')    return { left: '50%', top: '12%' };
         if (clip.position === 'bottom') return { left: '50%', top: '85%' };
+        if (clip.position === 'lower_third') return { left: '50%', top: '76%' };
         return { left: '50%', top: '50%' };
     };
 

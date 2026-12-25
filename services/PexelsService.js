@@ -134,6 +134,10 @@ function normalizeVideoAsset(video) {
         resolution,
         provider: 'pexels',
         providerId: String(video.id),
+        // Pexels API video files are supplied under the Pexels License. Keep
+        // this explicit so stock placement can reject preview-only providers.
+        licensedForUse: true,
+        stockLicense: 'Pexels License',
         attribution: {
             provider: 'pexels',
             providerUrl: video.url || `https://www.pexels.com/video/${video.id}/`,

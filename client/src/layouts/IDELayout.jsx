@@ -100,7 +100,6 @@ import { EventBus, EVENT_TYPES } from '../agent/EventBus';
 import { useSupabasePersistence } from '../hooks/useSupabasePersistence';
 import { authFetch } from '../utils/authFetch.js';
 import { cacheActiveEditingSkills } from '../agent/EditingSkills.js';
-import { runExportWithAutoRetry } from '../utils/exportAutoRetry.js';
 import { fitPreviewSize } from '../utils/fitPreviewSize.js';
 import { prepareAutoExport, verifyAutoExportCompilation } from '../agent/AutoExportQuality.js';
 
@@ -779,6 +778,10 @@ const IDELayout = ({ mode = 'editor' }) => {
     // Real render progress (0-100) from the export job; null when unknown.
     const [exportProgress, setExportProgress] = React.useState(null);
     const exportStartInFlightRef = useRef(false);
+    // Shared by main export and Shorts export; the latter calls the render
+    // handler directly, so the modal-level guard alone cannot prevent two
+    // concurrent render jobs.
+    const exportRenderInFlightRef = useRef(false);
     // Mobile export sheet (MobileExportSheet); desktop keeps ExportModal.
     const [showMobileExport, setShowMobileExport] = React.useState(false);
     const [exportError, setExportError] = React.useState(null);
@@ -2088,7 +2091,7 @@ const IDELayout = ({ mode = 'editor' }) => {
     // short from the Shorts tab: its own sliced tracks, duration and 9:16
     // frame) through this SAME path, so it gets the same compositor, caption
     // program and camera motion. The main edit is never touched.
-    const handleFfmpegExport = async (settings, override = null) => {
+    const performFfmpegExport = async (settings, override = null) => {
         // R93: the main Export always renders the main edit, never a short being previewed.
         if (!override) useTimelineStore.getState().exitShortPreview();
         const live = useTimelineStore.getState();
@@ -2258,10 +2261,27 @@ const IDELayout = ({ mode = 'editor' }) => {
         autoQaReport = verifyAutoExportCompilation(autoQaReport, { compositionPlan, captionProgram, tracks });
 
         // Enqueue the export job — returns { jobId } immediately
+        const exportAssetById = new Map((assets || []).filter(asset => asset?.id).map(asset => [String(asset.id), asset]));
+        const exportTracks = tracksForExport.map(track => ({
+            ...track,
+            clips: (track.clips || []).map(clip => {
+                const asset = clip?.assetId ? exportAssetById.get(String(clip.assetId)) : null;
+                if (!asset) return clip;
+                const originalUrl = asset.sourceUrl || asset.originalUrl || null;
+                const originalGcsPath = asset.rawGcsPath || asset.originalGcsPath
+                    || (String(asset.gcsPath || '').startsWith('raw/') ? asset.gcsPath : null)
+                    || (String(asset.storagePath || '').startsWith('raw/') ? asset.storagePath : null);
+                return {
+                    ...clip,
+                    ...(originalUrl ? { originalUrl } : {}),
+                    ...(originalGcsPath ? { originalGcsPath } : {}),
+                };
+            }),
+        }));
         const response = await authFetch('/api/render', {
             method: 'POST',
             body: JSON.stringify({
-                timeline: { tracks: tracksForExport, duration, assets: assets || [], audioWaveformsByAsset },
+                timeline: { tracks: exportTracks, duration, assets: assets || [], audioWaveformsByAsset },
                 settings: {
                     platform: settings.platform || null,
                     format: settings.format || 'mp4',
@@ -2346,6 +2366,18 @@ const IDELayout = ({ mode = 'editor' }) => {
             autoQaReport,
         };
     };
+    const handleFfmpegExport = async (settings, override = null) => {
+        if (exportRenderInFlightRef.current) {
+            throw new Error('An export is already running. Wait for it to finish before starting another.');
+        }
+        exportRenderInFlightRef.current = true;
+        try {
+            return await performFfmpegExport(settings, override);
+        } finally {
+            exportRenderInFlightRef.current = false;
+        }
+    };
+
     // R179: an agent run that schedules shorts exports them through this same
     // function (as the Shorts panel's Export button does). The ref keeps the
     // registration stable while the handler is redefined every render.
@@ -2430,23 +2462,11 @@ const IDELayout = ({ mode = 'editor' }) => {
             // be configured before it worked at all, applied no colour grade
             // (R55) and no multicam crop (R14), and duplicated a pipeline FFmpeg
             // already does correctly. See CLAUDE.md R56.
-            // R126/R127 QC loop Slice 1: revideoWarning/compositorWarning mean
-            // the overlay/motion-graphics compositing pass (or the whole
-            // Revideo path) failed outright — the export "succeeds" but ships
-            // without captions/motion-graphics/stickers entirely. Those read
-            // as transient worker-health failures far more often than a real
-            // content defect, so this gets exactly one free automatic retry
-            // before the user ever sees the warning. See exportAutoRetry.js
-            // for why the OTHER warning fields are deliberately not retried.
-            const { result, retried, resolvedBy } = await runExportWithAutoRetry(handleFfmpegExport, settings, {
-                onRetry: (warningKey) => {
-                    console.warn(`[Export] ${warningKey} on the first attempt — retrying once automatically`);
-                    captureEvent('editor_export_auto_retry', { ...exportAttrs, warning_key: warningKey });
-                },
-            });
-            if (retried) {
-                countMetric('export.auto_retry', { ...exportAttrs, resolved: String(!!resolvedBy) });
-            }
+            // One user request creates one render. If the returned file has a
+            // compositor warning, show that result and let the user choose
+            // whether to retry instead of silently rendering the full video a
+            // second time.
+            const result = await handleFfmpegExport(settings);
 
             // FIX: same pick-and-drop bug as handleFfmpegExport's own return
             // above — carry the four warning fields through to exportResult

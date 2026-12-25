@@ -1,3 +1,6 @@
+import colorGradeScale from '../../../shared/colorGradeScale.cjs';
+
+const { normalizeColorGradeScale } = colorGradeScale;
 const CURVE_SAMPLES = 64;
 const ranges = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'];
 const IDENTITY_CURVE = Float32Array.from({ length: CURVE_SAMPLES }, (_, index) => index / (CURVE_SAMPLES - 1));
@@ -55,17 +58,18 @@ function wheelVector(wheel = {}) {
 
 function colorUniforms(grading = {}) {
     const wheels = grading.wheels || {};
+    const scale = normalizeColorGradeScale(grading);
     return {
-        grade_brightness: Math.max(0, Math.min(200, value(grading.brightness, 100))) / 100,
-        grade_contrast: Math.max(0, Math.min(200, value(grading.contrast, 100))) / 100,
-        grade_saturation: Math.max(0, Math.min(200, value(grading.saturate ?? grading.saturation, 100))) / 100,
+        grade_brightness: scale.brightness,
+        grade_contrast: scale.contrast,
+        grade_saturation: scale.saturation,
         grade_hue: Math.max(-180, Math.min(180, value(grading.hueRotate))) / 360,
-        grade_temperature: Math.max(-100, Math.min(100, value(grading.temperature))) / 100,
-        grade_tint: Math.max(-100, Math.min(100, value(grading.tint))) / 100,
-        grade_exposure: Math.max(-100, Math.min(100, value(grading.exposure))) / 100,
-        grade_highlights: Math.max(-100, Math.min(100, value(grading.highlights))) / 100,
-        grade_shadows: Math.max(-100, Math.min(100, value(grading.shadows))) / 100,
-        grade_vibrance: Math.max(-100, Math.min(100, value(grading.vibrance))) / 100,
+        grade_temperature: scale.temperature,
+        grade_tint: scale.tint,
+        grade_exposure: scale.exposure,
+        grade_highlights: scale.highlights,
+        grade_shadows: scale.shadows,
+        grade_vibrance: scale.vibrance,
         grade_wheel_lift: wheelVector(wheels.lift),
         grade_wheel_gamma: wheelVector(wheels.gamma),
         grade_wheel_gain: wheelVector(wheels.gain),

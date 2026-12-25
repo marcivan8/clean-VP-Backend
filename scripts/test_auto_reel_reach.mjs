@@ -117,13 +117,15 @@ await check('the client turns that 503 into a reason, never into a crash', () =>
     assert.match(block, /not configured/, 'the 503 reason is not phrased for a human');
 });
 
-await check('stock fills dialogue gaps that local b-roll does not cover', () => {
+await check('stock fills dialogue gaps that local b-roll does not cover, only when explicitly approved', () => {
     const tools = read('client/src/agent/VideoEditorTools.js');
     const calls = [...tools.matchAll(/this\._fetchStockBrollFallback\(/g)];
-    assert.ok(calls.length >= 2, `expected no-local-candidate and local-gap stock paths, found ${calls.length}`);
-    const localGapCall = calls.find(m => tools.slice(Math.max(0, m.index - 800), m.index).includes('matches'));
-    assert.ok(localGapCall, 'stock is no longer offered to dialogue moments local matches missed');
-    assert.match(tools.slice(Math.max(0, localGapCall.index - 800), localGapCall.index), /matches/);
+    assert.ok(calls.length >= 1, 'the stock gap-filling path is gone');
+    const call = calls[0];
+    const around = tools.slice(call.index, call.index + 600);
+    assert.match(around, /args\.stockApproved === true/, 'stock is offered only when the caller explicitly approved it');
+    assert.match(tools, /stock footage needs explicit approval in the Assets panel/);
+    assert.match(tools.slice(Math.max(0, call.index - 800), call.index), /scopedMatches|matches/, 'stock only fills moments local matches missed');
 });
 
 await check('Auto style recipes route supported styles through contextual b-roll', () => {

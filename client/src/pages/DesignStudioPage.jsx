@@ -1767,8 +1767,20 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
     };
 
     const captureDesignPreview = async () => {
+        // SVG-to-image rasterization otherwise races `font-display: swap` and
+        // can send a Times fallback to chat/review even though the canvas shows
+        // the intended display font a moment later.
+        if (document.fonts?.ready) await document.fonts.ready;
         const source = canvasContainerRef.current?.querySelector('svg[data-design-artboard="true"]');
         if (!source) return null;
+        const fontLoads = Array.from(source.querySelectorAll('text')).map(node => {
+            const family = node.getAttribute('font-family') || 'Plus Jakarta Sans';
+            const size = Number(node.getAttribute('font-size')) || 48;
+            const weight = Number(node.getAttribute('font-weight')) || 400;
+            const primary = String(family).split(',')[0].trim().replace(/^['"]|['"]$/g, '');
+            return document.fonts?.load?.(`${weight} ${size}px "${primary}"`);
+        }).filter(Boolean);
+        if (fontLoads.length) await Promise.allSettled(fontLoads);
         const svg = source.cloneNode(true);
         svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
         svg.setAttribute('width', String(currentFormat.w));
@@ -1817,6 +1829,29 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             URL.revokeObjectURL(blobUrl);
         }
     };
+
+    // Keep chat and dashboard previews attached to the live design, including
+    // direct canvas edits made after ROKA's first draft.
+    useEffect(() => {
+        if (!layers.some(layer => layer?.type !== 'bg')) return undefined;
+        let cancelled = false;
+        const timer = setTimeout(async () => {
+            const resultLog = [...useAIStore.getState().logs].reverse().find(log => log.type === 'design_result' && log.data?.designProjectId === projectId);
+            if (!resultLog) return;
+            const preview = await captureDesignPreview();
+            if (cancelled || !preview) return;
+            useAIStore.getState().updateLog(resultLog.id, { data: { designPreviewUrl: preview } });
+            try {
+                const list = JSON.parse(localStorage.getItem('vp_design_projects') || '[]');
+                if (Array.isArray(list)) localStorage.setItem('vp_design_projects', JSON.stringify(list.map(item => item.id === projectId
+                    ? { ...item, thumbnail_url: preview, updated_at: new Date().toISOString() }
+                    : item)));
+            } catch (error) {
+                console.warn('[DesignStudioPage] live design preview cache update failed:', error.message);
+            }
+        }, 500);
+        return () => { cancelled = true; clearTimeout(timer); };
+    }, [layers, projectId, currentFormat.w, currentFormat.h]);
 
     // Save to active project timeline as overlay track
     const handleSaveToTimeline = async () => {
@@ -1904,7 +1939,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             console.warn('[DesignStudioPage] Error saving to vp_design_projects:', e);
         }
 
-        showToast('Saved to project timeline & dashboard library!');
+        showToast('Design saved to the video project and added to its timeline.');
         return { success: true, assetId };
     };
 
@@ -2120,7 +2155,10 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             height: '100vh',
             width: '100vw',
             boxSizing: 'border-box',
-            paddingTop: 62,
+            // The app shell already owns the global navigation row. Keeping a
+            // second 62 px spacer here created the empty black band above the
+            // artboard on Design Studio.
+            paddingTop: 0,
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',

@@ -570,6 +570,8 @@
     "noPresetsFound": "No presets found",
     "noStockFound": "No stock media found — try a different keyword",
     "stockConfigWarning": "Pexels API is not configured on the server",
+    "stockNotLicensed": "This preview is watermarked or has no verified license, so it cannot be added.",
+    "stockOutsideVideo": "There is no room left in the video for this clip.",
     "addToFavorites": "Add to favorites",
     "addToTimeline": "Add to Timeline",
     "timeline": "Timeline",

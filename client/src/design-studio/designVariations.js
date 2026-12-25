@@ -123,7 +123,7 @@ export function buildLocalVariations(layers, { format, brandKit, round = 0 } = {
 // ── AI variations: patches → layers ─────────────────────────────────────────
 
 const NUMERIC = { x: [-2000, 6000], y: [-2000, 6000], w: [1, 6000], h: [1, 6000], fontSize: [6, 400], opacity: [0, 100], rotation: [-360, 360], cornerRadius: [0, 400], strokeWidth: [0, 60], letterSpacing: [-20, 40], lineHeight: [0.6, 3], fontWeight: [100, 900] };
-const STRING = { text: 400, fontFamily: 60, textAlign: 10, textTransform: 12 };
+const STRING = { text: 400, fontFamily: 60, textAlign: 10, textTransform: 12, imageAlign: 12 };
 
 /** Keep only fields the canvas understands, with values it can draw. */
 export function sanitizeLayerPatch(patch) {
@@ -138,6 +138,7 @@ export function sanitizeLayerPatch(patch) {
     }
     if (out.textAlign && !['left', 'center', 'right'].includes(out.textAlign)) delete out.textAlign;
     if (out.textTransform && !['none', 'uppercase', 'lowercase', 'capitalize'].includes(out.textTransform)) delete out.textTransform;
+    if (out.imageAlign && !['xMinYMin', 'xMidYMin', 'xMaxYMin', 'xMinYMid', 'xMidYMid', 'xMaxYMid', 'xMinYMax', 'xMidYMax', 'xMaxYMax'].includes(out.imageAlign)) delete out.imageAlign;
     if (isSafeFill(patch.fill)) out.fill = patch.fill.trim();
     if (isSafeFill(patch.stroke)) out.stroke = patch.stroke.trim();
     return out;

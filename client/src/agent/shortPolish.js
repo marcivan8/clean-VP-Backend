@@ -82,6 +82,13 @@ const MOMENT_TYPES = new Set(['REVEAL', 'PUNCHLINE_DETECTED', 'EMPHASIS_MOMENT']
 const wordOf = w => String(w?.word ?? w?.text ?? '').trim();
 const clean = s => s.replace(/[^\p{L}\p{N}%€$£'-]/gu, '');
 const cleanText = value => String(value || '').replace(/\s+/g, ' ').trim();
+const isUsableHook = value => {
+    const text = cleanText(value).replace(/[.!?…]+$/g, '').trim();
+    if (!text || text.length > 72) return false;
+    const normalized = text.toLowerCase().replace(/[^\p{L}\p{N}\s'-]/gu, '').replace(/\s+/g, ' ').trim();
+    if (/^(?:yeah|yes|no|okay|ok|right|sure|well|i mean|you know|too bad|that's right|that is right|uh huh|mm hmm)$/i.test(normalized)) return false;
+    return normalized.split(' ').filter(Boolean).length >= 3;
+};
 
 /**
  * A headline from the short's opening words when no AI headline is given:
@@ -1384,8 +1391,9 @@ export function polishShort(built, profile, opts = {}) {
         }
 
         if (!hookApplied) {
-            const headline = (opts.plan?.headline && String(opts.plan.headline).trim())
+            const headlineCandidate = (opts.plan?.headline && String(opts.plan.headline).trim())
                 || headlineFromText(words.slice(0, 18).map(wordOf).join(' '), { upper: look.upper });
+            const headline = isUsableHook(headlineCandidate) ? headlineCandidate : null;
             if (headline) {
                 const scene = composeComponentScene(look.titleComponent, look.titlePreset, {
                     title: look.upper ? headline.toUpperCase() : headline,
@@ -1647,13 +1655,19 @@ export function polishShort(built, profile, opts = {}) {
                 // made sub-second shots nearly static, while the motion engine
                 // already bounds each animation to its clip duration.
                 const beats = [{ verb: 'push-in', at: 0, duration: d, energy: Math.max(0.42, Math.min(0.9, look.cameraEnergy * 0.72)) }];
-                // Dynamic punch-in zoom on emphasis moments and cadence beats
-                for (const m of moments) {
-                    const at = Number(m.timelineTime) - (Number(c.start) || 0);
-                    if (at >= 0.1 && at < d - 0.25) {
-                        beats.push({ verb: 'punch', at, duration: 0.38, energy: Math.min(0.85, look.cameraEnergy * 1.15) });
-                        punchesCount += 1;
-                    }
+                // Keep one deliberate emphasis punch per shot. Previously
+                // every transcript cadence beat became a separate animation
+                // on the same clip, stacking several moves and making the
+                // framing jitter. The base push remains the shot's continuous
+                // move; the strongest in-shot beat gets one short accent.
+                const punch = moments
+                    .map(m => ({ m, at: Number(m.timelineTime) - (Number(c.start) || 0) }))
+                    .filter(({ at }) => at >= 0.1 && at < d - 0.25)
+                    .sort((a, b) => Number(b.m.confidence || 0) - Number(a.m.confidence || 0)
+                        || Number(a.at) - Number(b.at))[0];
+                if (punch) {
+                    beats.push({ verb: 'punch', at: punch.at, duration: Math.min(0.38, Math.max(0.24, d * 0.22)), energy: Math.min(0.72, look.cameraEnergy * 0.9) });
+                    punchesCount += 1;
                 }
                 const { animations } = composeMotion({ beats }, { duration: d, kind: 'video' });
                 if (animations.length) { c.animations = [...(c.animations || []).filter(a => a?.source !== COMPOSED), ...animations]; moved += 1; }

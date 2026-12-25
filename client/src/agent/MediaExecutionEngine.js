@@ -27,6 +27,8 @@
  */
 
 import { planChapterRemap } from './chapterAnchors.js';
+import voiceEnhancementSafety from '../../../shared/voiceEnhancementSafety.cjs';
+const { validateEnhancedMediaResult, selectVoiceEnhancementTargetClipIds } = voiceEnhancementSafety;
 import { authFetch }  from '../utils/authFetch.js';
 import { pollJobResult } from '../utils/jobPoller.js';
 import { stepLabel } from './stepLabels.js';
@@ -880,6 +882,7 @@ export class MediaExecutionEngine {
                     captureCommandProofState(useTimelineStore.getState()),
                     result,
                     job.responseLanguage || (typeof navigator !== 'undefined' ? navigator.language : 'en'),
+                    { requestedRatio: command.args?.ratio },
                 );
                 if (!commandProof.ok) {
                     const language = job.responseLanguage || (typeof navigator !== 'undefined' ? navigator.language : 'en');
@@ -2104,6 +2107,7 @@ export class MediaExecutionEngine {
                 };
             }
             case 'addTransition': {
+                const requested = [];
                 if (args.clipId === '$ALL_CLIPS') {
                     // Every CUT: a transition sits at a clip's end, so the last
                     // clip of each track is skipped (R89 — it would otherwise
@@ -2113,12 +2117,29 @@ export class MediaExecutionEngine {
                         const ordered = [...(track.clips || [])].sort((a, b) => a.start - b.start);
                         for (const clip of ordered.slice(0, -1)) {
                             this._callStore(store, 'addTransition', clip.id, args.type, args.duration);
+                            requested.push({ trackId: track.id, clipId: clip.id });
                         }
                     }
                 } else {
                     this._callStore(store, 'addTransition', args.clipId, args.type, args.duration);
+                    const target = (store.tracks || []).flatMap(track => (track.clips || []).map(clip => ({ track, clip })))
+                        .find(entry => entry.clip.id === args.clipId);
+                    if (target) requested.push({ trackId: target.track.id, clipId: target.clip.id });
                 }
-                return { action, success: true };
+                const refreshed = useTimelineStore.getState();
+                const verified = requested.length > 0 && requested.every(({ trackId, clipId }) => {
+                    const clip = refreshed.tracks.find(track => track.id === trackId)?.clips?.find(item => item.id === clipId);
+                    return clip?.transition?.type === args.type
+                        && Math.abs(Number(clip.transition.duration || 0) - Number(args.duration || 0)) < 0.001;
+                });
+                return {
+                    action,
+                    success: verified,
+                    message: verified
+                        ? `Applied ${args.type} transition to ${requested.length} cut${requested.length === 1 ? '' : 's'}.`
+                        : 'The transition could not be confirmed on the requested cuts.',
+                    details: { transitionType: args.type, clipIds: requested.map(item => item.clipId), count: requested.length, verified },
+                };
             }
             case 'addFilter': {
                 if (args.clipId === '$ALL_CLIPS') {
@@ -2133,7 +2154,7 @@ export class MediaExecutionEngine {
                 }
                 return { action, success: true };
             }
-            case 'addTextOverlay': this._callStore(store, 'addTextOverlay', args.text, args.position, args.duration, args.style); return { action, success: true };
+            case 'addTextOverlay': this._callStore(store, 'addTextOverlay', args.text, args.position, args.duration, args.style, args.clipId, args.start, args.color); return { action, success: true };
             // R65 — Motion Graphics Components. The AI-tool entry point for
             // client/src/motion/ComponentLibrary.js: `{ action: 'addMotionComponent',
             // args: { component: 'CTAWidget', preset: 'subscribe', params: {...} } }`.
@@ -3105,9 +3126,10 @@ export class MediaExecutionEngine {
                         const { VideoEditorTools } = await import('./VideoEditorTools.js');
                         const tools = new VideoEditorTools();
                         if (recipe.broll) {
-                            const br = await tools.placeContextualBroll({ wordSync: true, events, layout: recipe.broll.layout }, job?.signal ?? null);
+                            const br = await tools.placeContextualBroll({ wordSync: true, events, layout: recipe.broll.layout, stockApproved: false }, job?.signal ?? null);
                             const n = Array.isArray(br?.placements) ? br.placements.length : 0;
-                            if (n > 0) done.push(`${n} b-roll cutaway(s)`); else skipped.push('b-roll (none matched the dialogue)');
+                            if (n > 0) done.push(`${n} local b-roll cutaway(s)`);
+                            else skipped.push(`b-roll (${br?.message || 'no local footage matched; stock needs approval in Assets'})`);
                         }
                         if (recipe.numberPops) {
                             const pp = tools.placeNumberPops({ events });
@@ -4088,7 +4110,10 @@ export class MediaExecutionEngine {
                 const st = useTimelineStore.getState();
                 const requestBrief = String(args.brief || '').trim() || 'animate it';
                 const skillGuidance = String(args.skillGuidance || '').trim();
-                const { layers, label } = pickMotionTargets(st.tracks || [], requestBrief, st.selectedClipIds || []);
+                const targetClipId = args.targetClipId ? String(args.targetClipId) : null;
+                const targetPrompt = targetClipId ? 'animate selected layer' : requestBrief;
+                const targetIds = targetClipId ? [targetClipId] : (st.selectedClipIds || []);
+                const { layers, label } = pickMotionTargets(st.tracks || [], targetPrompt, targetIds);
                 if (layers.length === 0) {
                     return { action, success: false, message: 'There is no title, caption or graphic to animate yet. Add text or a graphic first.' };
                 }
@@ -6599,9 +6624,10 @@ export class MediaExecutionEngine {
             let audioScopeResult = null;
             if ((command.action === 'audioDenoise' || command.action === 'audioNormalize' || command.action === 'audioEnhance') && result?.url) {
                 const timelineStore = useTimelineStore.getState();
-                const requestedClipId = command.args?.clip_id || command.args?.clipId || null;
+                const requestedClipId = command.args?.clip_id || command.args?.clipId
+                    || (command.action === 'audioEnhance' && resolvedPayload?.clipScopeOnly ? resolvedPayload?.sourceClipId : null) || null;
                 const requestedAssetId = command.args?.asset_id || command.args?.assetId
-                    || resolvedPayload?.assetId || resolvedPayload?.asset_id || null;
+                    || resolvedPayload?.sourceAssetId || resolvedPayload?.assetId || resolvedPayload?.asset_id || null;
                 const requestedAssetIds = new Set([
                     ...(Array.isArray(command.args?.asset_ids) ? command.args.asset_ids : []),
                     ...(Array.isArray(command.args?.assetIds) ? command.args.assetIds : []),
@@ -6617,16 +6643,40 @@ export class MediaExecutionEngine {
                     })
                     : null;
                 const assetId = requestedAssetId || filenameAsset?.id || null;
+                if (command.action === 'audioEnhance') {
+                    const originClipId = resolvedPayload?.sourceClipId || requestedClipId;
+                    const sourceClip = (timelineStore.tracks || [])
+                        .filter(track => track.type === 'video')
+                        .flatMap(track => (track.clips || []).map(clip => ({ track, clip })))
+                        .find(({ clip }) => String(clip.id) === String(originClipId));
+                    const sourceAsset = (timelineStore.assets || []).find(asset => String(asset.id) === String(sourceClip?.clip?.assetId));
+                    const identityCheck = validateEnhancedMediaResult({ result, clip: sourceClip?.clip, asset: sourceAsset });
+                    if (!identityCheck.ok) {
+                        return { engine: 'api', success: false, endpoint, skipped: true,
+                            message: `${identityCheck.reason} The timeline was left unchanged.` };
+                    }
+                    if (assetId && String(assetId) !== String(sourceClip.clip.assetId)) {
+                        return { engine: 'api', success: false, endpoint, skipped: true,
+                            message: 'The voice enhancement source changed before it finished. The timeline was left unchanged.' };
+                    }
+                }
                 if (!requestedAssetIds.size && assetId) requestedAssetIds.add(String(assetId));
                 if (assetId) {
                     // Backfill every matching placement across every video track.
                     // A first-track/first-clip lookup silently processed the last
                     // asset in some multi-clip jobs while reporting success.
                     let updatedClips = 0;
+                    const videoClips = (timelineStore.tracks || [])
+                        .filter(t => t.type === 'video')
+                        .flatMap(t => t.clips || []);
+                    const targetClipIds = new Set(selectVoiceEnhancementTargetClipIds(videoClips, {
+                        clipScopeOnly: Boolean(resolvedPayload?.clipScopeOnly || requestedClipId),
+                        sourceClipId: requestedClipId || resolvedPayload?.sourceClipId,
+                        assetIds: [...requestedAssetIds],
+                    }));
                     for (const track of (timelineStore.tracks || []).filter(t => t.type === 'video')) {
                         for (const clip of (track.clips || [])) {
-                            if (requestedClipId ? clip.id !== requestedClipId
-                                : !requestedAssetIds.has(String(clip.assetId))) continue;
+                            if (!targetClipIds.has(String(clip.id))) continue;
                             timelineStore.updateClip(track.id, clip.id, { sourceUrl: result.url }, { skipHistory: true });
                             updatedClips++;
                         }

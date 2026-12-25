@@ -58,7 +58,7 @@ let helpers = null;
         // The tool schema now reads the shared template catalogue at module
         // scope. This harness strips imports because the pure helpers below
         // do not use the catalogue, so provide the harmless binding first.
-        .replace(/^\s*import\s+\{\s*TEMPLATE_KINDS\s*\}\s+from\s+'\.\.\/motion\/TemplateGraphics\.js';\s*$/m, 'const TEMPLATE_KINDS = [];')
+        .replace(/^\s*import\s+\{[^}]*\bTEMPLATE_KINDS\b[^}]*\}\s+from\s+'\.\.\/motion\/TemplateGraphics\.js';\s*$/m, 'const TEMPLATE_KINDS = [];')
         .replace(/^\s*import\s+\{\s*(?:checkToolApprovalReceipt,\s*)?describeToolCapabilities,\s*validateToolInvocation\s*\}\s+from\s+'\.\/ToolCapabilityCatalog\.js';\s*$/m, 'const checkToolApprovalReceipt = () => ({ ok: true }); const describeToolCapabilities = definitions => definitions; const validateToolInvocation = () => ({ success: true });')
         // VideoEditorTools builds its ROKA effect guide at module scope. This
         // test evaluates only pure timeline helpers, so provide a minimal
@@ -67,6 +67,7 @@ let helpers = null;
         .replace(/^\s*import\s+\{\s*COMPONENT_IDS(?:,\s*COMPONENT_PRESETS)?\s*\}\s+from\s+'\.\.\/motion\/ComponentLibrary\.js';\s*$/m, 'const COMPONENT_IDS = [];')
         // Strip every top-level import line — none of these three pure
         // helpers reference them, so nothing needs stubbing.
+        .replace(/^\s*import\s+stockAssetSafety\s+from\s+'[^']*stockAssetSafety\.cjs';\s*$/m, 'const stockAssetSafety = __stockAssetSafety;')
         .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
         .replace(/\bexport\s+(const|function|class)\b/g, '$1');
 
@@ -83,7 +84,7 @@ let helpers = null;
 
     try {
         // eslint-disable-next-line no-new-func
-        helpers = new Function(src)();
+        helpers = new Function('__stockAssetSafety', src)(require('../shared/stockAssetSafety.cjs'));
     } catch (err) {
         failed++; console.log(`  ✗ could not evaluate VideoEditorTools.js helpers — ${err.message}`);
     }

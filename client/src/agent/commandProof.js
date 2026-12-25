@@ -69,6 +69,11 @@ export const COMMAND_PROOF_POLICY = {
     // API-engine action names are camelCase in the compiler's output.
     detectRepeatedTakes: 'timeline', silenceDetect: 'timeline', fillerDetect: 'timeline',
     audioDenoise: 'audio', audioEnhance: 'audio', audioNormalize: 'audio', autoCaptions: 'captions',
+    // ENGINE.STORE commands reach this verifier with their executable action
+    // name, not the registry's snake_case command id. Keep both names mapped
+    // or a real edit is rolled back after execution for having no policy.
+    addTransition: 'transition', setAspectRatio: 'aspect', addTextOverlay: 'text',
+    addTemplateClip: 'visual', addMotionComponent: 'visual',
 };
 
 /** Small, serializable facts scoped to what one command is allowed to change. */
@@ -77,11 +82,15 @@ export function captureCommandProofState(state = {}) {
     const text = clips(state, ['text']);
     const overlays = clips(state, ['overlay']);
     const audio = clips(state, ['audio', 'music']);
+    // Graphic commands may create a dedicated layer type (for example a
+    // template/motion layer) rather than an `overlay` clip. Include every
+    // layer in visual proof so a valid add is not rolled back as a no-op.
+    const allVisual = clips(state, (state?.tracks || []).map(track => track.type));
     const av = [...video, ...audio];
     const byId = list => list.map(({ trackId, type, clip }) => ({ trackId, type, clip: stable(clip) }));
     const snapshot = {
         timeline: encode(placements([...video, ...text, ...overlays, ...audio])),
-        visual: encode({ clips: byId([...video, ...text, ...overlays]), scenes: state.scenes || {} }),
+        visual: encode({ clips: byId(allVisual), scenes: state.scenes || {} }),
         // Camera proof intentionally excludes effects, grades and transitions:
         // those cannot prove that framing or a layout was applied.
         camera: encode({ clips: [...video, ...overlays].map(({ trackId, clip }) => ({ trackId, ...cameraFields(clip) })) }),
@@ -117,7 +126,7 @@ function hasResultEvidence(result) {
         });
 }
 
-export function verifyCommandProof(action, before, after, result, language = 'en') {
+export function verifyCommandProof(action, before, after, result, language = 'en', context = {}) {
     const policy = COMMAND_PROOF_POLICY[String(action || '')];
     if (!policy) return { ok: false, policy: null, reason: 'No command proof policy is registered.' };
     if (policy === 'result') return { ok: hasResultEvidence(result), policy, reason: 'No measurable result was returned.' };
@@ -131,12 +140,25 @@ export function verifyCommandProof(action, before, after, result, language = 'en
     // preview URL is unavailable. A positive processed count is required.
     const reportHasCount = Number.isFinite(Number(result?.updatedClipCount)) && Number(result.updatedClipCount) > 0
         || Number.isFinite(Number(result?.processedCount)) && Number(result.processedCount) > 0;
+    const requestedRatio = normalizeAspectRatio(context?.requestedRatio);
+    const resultingRatio = normalizeAspectRatio(parse(after?.aspect, null));
+    const alreadyAtRequestedRatio = policy === 'aspect' && requestedRatio && resultingRatio === requestedRatio;
+    const transitionVerified = policy === 'transition' && result?.details?.verified === true
+        && Number(result.details.count) > 0;
     const ok = policy === 'sfx' ? addedSfx > 0
-        : changed || (policy === 'audio' && reportHasCount);
+        : changed || (policy === 'audio' && reportHasCount) || alreadyAtRequestedRatio || transitionVerified;
     return {
         ok, policy, reason: ok ? null : 'The expected project state did not change.',
-        summary: ok ? summarizeProof(policy, before, after, result, addedSfx, language) : null,
+        summary: ok ? summarizeProof(policy, before, after, result, addedSfx, language, { requestedRatio, alreadyAtRequestedRatio }) : null,
     };
+}
+
+function normalizeAspectRatio(value) {
+    if (typeof value !== 'string') return null;
+    const match = value.trim().match(/^(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)$/);
+    if (!match) return null;
+    const width = Number(match[1]), height = Number(match[2]);
+    return width > 0 && height > 0 ? `${width}:${height}` : null;
 }
 
 function parse(value, fallback = []) {
@@ -146,7 +168,7 @@ function time(seconds) {
     const safe = Math.max(0, Math.round(Number(seconds) || 0));
     return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`;
 }
-function summarizeProof(policy, before, after, result, addedSfx = 0, language = 'en') {
+function summarizeProof(policy, before, after, result, addedSfx = 0, language = 'en', context = {}) {
     const french = String(language || '').toLowerCase().startsWith('fr');
     if (policy === 'timeline') {
         const duration = snapshot => {
@@ -174,8 +196,23 @@ function summarizeProof(policy, before, after, result, addedSfx = 0, language = 
     if (policy === 'layout') return french ? 'Positions des intervenants vérifiées pour la disposition demandée.' : 'Verified speaker positions changed for the requested layout.';
     if (policy === 'composite') return french ? 'Modification demandée vérifiée dans le projet.' : 'Verified the requested edit changed the project.';
     if (policy === 'grade') return french ? 'Étalonnage des couleurs vérifié.' : 'Verified color grade changed.';
-    if (policy === 'transition') return french ? 'Transition vérifiée.' : 'Verified transition changed.';
-    if (policy === 'aspect') return french ? 'Format d’image vérifié.' : 'Verified aspect ratio changed.';
+    if (policy === 'transition') {
+        const oldItems = parse(before?.transition), newItems = parse(after?.transition);
+        const oldById = new Map(oldItems.map(item => [item.id, encode(item.transition)]));
+        const changedCount = newItems.filter(item => oldById.get(item.id) !== encode(item.transition)).length;
+        if (changedCount === 0 && result?.details?.verified === true) return french
+            ? `Transitions déjà présentes et vérifiées sur ${result.details.count} coupe${Number(result.details.count) === 1 ? '' : 's'}.`
+            : `Verified ${result.details.count} transition${Number(result.details.count) === 1 ? '' : 's'} on the timeline.`;
+        return french
+            ? `Transition${changedCount === 1 ? '' : 's'} vérifiée${changedCount === 1 ? '' : 's'} : ${changedCount} coupe${changedCount === 1 ? '' : 's'}.`
+            : `Verified ${changedCount} transition${changedCount === 1 ? '' : 's'} on ${changedCount} cut${changedCount === 1 ? '' : 's'}.`;
+    }
+    if (policy === 'aspect') {
+        if (context.alreadyAtRequestedRatio) return french
+            ? `Le format ${context.requestedRatio} était déjà défini.`
+            : `Aspect ratio was already set to ${context.requestedRatio}.`;
+        return french ? 'Format d’image vérifié.' : 'Verified aspect ratio changed.';
+    }
     if (policy === 'audio') return french ? 'Réglage audio ou audio traité vérifié.' : 'Verified audio settings or processed audio changed.';
     return french ? 'Modification du projet vérifiée.' : 'Verified project change.';
 }

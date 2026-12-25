@@ -1,6 +1,10 @@
 /**
  * client/src/utils/exportAutoRetry.js
  *
+ * NOT MOUNTED TODAY: the editor no longer retries an export automatically
+ * (one request is one render; the user decides whether to retry). Kept, with
+ * its tests, in case a bounded retry returns.
+ *
  * R126/R127 QC loop, Slice 1 — jobs/exportProcessor.js already computes
  * `revideoWarning`/`compositorWarning` when the overlay/motion-graphics
  * compositing pass (or the whole Revideo path) failed outright: the export

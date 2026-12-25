@@ -15,7 +15,7 @@
  * Strictly zero emojis.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
     AlignLeft, AlignCenter, AlignRight, AlignJustify,
     ChevronsUp, ChevronsDown, Move, RotateCw, CornerDownRight,
@@ -34,6 +34,42 @@ const DESIGN_STUDIO_FONT_FAMILIES = [...new Set([
     'Clash Display',
     ...EDITOR_FONT_FAMILIES,
 ])];
+
+function GeometryNumberInput({ value, min = -100000, max = 100000, onCommit, style }) {
+    const [draft, setDraft] = useState(String(Math.round(Number(value) || 0)));
+    const [focused, setFocused] = useState(false);
+    useEffect(() => {
+        if (!focused) setDraft(String(Math.round(Number(value) || 0)));
+    }, [value, focused]);
+    const commit = () => {
+        const parsed = Number(draft);
+        if (draft.trim() !== '' && Number.isFinite(parsed)) onCommit(Math.min(max, Math.max(min, parsed)));
+        else setDraft(String(Math.round(Number(value) || 0)));
+        setFocused(false);
+    };
+    return <input
+        type="text"
+        inputMode="decimal"
+        value={draft}
+        onFocus={() => setFocused(true)}
+        onChange={event => {
+            const next = event.target.value;
+            // Keep intermediate strings such as "-" and "." while typing;
+            // commit only complete finite values so React cannot snap the field
+            // back to the prior layer value mid-entry.
+            if (/^-?\d*(?:\.\d*)?$/.test(next)) {
+                setDraft(next);
+                if (next !== '' && next !== '-' && next !== '.' && next !== '-.') {
+                    const parsed = Number(next);
+                    if (Number.isFinite(parsed)) onCommit(Math.min(max, Math.max(min, parsed)));
+                }
+            }
+        }}
+        onBlur={commit}
+        onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+        style={{ width: '100%', background: 'transparent', border: 'none', color: '#0F172A', fontSize: '12px', outline: 'none', ...style }}
+    />;
+}
 
 export default function PropertiesInspector({
     selectedLayers = [],
@@ -567,33 +603,33 @@ export default function PropertiesInspector({
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '8px' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '4px 8px' }}>
                                     <span style={{ color: '#94A3B8', fontSize: '11px', marginRight: '4px' }}>X</span>
-                                    <input type="number" value={Math.round(primaryLayer.x || 0)} onChange={(e) => handleChange('x', Number(e.target.value))} style={{ width: '100%', background: 'transparent', border: 'none', color: '#0F172A', fontSize: '12px', outline: 'none' }} />
+                                    <GeometryNumberInput value={primaryLayer.x} onCommit={value => handleChange('x', value)} />
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '4px 8px' }}>
                                     <span style={{ color: '#94A3B8', fontSize: '11px', marginRight: '4px' }}>Y</span>
-                                    <input type="number" value={Math.round(primaryLayer.y || 0)} onChange={(e) => handleChange('y', Number(e.target.value))} style={{ width: '100%', background: 'transparent', border: 'none', color: '#0F172A', fontSize: '12px', outline: 'none' }} />
+                                    <GeometryNumberInput value={primaryLayer.y} onCommit={value => handleChange('y', value)} />
                                 </div>
                             </div>
 
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '8px' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '4px 8px' }}>
                                     <span style={{ color: '#94A3B8', fontSize: '11px', marginRight: '4px' }}>W</span>
-                                    <input type="number" value={Math.round(primaryLayer.w || 100)} onChange={(e) => handleChange('w', Math.max(10, Number(e.target.value)))} style={{ width: '100%', background: 'transparent', border: 'none', color: '#0F172A', fontSize: '12px', outline: 'none' }} />
+                                    <GeometryNumberInput value={primaryLayer.w || 100} min={10} onCommit={value => handleChange('w', value)} />
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '4px 8px' }}>
                                     <span style={{ color: '#94A3B8', fontSize: '11px', marginRight: '4px' }}>H</span>
-                                    <input type="number" value={Math.round(primaryLayer.h || 40)} onChange={(e) => handleChange('h', Math.max(10, Number(e.target.value)))} style={{ width: '100%', background: 'transparent', border: 'none', color: '#0F172A', fontSize: '12px', outline: 'none' }} />
+                                    <GeometryNumberInput value={primaryLayer.h || 40} min={10} onCommit={value => handleChange('h', value)} />
                                 </div>
                             </div>
 
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '4px 8px' }}>
                                     <RotateCw size={11} color="#94A3B8" style={{ marginRight: '4px' }} />
-                                    <input type="number" value={Math.round(primaryLayer.rotation || 0)} onChange={(e) => handleChange('rotation', Number(e.target.value))} style={{ width: '100%', background: 'transparent', border: 'none', color: '#0F172A', fontSize: '12px', outline: 'none' }} />
+                                    <GeometryNumberInput value={primaryLayer.rotation} onCommit={value => handleChange('rotation', value)} />
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '4px 8px' }}>
                                     <CornerDownRight size={11} color="#94A3B8" style={{ marginRight: '4px' }} />
-                                    <input type="number" value={primaryLayer.cornerRadius || 0} onChange={(e) => handleChange('cornerRadius', Math.max(0, Number(e.target.value)))} style={{ width: '100%', background: 'transparent', border: 'none', color: '#0F172A', fontSize: '12px', outline: 'none' }} />
+                                    <GeometryNumberInput value={primaryLayer.cornerRadius} min={0} onCommit={value => handleChange('cornerRadius', value)} />
                                 </div>
                             </div>
                         </div>

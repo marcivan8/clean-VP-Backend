@@ -24,7 +24,7 @@ useTimelineStore.setState({
 
 const stockAsset = {
     id: 'vecteezy-video-cutaway', type: 'video', name: 'City walk', provider: 'vecteezy',
-    url: 'https://cdn.vecteezy.example/cutaway.mp4', thumbnail: 'https://cdn.vecteezy.example/cutaway.jpg', duration: 12,
+    url: 'https://cdn.vecteezy.example/cutaway.mp4', licensedForUse: true, thumbnail: 'https://cdn.vecteezy.example/cutaway.jpg', duration: 12,
 };
 let stockCalls = 0;
 globalThis.fetch = async (url) => {
@@ -39,7 +39,7 @@ globalThis.fetch = async (url) => {
 };
 
 const tools = new VideoEditorTools();
-const first = await tools.placeContextualBroll();
+const first = await tools.placeContextualBroll({ stockApproved: true });
 assert.equal(first.success, true);
 assert.equal(first.fromStock, 1);
 assert.equal(first.provider, 'vecteezy');
@@ -48,7 +48,7 @@ assert.equal(overlayClips.length, 1, 'Vecteezy footage must be inserted on an ov
 assert.equal(overlayClips[0].assetId, stockAsset.id);
 assert.equal(overlayClips[0].start, 5);
 
-const second = await tools.placeContextualBroll();
+const second = await tools.placeContextualBroll({ stockApproved: true });
 assert.equal(second.fromStock || 0, 0);
 overlayClips = useTimelineStore.getState().tracks.filter(t => t.type === 'overlay').flatMap(t => t.clips || []);
 assert.equal(overlayClips.length, 1, 'a rerun must not duplicate the same stock cutaway');
@@ -82,7 +82,7 @@ globalThis.fetch = async (url) => {
         ] }),
     };
 };
-const mixed = await tools.placeContextualBroll();
+const mixed = await tools.placeContextualBroll({ stockApproved: true });
 assert.equal(mixed.success, true);
 assert.equal(mixed.fromStock, 1, 'stock must fill dialogue not covered by a local match');
 assert.equal(mixed.placements.length, 2, 'both local and Vecteezy cutaways should be reported');
@@ -112,7 +112,7 @@ globalThis.fetch = async (url, options) => {
         ] }),
     };
 };
-const targeted = await tools.placeContextualBroll();
+const targeted = await tools.placeContextualBroll({ stockApproved: true });
 assert.equal(targeted.fromStock, 1);
 overlayClips = useTimelineStore.getState().tracks.filter(t => t.type === 'overlay').flatMap(t => t.clips || []);
 assert.equal(overlayClips.length, 1);
@@ -124,7 +124,7 @@ globalThis.fetch = async (url) => {
     assert.match(url, /^\/api\/stock\/search\?query=red\+car/);
     return { ok: true, status: 200, json: async () => ({ provider: 'vecteezy', results: [{
         id: 'specific-car-broll', type: 'video', name: 'Red car', provider: 'vecteezy', duration: 8,
-        url: 'https://cdn.vecteezy.example/car.mp4', thumbnail: 'https://cdn.vecteezy.example/car.jpg',
+        url: 'https://cdn.vecteezy.example/car.mp4', licensedForUse: true, thumbnail: 'https://cdn.vecteezy.example/car.jpg',
     }] }) };
 };
 const specific = await tools.fetchStockBroll({ query: 'red car' });

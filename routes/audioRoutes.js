@@ -99,10 +99,13 @@ router.post('/denoise', optionalAuth, async (req, res) => {
  */
 router.post('/enhance', optionalAuth, async (req, res) => {
     try {
-        const { filePath, filename } = req.body;
+        const { filePath, filename, sourceAssetId, sourceClipId, expectedSourceDuration } = req.body;
 
         if (!filePath && !filename) {
             return res.status(400).json({ error: 'No filePath or filename provided' });
+        }
+        if (!sourceAssetId || !sourceClipId || !(Number(expectedSourceDuration) > 0)) {
+            return res.status(400).json({ error: 'A source asset, timeline clip, and measured source duration are required.' });
         }
 
         // SECURITY: Resolve path and enforce uploads/ boundary
@@ -143,6 +146,9 @@ router.post('/enhance', optionalAuth, async (req, res) => {
             // GCS object path when the local file is absent (production / Railway).
             filename: filename || null,
             userId: req.user?.id || 'anonymous',
+            sourceAssetId: sourceAssetId || null,
+            sourceClipId: sourceClipId || null,
+            expectedSourceDuration: Number(expectedSourceDuration) || null,
         }, {
             jobId: uniqueJobId
         });

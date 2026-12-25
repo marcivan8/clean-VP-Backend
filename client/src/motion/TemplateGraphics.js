@@ -72,6 +72,10 @@ export const TEMPLATE_KINDS = ['counter', 'price-pop', 'logo-card', 'code-window
     'icon', 'icon-label', 'icon-row',
     'light-sweep', 'particles', 'gradient-wash', 'chroma-pulse', '3d-title', '3d-scene'];
 
+export function normalizeTemplateKind(kind) {
+    return kind === 'KineticTitle' ? 'framed-headline' : kind;
+}
+
 /**
  * R113: the kinds that act ON the frame rather than sitting in it.
  *
@@ -321,7 +325,18 @@ const easeOutBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Ma
 const easeOutCubic = (x) => 1 - Math.pow(1 - x, 3);
 
 export function templateParams(kind, params) {
-    return { ...(TEMPLATE_DEFAULTS[kind] || {}), ...(params || {}) };
+    const requestedKind = kind;
+    kind = normalizeTemplateKind(kind);
+    const incoming = params || {};
+    return {
+        ...(TEMPLATE_DEFAULTS[kind] || {}),
+        ...incoming,
+        ...(requestedKind === 'KineticTitle' ? {
+            headline: incoming.headline || incoming.title || incoming.text || incoming.content || '',
+            accent: incoming.accent || incoming.accentColor,
+            color: incoming.color || incoming.textColor,
+        } : {}),
+    };
 }
 
 function splitLines(code) {
@@ -330,6 +345,7 @@ function splitLines(code) {
 
 /** Natural size of a template in reference pixels. */
 export function templateSize(kind, params) {
+    kind = normalizeTemplateKind(kind);
     const p = templateParams(kind, params);
     if (Number(p.w) > 0 && Number(p.h) > 0) {
         return { w: Math.round(Number(p.w)), h: Math.round(Number(p.h)) };
@@ -359,7 +375,10 @@ export function templateSize(kind, params) {
         case 'lower-third-minimal': return { w: 780, h: 160 };
         case 'location-badge': return { w: 560, h: 110 };
         case 'retention-progress-bar': return { w: 920, h: 100 };
-        case 'quote-card': return { w: 840, h: 300 };
+        case 'quote-card': {
+            const lines = Math.max(1, Math.ceil(String(p.quote || '').trim().length / 52));
+            return { w: 840, h: Math.max(300, 198 + lines * 36 + (String(p.author || '').trim() ? 62 : 20)) };
+        }
         case 'comparison-card': return { w: 860, h: 220 };
         case 'social-notification': return { w: 680, h: 140 };
         case 'glass-notification': return { w: 980, h: 250 };
@@ -530,11 +549,12 @@ function drawCounter(ctx, p, t, duration, F) {
     ctx.textBaseline = 'alphabetic';
     ctx.fillText(String(p.label || '').toUpperCase().slice(0, 14), w / 2, 76);
 
-    // Digits: count from `from` (default value-6) to `value` over 0.9 s.
+    // Digits: count from `from` (default value-6) over the requested duration.
     const value = Math.max(0, Math.round(Number(p.value) || 0));
     const from = Number.isFinite(Number(p.from)) && p.from !== null ? Math.max(0, Math.round(Number(p.from))) : Math.max(0, value - 6);
     const steps = Math.max(0, value - from);
-    const k = clamp((t - 0.25) / 0.9, 0, 1) * steps;
+    const countDuration = Math.max(0.1, numOr(p.countDuration, 0.9));
+    const k = clamp((t - 0.25) / countDuration, 0, 1) * steps;
     const shown = from + Math.floor(k);
     const flip = steps > 0 && shown < value ? k - Math.floor(k) : 1;
     const next = Math.min(value, shown + 1);
@@ -1282,7 +1302,7 @@ function drawDataCounter(ctx, p, t, duration, F) {
 
     ctx.save();
     ctx.globalAlpha = a;
-    ctx.fillStyle = 'rgba(12,15,24,0.92)';
+    ctx.fillStyle = p.backgroundColor || 'rgba(12,15,24,0.92)';
     ctx.strokeStyle = 'rgba(255,255,255,0.12)';
     ctx.lineWidth = 2;
     roundRect(ctx, 6, 6, w - 12, h - 12, 28);
@@ -1411,7 +1431,7 @@ function drawLowerThirdMinimal(ctx, p, t, duration, F) {
     ctx.translate(slideX, 0);
 
     // Frosted pill card background (alpha 0.94 > 200)
-    ctx.fillStyle = 'rgba(12, 16, 26, 0.94)';
+    ctx.fillStyle = p.backgroundColor || 'rgba(12, 16, 26, 0.94)';
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.lineWidth = 1.5;
     roundRect(ctx, 4, 4, w - 8, h - 8, 20);
@@ -1425,15 +1445,22 @@ function drawLowerThirdMinimal(ctx, p, t, duration, F) {
 
     // Speaker Name
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `bold 32px "${F.label}"`;
+    const name = String(p.name || 'SPEAKER NAME');
+    const nameFit = fitLines(ctx, name, F.label, 32, w - 80, 1);
+    ctx.font = `bold ${nameFit.size}px "${F.label}"`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(String(p.name || 'SPEAKER NAME').toUpperCase(), 44, 68);
+    ctx.fillText(name, 44, 68, w - 80);
 
-    // Role / Title
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = `500 20px "${F.body}"`;
-    ctx.fillText(String(p.role || 'LEAD CREATOR').toUpperCase(), 44, 114);
+    // Role / Title: omit it when the request supplied only a name. Never
+    // substitute catalogue sample copy for user-facing speaker identity.
+    const role = String(p.role || '').trim();
+    if (role) {
+        ctx.fillStyle = '#94A3B8';
+        const roleFit = fitLines(ctx, role, F.body, 20, w - 80, 1);
+        ctx.font = `500 ${roleFit.size}px "${F.body}"`;
+        ctx.fillText(role, 44, 114, w - 80);
+    }
 
     ctx.restore();
 }
@@ -1557,7 +1584,7 @@ function drawQuoteCard(ctx, p, t, duration, F) {
     ctx.translate(-w / 2, -h / 2);
 
     // Card background
-    ctx.fillStyle = 'rgba(14, 18, 28, 0.94)';
+    ctx.fillStyle = p.backgroundColor || 'rgba(14, 18, 28, 0.94)';
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.lineWidth = 2;
     roundRect(ctx, 4, 4, w - 8, h - 8, 24);
@@ -1576,10 +1603,9 @@ function drawQuoteCard(ctx, p, t, duration, F) {
     ctx.font = `500 24px "${F.body}"`;
     ctx.textBaseline = 'alphabetic';
     const quoteStr = String(p.quote || 'Simplicity is prerequisite for reliability.');
-    ctx.fillText(`"${quoteStr.slice(0, 56)}"`, 36, 130);
-    if (quoteStr.length > 56) {
-        ctx.fillText(quoteStr.slice(56, 116), 36, 168);
-    }
+    const quoteLayout = fitLines(ctx, quoteStr, F.body, 24, w - 72, Math.max(1, Math.ceil(quoteStr.length / 52)));
+    ctx.font = `500 ${quoteLayout.size}px "${F.body}"`;
+    quoteLayout.lines.forEach((line, index) => ctx.fillText(line, 36, 130 + index * 36));
 
     // Author line, only for a named author: a quote is never attributed by default.
     const author = String(p.author || '').trim();
@@ -2018,6 +2044,7 @@ function drawEditorialTitle(ctx, p, t, duration, F) {
     const lineGap = 146;
     ctx.save();
     ctx.globalAlpha = alpha;
+    if (p.backgroundColor) cardSurface(ctx, w, h, 22, p.backgroundColor);
 
     // A quiet drafting grid lends the clean paper look while remaining subtle
     // over footage. It is clipped to this template's bounds.
@@ -2617,7 +2644,7 @@ function drawStepCard(ctx, p, t, duration, F) {
 
     ctx.save();
     ctx.globalAlpha = a;
-    cardSurface(ctx, w, h);
+    cardSurface(ctx, w, h, 26, p.backgroundColor || 'rgba(14, 18, 28, 0.94)');
 
     let y = 28;
     if (title) {
@@ -4453,7 +4480,7 @@ function drawCtaBanner(ctx, p, t, duration, F) {
     ctx.save();
     ctx.globalAlpha = a;
     ctx.translate(0, (1 - rise) * h);
-    ctx.fillStyle = 'rgba(10, 13, 20, 0.94)';
+    ctx.fillStyle = p.backgroundColor || 'rgba(10, 13, 20, 0.94)';
     roundRect(ctx, 4, 4, w - 8, h - 8, 26);
     ctx.fill();
 
@@ -5747,6 +5774,7 @@ function draw3DTitle(ctx, p, t, duration) {
 }
 
 export function drawTemplate(ctx, kind, params, t, duration, opts = {}) {
+    kind = normalizeTemplateKind(kind);
     if (!ctx || !TEMPLATE_KINDS.includes(kind)) return;
     // R114 - the brand is resolved HERE, once, for all 52 kinds. Threading it
     // through every draw function would be 52 edits and a silent divergence
@@ -5903,13 +5931,21 @@ export function templateFromText(text) {
     }
     if (/counter|compteur|day \d|jour \d|\d+\s*(?:\/|of|sur)\s*\d+/.test(s) && !/code/.test(s)) {
         const m = s.match(/(\d+)\s*(?:\/|of|sur|out of)\s*(\d+)/);
+        const range = s.match(/(?:from|de|depuis)\s*(\d+)\s*(?:to|a|through|jusqu(?:'|’)?a)\s*(\d+)/);
+        const startMatch = s.match(/(?:at|a)\s*(\d+(?:[.,]\d+)?)\s*(?:s|sec(?:ond)?s?|secondes?)\b/);
+        const durationMatch = s.match(/(?:over|for|en|pendant)\s*(\d+(?:[.,]\d+)?)\s*(?:s|sec(?:ond)?s?|secondes?)\b/);
+        const countDuration = durationMatch ? Number(durationMatch[1].replace(',', '.')) : null;
         const lab = s.match(/\b(day|jour|week|semaine|step|etape|episode|ep|part|partie)\b/);
         return {
             kind: 'counter',
             params: {
+                ...(range ? { from: Number(range[1]), value: Number(range[2]), total: null, label: lab ? lab[1].toUpperCase() : 'COUNT' } : {}),
                 ...(m ? { value: Number(m[1]), total: Number(m[2]) } : {}),
                 ...(lab ? { label: lab[1].toUpperCase() } : {}),
+                ...(countDuration ? { countDuration } : {}),
             },
+            ...(startMatch ? { start: Number(startMatch[1].replace(',', '.')) } : {}),
+            ...(countDuration ? { duration: countDuration } : {}),
         };
     }
     if (/price|prix|number pop|chiffre|amount|montant|pop/.test(s)) {

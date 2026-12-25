@@ -76,6 +76,30 @@ function safeVectorFields(src) {
     return patch;
 }
 
+/** Give AI-created text a box that can actually hold its type. */
+function fitTextLayerBounds(layer, format) {
+    if (layer?.type !== 'text') return layer;
+    const canvasW = Number(format?.w) || 1280;
+    const canvasH = Number(format?.h) || 720;
+    const fontSize = Math.max(8, Number(layer.fontSize) || 48);
+    const lines = String(layer.text || layer.content || '').split('\n');
+    const widest = Math.max(1, ...lines.map(line => [...line].length));
+    const estimatedWidth = widest * fontSize * 0.62 + 20;
+    const estimatedHeight = lines.length * fontSize * Math.max(1, Number(layer.lineHeight) || 1.15) + 10;
+    const safeWidth = Math.max(80, canvasW - 96);
+    const safeHeight = Math.max(60, canvasH - 96);
+    let fittedFontSize = fontSize;
+    if (estimatedWidth > safeWidth) fittedFontSize = Math.max(8, Math.floor(fontSize * safeWidth / estimatedWidth));
+    const fittedWidth = Math.min(safeWidth, Math.max(Number(layer.w) || 300, widest * fittedFontSize * 0.62 + 20));
+    const fittedHeight = Math.min(safeHeight, Math.max(Number(layer.h) || 80, lines.length * fittedFontSize * Math.max(1, Number(layer.lineHeight) || 1.15) + 10));
+    let x = Number(layer.x) || 0;
+    if (layer.textAlign === 'center') x -= (fittedWidth - (Number(layer.w) || 300)) / 2;
+    else if (layer.textAlign === 'right') x -= fittedWidth - (Number(layer.w) || 300);
+    x = Math.max(48, Math.min(canvasW - 48 - fittedWidth, x));
+    const y = Math.max(48, Math.min(canvasH - 48 - fittedHeight, Number(layer.y) || 0));
+    return { ...layer, x: Math.round(x), y: Math.round(y), w: Math.round(fittedWidth), h: Math.round(fittedHeight), fontSize: fittedFontSize };
+}
+
 function makeEditablePart(src, groupId, originX = 0, originY = 0) {
     if (!src || !['vector', 'rect', 'ellipse', 'star', 'line', 'badge'].includes(src.type)) return null;
     if (src.type === 'vector' && !isSafeVectorPath(src.pathD)) return null;
@@ -185,6 +209,7 @@ export function applyDesignOperations(layers, operations, { components = [], med
             if (!Number.isFinite(layer.w) || !Number.isFinite(layer.h)) { layer.w = layer.w || 300; layer.h = layer.h || (src.type === 'text' ? 80 : 200); }
             if (!Number.isFinite(layer.x)) layer.x = 48;
             if (!Number.isFinite(layer.y)) layer.y = 48;
+            if (src.type === 'text') Object.assign(layer, fitTextLayerBounds(layer, format));
             next = [...next, layer];
             selectIds.push(layer.id);
             applied++;

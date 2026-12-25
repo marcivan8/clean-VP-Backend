@@ -45,6 +45,24 @@ function isQuotaExhausted(err) {
         (err?.code === 'insufficient_quota' || err?.type === 'insufficient_quota');
 }
 
+function probeMediaDuration(filePath) {
+    return new Promise((resolve, reject) => {
+        ffmpeg.ffprobe(filePath, (error, metadata) => {
+            if (error) return reject(error);
+            const duration = Number(metadata?.format?.duration);
+            if (!Number.isFinite(duration) || duration <= 0) return reject(new Error('Could not measure media duration.'));
+            resolve(duration);
+        });
+    });
+}
+
+function durationMatches(actual, expected) {
+    const a = Number(actual);
+    const e = Number(expected);
+    return Number.isFinite(a) && Number.isFinite(e) && a > 0 && e > 0
+        && Math.abs(a - e) <= Math.max(0.75, e * 0.01);
+}
+
 const WHISPER_LIMIT = 25 * 1024 * 1024; // 25 MB
 
 /**
@@ -383,7 +401,7 @@ async function detectFillerWords(inputPath, language = 'auto', tempDir = null, p
 }
 
 module.exports = async function processAudioJob(job) {
-    const { action, filename, filePath, userId, language } = job.data;
+    const { action, filename, filePath, userId, language, sourceAssetId, sourceClipId, expectedSourceDuration } = job.data;
 
     // Resolve paths
     const uploadsDir = path.resolve(__dirname, '../uploads');
@@ -466,6 +484,13 @@ module.exports = async function processAudioJob(job) {
             // restarting from the original file. Order: cut rumble, remove
             // steady noise, gentle compression, then loudness to -16 LUFS.
             console.log(`[Job ${job.id}] ✨ Enhancing voice: ${inputPath}`);
+            if (!sourceAssetId || !sourceClipId || !(Number(expectedSourceDuration) > 0)) {
+                throw new Error('Voice enhancement is missing its source clip identity or duration. Nothing was changed.');
+            }
+            const measuredSourceDuration = await probeMediaDuration(inputPath);
+            if (!durationMatches(measuredSourceDuration, expectedSourceDuration)) {
+                throw new Error(`Voice enhancement source length mismatch: expected ${Number(expectedSourceDuration).toFixed(2)}s, measured ${measuredSourceDuration.toFixed(2)}s.`);
+            }
             const outputPath = path.join(tempDir, `enhanced-${Date.now()}.mp4`);
             await new Promise((resolve, reject) => {
                 ffmpeg(inputPath)
@@ -479,10 +504,22 @@ module.exports = async function processAudioJob(job) {
                     .on('error', reject)
                     .run();
             });
+            const outputDuration = await probeMediaDuration(outputPath);
+            if (!durationMatches(outputDuration, measuredSourceDuration)) {
+                try { fs.unlinkSync(outputPath); } catch { /* best effort */ }
+                throw new Error(`Voice enhancement output length mismatch: source ${measuredSourceDuration.toFixed(2)}s, result ${outputDuration.toFixed(2)}s. Nothing was applied.`);
+            }
             await job.updateProgress(95);
             const enhanceUrl = await uploadProcessedAudio(outputPath, userId, 'enhanced');
             await job.updateProgress(100);
-            return { url: enhanceUrl, message: 'Voice enhanced: less noise, even level, -16 LUFS.' };
+            return {
+                url: enhanceUrl,
+                sourceAssetId,
+                sourceClipId,
+                sourceDuration: measuredSourceDuration,
+                duration: outputDuration,
+                message: 'Voice enhanced: less noise, even level, -16 LUFS.',
+            };
         }
 
         case 'normalize': {

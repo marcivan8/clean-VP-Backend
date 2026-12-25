@@ -620,12 +620,26 @@ export class EditPlanner {
             case 'compose_motion': {
                 // R92: the request itself is the motion brief.
                 const brief = String(intent.originalPrompt || '').slice(0, 600);
+                // A named title is a creation request as well as a motion
+                // request. Previously compose_motion only animated existing
+                // layers, so it could produce camera moves/SFX but no title.
+                const quotedTitle = brief.match(/\b(?:title|text)\b[^\n]{0,80}?['\"“”«»]([^'\"“”«»]{1,90})['\"“”«»]/i)?.[1]?.trim();
+                const titleClipId = quotedTitle ? `roka-title-${String(planId).replace(/[^a-z0-9_-]/gi, '')}` : null;
+                if (quotedTitle) {
+                    return this.buildPlan(planId, 'compose_motion', [
+                        { step_id: 'step_1', action: 'add_text_overlay', clip_id: titleClipId, text: quotedTitle, position: 'center', duration: Number(constraints?.duration) || 5, style: 'default', reason: `Add the requested title “${quotedTitle}”` },
+                        { step_id: 'step_2', action: 'compose_motion', args: { brief, targetClipId: titleClipId }, reason: 'Animate the newly created title from the user’s motion brief' },
+                    ]);
+                }
                 return this.buildPlan(planId, 'compose_motion', [
                     { step_id: 'step_1', action: 'compose_motion', args: { brief }, reason: 'Write custom motion for the requested layers' },
                 ]);
             }
             case 'apply_motion_effect_stack': {
                 const prompt = String(intent.originalPrompt || '').toLowerCase();
+                const normalizedPrompt = prompt.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                const wholeVideo = /\b(whole video|entire video|all (?:the )?video|every shot|all shots|all clips|whole project)\b/.test(prompt)
+                    || /\b(toute la video|video entiere|tout le montage|chaque plan|tous les plans|tous les clips)\b/.test(normalizedPrompt);
                 const effects = [];
                 const add = type => { if (!effects.some(effect => effect.type === type)) effects.push({ type }); };
                 if (/\b(film grain|grain|noise texture|analog noise)\b/.test(prompt)) add('film_grain');
@@ -639,8 +653,8 @@ export class EditPlanner {
                 if (/\b(fade in|fade into the footage)\b/.test(prompt)) add('fade_in');
                 if (/\b(fade out|fade from the footage)\b/.test(prompt)) add('fade_out');
                 return this.buildPlan(planId, 'apply_motion_effect_stack', [
-                    { step_id: 'step_1', action: 'apply_motion_effect_stack', args: { effects }, reason: effects.length
-                        ? `Apply ${effects.map(effect => effect.type.replaceAll('_', ' ')).join(' and ')} to the footage`
+                    { step_id: 'step_1', action: 'apply_motion_effect_stack', args: { effects, ...(wholeVideo ? { target: 'all' } : {}) }, reason: effects.length
+                        ? `Apply ${effects.map(effect => effect.type.replaceAll('_', ' ')).join(' and ')} to ${wholeVideo ? 'all video shots' : 'the selected footage'}`
                         : 'Resolve the requested footage effects' },
                 ]);
             }
@@ -732,9 +746,10 @@ export class EditPlanner {
             case 'add_template': {
                 // R89: kind and values come from the request ("day 14 of 30",
                 // "15-20€", quoted code); defaults fill the rest.
-                const tpl = templateFromText(intent.originalPrompt) || { kind: 'counter', params: {} };
+                const tpl = templateFromText(intent.originalPrompt)
+                    || (constraints?.kind ? { kind: constraints.kind, params: constraints.params || {} } : null);
                 return this.buildPlan(planId, 'add_template', [
-                    { step_id: 'step_1', action: 'add_template', args: tpl, reason: `Add a ${tpl.kind} template` },
+                    { step_id: 'step_1', action: 'add_template', args: tpl || { kind: null, params: {} }, reason: tpl ? `Add a ${tpl.kind} template` : 'The requested graphic type or content could not be identified' },
                 ]);
             }
             case 'set_brand_kit': {
@@ -1151,9 +1166,12 @@ export class EditPlanner {
     static _buildPerAssetSteps(state, action, extraFields = {}) {
         const freshTracks = state.manager?.toLegacyTracks() || state.tracks || [];
         const videoTracks = freshTracks.filter(t => t.type === 'video');
-        const allClips = videoTracks
+        const allVideoClips = videoTracks
             .flatMap(t => (t.clips || []))
             .sort((a, b) => a.start - b.start);
+        const allClips = state._audioScopeClipId
+            ? allVideoClips.filter(clip => String(clip.id) === String(state._audioScopeClipId))
+            : allVideoClips;
 
         // Deduplicate by the canonical source path before the editor asset id.
         // Imports can create multiple asset records for one source recording,
@@ -1203,11 +1221,18 @@ export class EditPlanner {
                 asset_ids: groupedAssetIds.length > 1 ? groupedAssetIds : undefined,
                 file_path: filePath,                  // source file to send to backend
                 target_asset_count: uniqueAssets.length,
-                target_clip_count: allClips.filter(clip => state._audioScopeClipId
-                    ? clip.id === state._audioScopeClipId
-                    : ((groupedAssetIds.length && groupedAssetIds.includes(clip.assetId))
-                        || (!firstClip.assetId && resolveClipSourcePath(clip, state.assets) === canonicalPath))).length,
+                target_clip_count: allClips.filter(clip => ((groupedAssetIds.length && groupedAssetIds.includes(clip.assetId))
+                    || (!firstClip.assetId && resolveClipSourcePath(clip, state.assets) === canonicalPath))).length,
+                // Capture identity at plan time. Audio jobs can take minutes;
+                // never infer the target from whatever is selected when they
+                // finish.
+                // clip_id is a target restriction only for an explicitly
+                // selected clip. Keep a representative source clip separately
+                // so the worker can bind and verify each per-file result.
                 ...(state._audioScopeClipId ? { clip_id: state._audioScopeClipId } : {}),
+                source_clip_id: firstClip.id,
+                clip_scope_only: Boolean(state._audioScopeClipId),
+                source_duration: Number(asset?.sourceDuration || asset?.duration) || null,
             };
         });
     }

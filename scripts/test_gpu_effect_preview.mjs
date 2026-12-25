@@ -104,7 +104,9 @@ const gradingMethodEnd = source.indexOf('    // Deprecated but compatible', grad
 const gradingMethodSource = source.slice(gradingMethodStart, gradingMethodEnd).trim();
 // setGrading samples curves through a module-level helper, so load both.
 const curveHelperSource = source.slice(source.indexOf('const COLOR_CURVE_SAMPLES'), source.indexOf('const PlaybackState'));
-const setGrading = new Function(`${curveHelperSource}\nreturn ({ ${gradingMethodSource} }).setGrading`)();
+const { createRequire } = await import('node:module');
+const { normalizeColorGradeScale } = createRequire(import.meta.url)('../shared/colorGradeScale.cjs');
+const setGrading = new Function('normalizeColorGradeScale', `${curveHelperSource}\nreturn ({ ${gradingMethodSource} }).setGrading`)(normalizeColorGradeScale);
 const gradingProbe = { gradingParams: { selectiveHue: [], selectiveSat: [], selectiveLum: [] } };
 setGrading.call(gradingProbe, { brightness: 0, contrast: 0, saturate: 0, hueRotate: 0,
   selective: { reds: { hue: 0, sat: 0, lum: 0 }, blues: { hue: 180, sat: -50, lum: 25 } } });

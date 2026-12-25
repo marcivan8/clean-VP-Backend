@@ -570,6 +570,8 @@
     "noPresetsFound": "Aucun préréglage trouvé",
     "noStockFound": "Aucun média trouvé — essayez un autre mot-clé",
     "stockConfigWarning": "L'API Pexels n'est pas configurée sur le serveur",
+    "stockNotLicensed": "Cet aperçu est filigrané ou sa licence n'est pas vérifiée. Il ne peut pas être ajouté.",
+    "stockOutsideVideo": "Il ne reste pas assez de place dans la vidéo pour ce clip.",
     "addToFavorites": "Ajouter aux favoris",
     "addToTimeline": "Ajouter à la timeline",
     "timeline": "Timeline",

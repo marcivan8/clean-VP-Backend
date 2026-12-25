@@ -4,7 +4,7 @@ import useAIStore from '../store/useAIStore.js';
 import { STARTER_COMPONENTS } from '../design-studio/designSystem.js';
 import { applyDesignOperations, buildComponentCatalog } from '../design-studio/designOperations.js';
 import { captureSourceFrameCandidates } from '../design-studio/sourceFrameCapture.js';
-import { buildVideoUrls } from '../utils/captureProjectThumbnail.js';
+import { buildOriginalVideoUrl, buildVideoUrls } from '../utils/captureProjectThumbnail.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { createDesignProject } from '../lib/designProjects.js';
 import { designPlanBlocked, designTrialNotice, designUpgradePrompt, inspectBackgroundVisual, renderBackgroundVisualSvg } from './backgroundVisualDesign.js';
@@ -13,6 +13,13 @@ import { getPlanAccessOrNull } from '../hooks/useUserPlan.js';
 import { isFrenchUi } from '../utils/uiLanguage.js';
 import { AI_OPS_LIMITS } from '../lib/planLimits.js';
 import { DESIGN_REPAIR_PASSES, buildDesignRepairPrompt, getDesignQualityStatus, shouldKeepDesignCandidate, shouldRepairDesign } from './designQualityPolicy.js';
+
+async function requestWithDeadline(url, options, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('Design request timed out.')), timeoutMs);
+    try { return await authFetch(url, { ...options, signal: controller.signal }); }
+    finally { clearTimeout(timer); }
+}
 
 async function uploadImage(blob, filename) {
     const body = new FormData();
@@ -32,7 +39,15 @@ function dataUrlToBlob(dataUrl) {
     return new Blob([buffer], { type: match[1] });
 }
 
-async function makePreview(svg, format) {
+async function makePreview(svg, format, layers = []) {
+    if (typeof document !== 'undefined' && document.fonts) {
+        const fontLoads = layers.filter(layer => layer?.type === 'text').map(layer => {
+            const family = String(layer.fontFamily || 'Plus Jakarta Sans').split(',')[0].trim().replace(/^['"]|['"]$/g, '');
+            return document.fonts.load(`${Number(layer.fontWeight) || 400} ${Number(layer.fontSize) || 48}px "${family}"`);
+        });
+        await Promise.allSettled(fontLoads);
+        await document.fonts.ready;
+    }
     const image = new Image();
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error('Could not render the design preview.')); });
@@ -65,7 +80,7 @@ async function makeReviewImageDataUrl(blob) {
 }
 
 async function reviewVisual(preview, brief, narrativeContext, format, designType, layers, brandKit) {
-    const response = await authFetch('/api/ai/design-review', { method: 'POST', body: JSON.stringify({ preview, brief, narrativeContext, format, designType, layers, brandKit }) });
+    const response = await requestWithDeadline('/api/ai/design-review', { method: 'POST', body: JSON.stringify({ preview, brief, narrativeContext, format, designType, layers, brandKit }) }, 8_000);
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.success) throw new Error(data?.error || 'Visual review is unavailable.');
     return { ...data, score: Number(data.score) || 0, findings: Array.isArray(data.findings) ? data.findings : [] };
@@ -102,30 +117,42 @@ export async function createBackgroundVisual(request) {
             const clip = clips.find(item => playhead >= Number(item.start || 0) && playhead < Number(item.start || 0) + Number(item.duration || item.sourceDuration || 0)) || clips[0];
             const asset = (timeline.assets || []).find(item => item?.id === clip?.assetId && String(item?.type || '').toLowerCase() === 'video' && !isReferenceAsset(item));
             let candidates = [];
-            for (const url of buildVideoUrls(asset)) {
+            const frameUrls = [...new Set([buildOriginalVideoUrl(asset), ...buildVideoUrls(asset)].filter(Boolean))];
+            for (const url of frameUrls) {
                 candidates = await captureSourceFrameCandidates(url, { start: Number(clip?.sourceStart ?? clip?.offset ?? clip?.trimStart ?? 0), duration: Number(clip?.sourceDuration ?? clip?.duration ?? 0) });
                 if (candidates.length) break;
             }
             if (!candidates.length) throw new Error(`I could not read a frame from the current edit for this ${format.label}. Make sure a video clip is on the timeline and try again.`);
             selected = [...candidates].sort((a, b) => b.clarity - a.clarity)[0];
-            try {
-                const response = await authFetch('/api/ai/design-source-frame', { method: 'POST', body: JSON.stringify({ prompt, frames: candidates.map(({ time, image, clarity }) => ({ time, image, clarity })) }) });
-                const choice = await response.json().catch(() => null);
-                if (response.ok && choice?.success && candidates[choice.bestIndex]) selected = candidates[choice.bestIndex];
-            } catch { /* Use the clearest sampled frame if visual selection is unavailable. */ }
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    const response = await requestWithDeadline('/api/ai/design-source-frame', { method: 'POST', body: JSON.stringify({ prompt, frames: candidates.map(({ time, image, clarity }) => ({ time, image, clarity })) }) }, 10_000);
+                    const choice = await response.json().catch(() => null);
+                    if (response.ok && choice?.success && Number.isInteger(choice.bestIndex) && candidates[choice.bestIndex]) {
+                        selected = candidates[choice.bestIndex];
+                        break;
+                    }
+                } catch (error) {
+                    if (attempt === 1) console.warn('[BackgroundVisual] using sharpest frame after two selection attempts:', error.message);
+                }
+            }
             const frameUrl = await uploadImage(dataUrlToBlob(selected.image), `design-source-${Date.now()}.jpg`);
             const frameAsset = { id: `source-frame-${Date.now()}`, name: 'Selected frame from current video', url: frameUrl, type: 'image', origin: 'design-studio-source-frame' };
             media = [...media.filter(item => item.id !== frameAsset.id).slice(-19), frameAsset];
             sourceFrameContext = `Use the image asset ${frameAsset.id} as a relevant focal image in a ${format.w}x${format.h} ${format.label}. Do not add the reference video itself as a timeline clip.`;
         }
         const designFormat = { w: format.w, h: format.h, id: format.id, designType: request.visualKind || request.id };
-        const response = await authFetch('/api/ai/design-copilot', { method: 'POST', body: JSON.stringify({
+        const response = await requestWithDeadline('/api/ai/design-copilot', { method: 'POST', body: JSON.stringify({
             prompt, mode: 'build', layers: [], format: designFormat, designType: request.visualKind || request.id,
             brandKit: timeline.brandKit || null,
             catalog: buildComponentCatalog(STARTER_COMPONENTS), media: media.map(({ id, name }) => ({ id, name })),
             sourceFrameContext,
+            // The design model needs the pixels to honor requests about which
+            // person is prominent and where text can sit. The media id alone
+            // is not visual context.
+            sourceFrameImage: selected?.image || null,
             sourceNarrativeContext: (timeline.captions || []).map(word => word?.word || word?.text || '').join(' ').slice(0, 1800),
-        }) });
+        }) }, 24_000);
         const data = await response.json().catch(() => null);
         if (response.status === 402 && data?.error === 'DESIGN_STUDIO_PRO') return refuseForPlan();
         if (!response.ok || !data?.success) throw new Error(data?.message || data?.error || `ROKA could not create the ${format.label}. Try again.`);
@@ -141,7 +168,7 @@ export async function createBackgroundVisual(request) {
             : result.layers;
         if (selectedFrameAsset && !layers.some(layer => layer.type === 'image')) layers.unshift({ id: `source-frame-${Date.now()}`, name: 'Video frame', type: 'image', origin: 'design-studio-source-frame', src: selectedFrameAsset.url, x: 0, y: 0, w: format.w, h: format.h, opacity: 100 });
         const frameImage = selected?.image || null;
-        const getPreviewBlob = candidateLayers => makePreview(renderBackgroundVisualSvg(candidateLayers, frameImage, format), format);
+        const getPreviewBlob = candidateLayers => makePreview(renderBackgroundVisualSvg(candidateLayers, frameImage, format), format, candidateLayers);
         let previewBlob = await getPreviewBlob(layers);
         let visualReview = null;
         let reviewFailed = false;
@@ -153,12 +180,12 @@ export async function createBackgroundVisual(request) {
             for (let pass = 1; pass <= DESIGN_REPAIR_PASSES && shouldRepairDesign(visualReview); pass++) {
                 try {
                     const repairPrompt = buildDesignRepairPrompt({ visualKind: designType, review: visualReview, previousScore: visualReview.score, brandKit });
-                    const repairResponse = await authFetch('/api/ai/design-copilot', { method: 'POST', body: JSON.stringify({
+                    const repairResponse = await requestWithDeadline('/api/ai/design-copilot', { method: 'POST', body: JSON.stringify({
                         prompt: repairPrompt, mode: 'edit', layers, format: designFormat, designType,
                         brandKit,
                         catalog: buildComponentCatalog(STARTER_COMPONENTS), media: media.map(({ id, name }) => ({ id, name })),
                         sourceFrameContext, sourceNarrativeContext: narrativeContext,
-                    }) });
+                    }) }, 18_000);
                     const repairData = await repairResponse.json().catch(() => null);
                     if (repairResponse.ok && repairData?.success) {
                         const refined = applyDesignOperations(layers, repairData.operations, { components: STARTER_COMPONENTS, media, format: designFormat, mode: 'edit' });
