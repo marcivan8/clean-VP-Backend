@@ -457,6 +457,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
 
     const [selectedLayerId, setSelectedLayerId] = useState(null);
     const [selectedLayerIds, setSelectedLayerIds] = useState([]);
+    const [layerClipboard, setLayerClipboard] = useState(null);
     const [showGuides, setShowGuides] = useState(false);
     const [zoom, setZoom] = useState(0.45);
     // R170: a design with nothing on it yet opens on the component library.
@@ -1432,19 +1433,51 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         if (idx === -1) return;
         pushUndo();
         const target = layers[idx];
+        let nextId = `${target.id}-copy-${Date.now()}`;
+        let suffix = 2;
+        while (layers.some(layer => layer.id === nextId)) nextId = `${target.id}-copy-${Date.now()}-${suffix++}`;
         const newLayer = {
             ...target,
-            id: `${target.id}-copy-${Date.now()}`,
+            id: nextId,
             name: `${target.name} (Copy)`,
             x: (target.x || 0) + 24,
             y: (target.y || 0) + 24,
         };
         const copy = [...layers];
-        copy.splice(idx + 1, 0, newLayer);
+        // Layers are stored back-to-front, so appending puts the copy on top.
+        copy.push(newLayer);
         setLayers(copy);
         setSelectedLayerIds([newLayer.id]);
         setSelectedLayerId(newLayer.id);
         showToast(`Duplicated ${target.name}`);
+    };
+
+    const handleCopyLayer = (targetId = selectedLayerId) => {
+        if (!targetId || targetId === 'background') return;
+        const target = layers.find(layer => layer.id === targetId);
+        if (!target || target.type === 'bg') return;
+        setLayerClipboard({ ...target });
+        showToast(`Copied ${target.name}`);
+    };
+
+    const handlePasteLayer = () => {
+        if (!layerClipboard) return;
+        pushUndo();
+        const baseId = layerClipboard.id || 'layer';
+        let nextId = `${baseId}-paste-${Date.now()}`;
+        let suffix = 2;
+        while (layers.some(layer => layer.id === nextId)) nextId = `${baseId}-paste-${Date.now()}-${suffix++}`;
+        const pasted = {
+            ...layerClipboard,
+            id: nextId,
+            name: `${layerClipboard.name || 'Layer'} (Copy)`,
+            x: (Number(layerClipboard.x) || 0) + 24,
+            y: (Number(layerClipboard.y) || 0) + 24,
+        };
+        setLayers(prev => [...prev, pasted]);
+        setSelectedLayerIds([pasted.id]);
+        setSelectedLayerId(pasted.id);
+        showToast(`Pasted ${pasted.name.replace(/ \(Copy\)$/, '')}`);
     };
 
     const handleDeleteSelectedLayer = () => {
@@ -1577,28 +1610,35 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         };
     }, [dragState, resizeState, currentFormat]);
 
-    // Keyboard shortcuts listener (Delete, Duplicate)
+    // Keyboard shortcuts listener (Delete, Copy, Paste, Duplicate, Group)
     useEffect(() => {
         const handleKeyDown = (e) => {
             if (editingTextId) return;
             const tag = document.activeElement?.tagName?.toLowerCase();
             if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+            const command = e.metaKey || e.ctrlKey;
 
             if ((e.key === 'Delete' || e.key === 'Backspace') && selectedLayerId) {
                 e.preventDefault();
                 handleDeleteSelectedLayer();
-            } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'g') {
+            } else if (command && e.key.toLowerCase() === 'c' && selectedLayerId) {
+                e.preventDefault();
+                handleCopyLayer();
+            } else if (command && e.key.toLowerCase() === 'v' && layerClipboard) {
+                e.preventDefault();
+                handlePasteLayer();
+            } else if (command && e.key.toLowerCase() === 'g') {
                 e.preventDefault();
                 if (canUngroupSelected) handleUngroupSelected();
                 else handleGroupSelected();
-            } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd' && selectedLayerId) {
+            } else if (command && e.key.toLowerCase() === 'd' && selectedLayerId) {
                 e.preventDefault();
                 handleDuplicateLayer();
             }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [selectedLayerId, selectedLayerIds, layers, canUngroupSelected, editingTextId]);
+    }, [selectedLayerId, selectedLayerIds, layers, canUngroupSelected, editingTextId, layerClipboard]);
 
     // AI Director tweak submission
 
@@ -2475,6 +2515,12 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                     setLayers={setLayers}
                     onReorderLayers={handleReorderLayers}
                     onBeforeLayerChange={pushUndo}
+                    onDuplicateLayer={handleDuplicateLayer}
+                    onCopyLayer={handleCopyLayer}
+                    onPasteLayer={handlePasteLayer}
+                    canPasteLayer={!!layerClipboard}
+                    onMoveLayerUp={handleBringForward}
+                    onMoveLayerDown={handleSendBackward}
                     selectedLayerIds={selectedLayerIds}
                     setSelectedLayerIds={(ids) => {
                         setSelectedLayerIds(ids);

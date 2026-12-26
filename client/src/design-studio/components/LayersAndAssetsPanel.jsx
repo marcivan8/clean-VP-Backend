@@ -17,9 +17,23 @@ import {
     Layers, FolderOpen, Palette, Component, Eye, EyeOff, Lock, Unlock,
     Trash2, Type, Square, Circle, Image as ImageIcon, Star, Minus,
     Frame, Search, Plus, Check, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight,
-    UploadCloud, Film, ArrowUpRight, GripVertical
+    UploadCloud, Film, ArrowUpRight, GripVertical, Copy, ClipboardPaste,
+    CopyPlus, ArrowUp, ArrowDown
 } from 'lucide-react';
 import { STARTER_COMPONENTS } from '../designSystem.js';
+
+const layerActionStyle = (disabled) => ({
+    width: 26,
+    height: 24,
+    display: 'grid',
+    placeItems: 'center',
+    padding: 0,
+    borderRadius: 5,
+    border: '1px solid #DCE3EB',
+    background: disabled ? '#F8FAFC' : '#FFFFFF',
+    color: disabled ? '#B7C0CC' : '#334155',
+    cursor: disabled ? 'not-allowed' : 'pointer',
+});
 
 function ComponentPreview({ component }) {
     const width = Math.max(1, component.w || 1);
@@ -63,6 +77,12 @@ export default function LayersAndAssetsPanel({
     setLayers,
     onReorderLayers,
     onBeforeLayerChange,
+    onDuplicateLayer,
+    onCopyLayer,
+    onPasteLayer,
+    canPasteLayer = false,
+    onMoveLayerUp,
+    onMoveLayerDown,
     selectedLayerIds = [],
     setSelectedLayerIds,
     onInsertComponent,
@@ -95,6 +115,8 @@ export default function LayersAndAssetsPanel({
     const [searchQuery, setSearchQuery] = useState('');
     const [componentQuery, setComponentQuery] = useState('');
     const [expandedComponentFolders, setExpandedComponentFolders] = useState({});
+    const selectedLayerForActions = layers.find(layer => layer.id === selectedLayerIds[0]);
+    const selectedIsBackground = !selectedLayerForActions || selectedLayerForActions.id === 'background' || selectedLayerForActions.type === 'bg';
 
     // Layer type icon helper
     const getLayerIcon = (type) => {
@@ -338,6 +360,20 @@ export default function LayersAndAssetsPanel({
                                             width: '100%',
                                         }}
                                     />
+                                </div>
+
+                                {/* Explicit layer actions. The stack is displayed top-first;
+                                    arrow controls move the selected row by one visible slot. */}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 3 }}>
+                                    <span style={{ flex: 1, fontSize: 10, color: '#64748B' }}>
+                                        {selectedLayerIds.length ? `${selectedLayerIds.length} selected` : 'Select a layer'}
+                                    </span>
+                                    <button type="button" disabled={selectedIsBackground} onClick={() => onCopyLayer?.(selectedLayerIds[0])} title="Copy layer (Ctrl/Cmd+C)" aria-label="Copy selected layer" style={layerActionStyle(selectedIsBackground)}><Copy size={13} /></button>
+                                    <button type="button" disabled={!canPasteLayer} onClick={() => onPasteLayer?.()} title="Paste layer (Ctrl/Cmd+V)" aria-label="Paste copied layer" style={layerActionStyle(!canPasteLayer)}><ClipboardPaste size={13} /></button>
+                                    <button type="button" disabled={selectedIsBackground} onClick={() => onDuplicateLayer?.(selectedLayerIds[0])} title="Duplicate layer (Ctrl/Cmd+D)" aria-label="Duplicate selected layer" style={layerActionStyle(selectedIsBackground)}><CopyPlus size={13} /></button>
+                                    <span style={{ width: 1, height: 18, background: '#E2E8F0', margin: '0 2px' }} />
+                                    <button type="button" disabled={selectedIsBackground} onClick={() => onMoveLayerUp?.(selectedLayerIds[0])} title="Move layer up" aria-label="Move selected layer up" style={layerActionStyle(selectedIsBackground)}><ArrowUp size={13} /></button>
+                                    <button type="button" disabled={selectedIsBackground} onClick={() => onMoveLayerDown?.(selectedLayerIds[0])} title="Move layer down" aria-label="Move selected layer down" style={layerActionStyle(selectedIsBackground)}><ArrowDown size={13} /></button>
                                 </div>
 
                                 {/* Layer Rows */}
