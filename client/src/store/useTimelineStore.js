@@ -910,6 +910,26 @@ const useTimelineStore = create(
                 const hasEmphasis = emphasis !== undefined;
 
                 const textTracks = (state.tracks || []).filter(t => t.type === 'text' || /captions?|subtitles?/i.test(String(t.name || '')));
+
+                // An authored text clip (a title, not a generated caption) is
+                // edited on its own. The caption-only filter below exists so a
+                // GLOBAL caption change never rewrites titles; it must not also
+                // swallow edits made directly to a title. Before this branch,
+                // every style change on a title (background, colour, font,
+                // position) returned 0 without writing anything, so the panel
+                // looked edited but the project and the export never saw it.
+                if (clipId) {
+                    const titleTrack = textTracks.find(t => (t.clips || []).some(c => c.id === clipId));
+                    const titleClip = titleTrack?.clips.find(c => c.id === clipId);
+                    if (titleClip && !isCaptionClip(titleClip, titleTrack)) {
+                        const fields = { ...(updates || {}) };
+                        if (Object.keys(fields).length === 0) return 0;
+                        if (!skipHistory) get()._saveHistory();
+                        get().updateClip(titleTrack.id, clipId, fields, { skipHistory: true });
+                        return 1;
+                    }
+                }
+
                 const captionClips = textTracks.flatMap(track => (track.clips || [])
                     .filter(clip => isCaptionClip(clip, track)).map(clip => ({ track, clip })));
                 if (captionClips.length === 0) return 0;
