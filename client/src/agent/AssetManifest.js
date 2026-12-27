@@ -1,4 +1,5 @@
 import { isReferenceAsset } from '../utils/assetRoles.js';
+import { LABEL_TO_SUGGESTED_USE, effectiveContentLabel } from '../utils/assetLabels.js';
 
 const ASSET_ROLES = new Set(['source', 'reference', 'stock', 'generated', 'audio', 'document']);
 
@@ -24,6 +25,12 @@ function inferAnalysisStatus(asset = {}) {
 }
 
 function inferSuggestedUse(asset = {}, role = 'source') {
+    // A label the user set in the asset panel is not a guess: it wins over
+    // every name/type heuristic below.
+    if (asset.contentLabelSource === 'user' && LABEL_TO_SUGGESTED_USE[asset.contentLabel]
+        && (role === 'source' || role === 'audio')) {
+        return LABEL_TO_SUGGESTED_USE[asset.contentLabel];
+    }
     if (role === 'audio') return 'audio_bed';
     if (role !== 'source') return role;
     const explicit = String(asset.suggestedUse || asset.timelineRole || asset.placementRole || asset.mediaRole || asset.assetRole || '').toLowerCase();
@@ -54,6 +61,10 @@ export function buildAssetManifest(assets = []) {
             type: String(asset.type || 'unknown').toLowerCase(),
             role,
             suggestedUse,
+            // What the user sees on the asset ("Talking clip", "B-roll"...), and
+            // whether they confirmed it. 'user' means certain, not a hint.
+            label: effectiveContentLabel(asset).label,
+            labelSource: asset.contentLabelSource === 'user' ? 'user' : 'auto',
             editable: role !== 'reference',
             analysisStatus: inferAnalysisStatus(asset),
             confidence: Number.isFinite(confidenceValue) ? Math.max(0, Math.min(1, confidenceValue)) : null,

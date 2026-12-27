@@ -775,6 +775,11 @@
     "apply": "Appliquer"
   },
   "draggableAsset": {
+    "labelAria": "Type de fichier : {{label}}. Modifiez-le s'il est faux.",
+    "labelGuess": "Deviné. Touchez pour corriger",
+    "labelConfirmed": "Choisi par vous",
+    "labelAuto": "Automatique",
+    "labels": {"talking": "Prise parlée", "broll": "B-roll", "photo": "Photo", "voiceover": "Voix off", "music": "Musique", "graphic": "Logo ou graphisme"},
     "creatingLightweightPreview": "Création d'un aperçu léger pour un montage fluide",
     "largeFileEta": "Fichier volumineux ({{size}}, {{duration}}) — jusqu'à {{minutes}} min. Toujours en cours, pas bloqué.",
     "deleteThisAsset": "Supprimer cet asset ?",

@@ -54,6 +54,7 @@ import { contentEndOf, visualEndOf } from '../timeline/contentEnd.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { clearRokaUndoCheckpoint, loadRokaUndoCheckpoint } from '../agent/rokaUndoCheckpoint.js';
 import { captionEntries, isCaptionClip } from '../timeline/captionTrack.js';
+import { CONTENT_LABELS } from '../utils/assetLabels.js';
 
 // Same breakpoint as hooks/useDeviceType.js (isMobile = width < 768). Used by
 // deleteClipWithMagnet: the main-track magnet is always on for mobile.
@@ -780,6 +781,22 @@ const useTimelineStore = create(
             updateAsset: (assetId, updates) => set((state) => ({
                 assets: state.assets.map(a => a.id === assetId ? { ...a, ...updates } : a)
             })),
+            // The user's own label for an asset (talking clip, b-roll, photo,
+            // voiceover, music, graphic). Marked 'user' so the planner treats it
+            // as certain (agent/AssetManifest.js), and saved with the project.
+            // Pass null to go back to the automatic guess.
+            setAssetContentLabel: (assetId, label) => {
+                const valid = label == null || CONTENT_LABELS.includes(label);
+                if (!assetId || !valid) return false;
+                if (!get().assets.some(a => a.id === assetId)) return false;
+                set((state) => ({
+                    assets: state.assets.map(a => (a.id === assetId
+                        ? { ...a, contentLabel: label ?? null, contentLabelSource: label ? 'user' : null }
+                        : a)),
+                }));
+                try { get().saveProject(); } catch (err) { console.error('[setAssetContentLabel] save failed:', err); }
+                return true;
+            },
             setUploadedFile: (file) => {
                 if (isAssistantReferencePath(file?.name, get().assets)) return;
                 set({ uploadedFile: file });

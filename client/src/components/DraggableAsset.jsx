@@ -5,6 +5,8 @@ import useTimelineStore from '../store/useTimelineStore';
 import useDeviceType from '../hooks/useDeviceType';
 import { computeProxyPollTimeout } from '../services/proxyService';
 import { triggerHint } from './FirstRunHint.jsx';
+import { effectiveContentLabel, labelsForType, LOW_CONFIDENCE } from '../utils/assetLabels.js';
+import { captureEvent } from '../lib/posthog.js';
 
 const PHASES = ['uploading', 'processing', 'ready'];
 
@@ -99,6 +101,69 @@ const formatTime = (seconds) => {
     return `${m}:${s.toString().padStart(2, '0')}`;
 };
 
+/**
+ * What this file is (talking clip, b-roll, photo...), as a one-tap correctable
+ * chip. A native select, so it works with touch, keyboard and screen readers,
+ * and opens the phone's own picker on mobile. Every pointer/drag event stops
+ * here, so changing the label never starts a drag or adds the clip.
+ */
+const AssetLabelChip = ({ asset, compact = false }) => {
+    const { t } = useTranslation('editor');
+    const transcriptWords = useTimelineStore(state => state.transcriptsByAsset?.[asset.id]);
+    const setAssetContentLabel = useTimelineStore(state => state.setAssetContentLabel);
+    if (asset.isReference || asset.assistantReference || asset.role === 'reference') return null;
+
+    const current = effectiveContentLabel(asset, { transcriptWords });
+    const options = labelsForType(asset.type);
+    if (!options.includes(current.label)) options.unshift(current.label);
+    const unsure = current.source === 'auto' && current.confidence < LOW_CONFIDENCE;
+    const name = t(`draggableAsset.labels.${current.label}`);
+    const stop = (e) => e.stopPropagation();
+
+    return (
+        <label
+            className="relative inline-flex items-center max-w-full"
+            title={current.source === 'user' ? t('draggableAsset.labelConfirmed') : t('draggableAsset.labelGuess')}
+            onPointerDown={stop} onMouseDown={stop} onClick={stop} onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
+        >
+            <span
+                aria-hidden="true"
+                className="truncate rounded-full"
+                style={{
+                    fontFamily: 'var(--f-sans)', fontSize: compact ? 9 : 10, lineHeight: 1.2,
+                    padding: compact ? '1px 6px' : '2px 7px',
+                    color: unsure ? 'var(--fg-2)' : 'var(--fg)',
+                    background: current.source === 'user'
+                        ? 'color-mix(in oklch, oklch(0.66 0.16 268) 22%, transparent)'
+                        : 'var(--glass-2, rgba(255,255,255,0.06))',
+                    border: unsure ? '1px dashed var(--line, rgba(255,255,255,0.25))' : '1px solid transparent',
+                }}
+            >
+                {name}{unsure ? ' ?' : ''}
+            </span>
+            <select
+                aria-label={t('draggableAsset.labelAria', { label: name })}
+                value={current.source === 'user' ? current.label : ''}
+                onChange={(e) => {
+                    const next = e.target.value || null;
+                    captureEvent('asset_label_changed', {
+                        asset_type: asset.type || 'unknown',
+                        from: current.label, from_source: current.source,
+                        to: next || 'auto', guess_confidence: Math.round(current.confidence * 100) / 100,
+                    });
+                    setAssetContentLabel(asset.id, next);
+                }}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            >
+                <option value="">{t('draggableAsset.labelAuto')}: {name}</option>
+                {options.map(value => (
+                    <option key={value} value={value}>{t(`draggableAsset.labels.${value}`)}</option>
+                ))}
+            </select>
+        </label>
+    );
+};
+
 const DraggableAsset = ({ asset, listView = false, gradientColors = ["#3B5BE4","#5B3BE4"], isActive = false }) => {
     const { t } = useTranslation('editor');
     const { isTouch } = useDeviceType();
@@ -139,6 +204,7 @@ const DraggableAsset = ({ asset, listView = false, gradientColors = ["#3B5BE4","
                     {asset.isProxying && <Loader2 className="w-3 h-3 text-white animate-spin absolute" />}
                 </div>
                 <span className="flex-1 truncate" style={{ fontFamily: "var(--f-sans)", fontSize: 12, color: isActive ? "var(--fg)" : "var(--fg-2)" }}>{asset.name}</span>
+                <span className="shrink-0 max-w-[45%]"><AssetLabelChip asset={asset} compact /></span>
                 <span style={{ fontFamily: "var(--f-mono)", fontSize: 10, color: "var(--fg-4)", flexShrink: 0 }}>{mm}:{ss}</span>
                 {targetMatches.length > 0 && (
                     <span title={`${targetMatches.length} visual match(es), first at ${matchTime}`} className="rounded px-1.5 py-0.5 text-[9px] font-medium" style={{ color: '#fcd34d', background: 'rgba(245,158,11,0.14)' }}>
@@ -260,6 +326,7 @@ const DraggableAsset = ({ asset, listView = false, gradientColors = ["#3B5BE4","
             </div>
             <div className="px-2 py-1.5 min-w-0" title={`${asset.name}${asset.resolution ? ` · ${asset.resolution.w}p` : ''}`}>
                 <p className="text-xs font-medium text-[var(--fg)] truncate leading-tight">{asset.name}</p>
+                <div className="mt-1 min-w-0"><AssetLabelChip asset={asset} /></div>
             </div>
         </div>
     );

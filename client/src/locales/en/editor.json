@@ -775,6 +775,11 @@
     "apply": "Apply"
   },
   "draggableAsset": {
+    "labelAria": "What this file is: {{label}}. Change it if it's wrong.",
+    "labelGuess": "Guessed. Tap to correct",
+    "labelConfirmed": "Set by you",
+    "labelAuto": "Automatic",
+    "labels": {"talking": "Talking clip", "broll": "B-roll", "photo": "Photo", "voiceover": "Voiceover", "music": "Music", "graphic": "Logo or graphic"},
     "creatingLightweightPreview": "Creating a lightweight preview so editing stays fast",
     "largeFileEta": "Large file ({{size}}, {{duration}}) — this can take up to {{minutes}} min. Still working, not stuck.",
     "deleteThisAsset": "Delete this asset?",
