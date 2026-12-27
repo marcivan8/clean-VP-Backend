@@ -59,6 +59,10 @@
   flex-direction: column;
   width: min(440px, calc(38vw - 20px), calc(100% - 40px));
   max-height: min(680px, calc(100% - 72px));
+  /* The app's global `section` rule adds generous vertical page spacing.
+     This floating chat is a compact panel, so that spacing creates blank bands. */
+  padding: 0;
+  box-sizing: border-box;
   overflow: hidden;
   color: var(--roka-ink);
   background: #f7f9fc;

@@ -142,15 +142,26 @@ const PLAN_META = [
 export const PricingV2 = () => {
     const { t, i18n } = useTranslation('landing');
     const [loading, setLoading] = useState(null);
+    const [checkoutError, setCheckoutError] = useState('');
     const [billingInterval, setBillingInterval] = useState('month');
 
     const plans = t('pricing.plans', { returnObjects: true }) || {};
 
     const handleUpgrade = async (plan) => {
         if (plan === 'free') { goToSignup('pricing_free'); return; }
+        setCheckoutError('');
         setLoading(plan);
-        await createCheckout(plan, billingInterval);
-        setLoading(null);
+        try {
+            const result = await createCheckout(plan, billingInterval);
+            if (!result?.ok && !result?.redirected) {
+                const isFrench = String(i18n.language || 'en').startsWith('fr');
+                setCheckoutError(isFrench
+                    ? 'Le paiement n’a pas pu démarrer. Réessayez dans un instant. Si le problème persiste, contactez le support.'
+                    : 'Checkout could not start. Please try again. If the problem continues, contact support.');
+            }
+        } finally {
+            setLoading(null);
+        }
     };
 
     return (
@@ -189,6 +200,14 @@ export const PricingV2 = () => {
                         );
                     })}
                 </div>
+
+                {checkoutError && (
+                    <p role="alert" style={{
+                        margin: '-20px 0 24px', padding: '12px 16px', borderRadius: 12,
+                        color: 'var(--vl-ink)', background: 'rgba(255, 170, 64, 0.12)',
+                        border: '1px solid rgba(255, 170, 64, 0.35)', fontSize: 14,
+                    }}>{checkoutError}</p>
+                )}
 
                 <div className="vl-price-grid" style={{
                     display: 'grid', gap: 20,
