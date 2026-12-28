@@ -19,7 +19,7 @@ export const DESIGN_KIND = 'design';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isCloudId = (id) => UUID.test(String(id || ''));
 
-const FORMAT_ASPECT = { thumbnail: '16:9', social: '1:1', product: '3:2', packaging: '2:3', ad: '4:5', print: '1:1.41', cover: '2:3', banner: '3:1', logo: '1:1', illustration: '3:2', infographic: '4:5', 'title-card': '16:9' };
+const FORMAT_ASPECT = { thumbnail: '16:9', social: '1:1', carousel: '4:5', product: '3:2', packaging: '2:3', ad: '4:5', print: '1:1.41', cover: '2:3', banner: '3:1', logo: '1:1', illustration: '3:2', infographic: '4:5', 'title-card': '16:9' };
 export const aspectForFormat = (formatId, customFormat = null) => formatId === 'custom' && Number(customFormat?.w) > 0 && Number(customFormat?.h) > 0
     ? `${Math.round(Number(customFormat.w))}:${Math.round(Number(customFormat.h))}`
     : (FORMAT_ASPECT[formatId] || '16:9');
@@ -38,6 +38,15 @@ export function designState(payload = {}) {
             briefText: typeof payload.briefText === 'string' ? payload.briefText : '',
             customComponents: Array.isArray(payload.customComponents) ? payload.customComponents : [],
             mediaAssets: Array.isArray(payload.mediaAssets) ? payload.mediaAssets : [],
+            // R190: carousel slides. `layers` above stays the active slide, so a
+            // design saved before pages existed (or read by older code) still
+            // opens on a real slide.
+            ...(Array.isArray(payload.pages) && payload.pages.length > 0 ? {
+                pages: payload.pages.slice(0, 20)
+                    .filter(page => page && Array.isArray(page.layers))
+                    .map(page => ({ id: String(page.id || '').slice(0, 60), name: String(page.name || '').slice(0, 40), layers: page.layers })),
+                activePageId: typeof payload.activePageId === 'string' ? payload.activePageId.slice(0, 60) : null,
+            } : {}),
             updatedAt: Date.now(),
         },
     };

@@ -13,6 +13,7 @@ const {
     designSourceFrameHandler,
     designReviewHandler,
     designVariationsHandler,
+    designCarouselHandler,
 } = require('../controllers/aiAgentController');
 const { authenticateUser } = require('../middleware/auth');
 const { aiGate, requirePlan } = require('../middleware/usageGate');
@@ -33,6 +34,7 @@ router.post('/design-copilot',     authenticateUser, designStudioGate, aiGate, d
 router.post('/design-source-frame', authenticateUser, designStudioGate, aiGate, designSourceFrameHandler);
 router.post('/design-review',        authenticateUser, designStudioGate, aiGate, designReviewHandler);
 router.post('/design-variations',  authenticateUser, designStudioGate, aiGate, designVariationsHandler); // R170
+router.post('/design-carousel',    authenticateUser, designStudioGate, aiGate, designCarouselHandler); // R190: one billed op for the whole set
 
 module.exports = router;
 

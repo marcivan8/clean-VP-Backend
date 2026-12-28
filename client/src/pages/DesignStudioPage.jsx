@@ -40,6 +40,11 @@ import { listProjects } from '../lib/projectsApi.js';
 import useAIStore from '../store/useAIStore.js';
 import { buildLocalVariations, applyVariationPatches } from '../design-studio/designVariations.js';
 import { authFetch } from '../utils/authFetch.js';
+import SlideStrip from '../design-studio/components/SlideStrip.jsx';
+import {
+    normalisePages, withActiveLayers, addPage, duplicatePage, removePage, movePage,
+    buildCarouselPages, carouselLooksComplete, zipSlides, buildSlidesPdf, slideFileName, MAX_PAGES,
+} from '../design-studio/carousel.js';
 import useTimelineStore from '../store/useTimelineStore.js';
 import { ensureEditorFonts } from '../lib/editorFonts.js';
 import { executeDesignCommand } from '../agent/DesignStudioCommandRegistry.js';
@@ -56,6 +61,7 @@ import { removeBackgroundFromImage } from '../design-studio/imageBackgroundRemov
 const FORMAT_PRESETS = [
     { id: 'thumbnail', label: 'Video thumbnail', res: '1280 × 720 · YouTube', w: 1280, h: 720, aspect: '16/9' },
     { id: 'social', label: 'Social graphic', res: '1080 × 1080 · Instagram', w: 1080, h: 1080, aspect: '1/1' },
+    { id: 'carousel', label: 'Carousel slide', res: '1080 × 1350 · 4:5 Instagram / LinkedIn', w: 1080, h: 1350, aspect: '4/5' },
     { id: 'product', label: 'Product design', res: '1200 × 800 · Showcase', w: 1200, h: 800, aspect: '3/2' },
     { id: 'packaging', label: 'Packaging', res: '800 × 1200 · Label', w: 800, h: 1200, aspect: '2/3' },
     { id: 'ad', label: 'Paid ad', res: '1080 × 1350 · 4:5 Feed', w: 1080, h: 1350, aspect: '4:5' },
@@ -457,6 +463,25 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
 
     const [selectedLayerId, setSelectedLayerId] = useState(null);
     const [selectedLayerIds, setSelectedLayerIds] = useState([]);
+
+    // R190: carousel slides. `layers` is ALWAYS the active slide (every editing
+    // tool keeps working on it unchanged); `pages` holds the other slides, and
+    // the active slide's entry is refreshed from `layers` whenever it is read.
+    const [pages, setPages] = useState(() => {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null');
+            return normalisePages(parsed?.pages, layers);
+        } catch { return normalisePages(null, layers); }
+    });
+    const [activePageId, setActivePageId] = useState(() => {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null');
+            if (parsed?.activePageId && pages.some(p => p.id === parsed.activePageId)) return parsed.activePageId;
+        } catch { /* fall through */ }
+        return pages[0].id;
+    });
+    const [carouselBusy, setCarouselBusy] = useState(false);
+    const [slideExport, setSlideExport] = useState(null); // 'zip' | 'pdf' | null
     const [layerClipboard, setLayerClipboard] = useState(null);
     const [showGuides, setShowGuides] = useState(false);
     const [zoom, setZoom] = useState(0.45);
@@ -493,7 +518,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
     const [saveState, setSaveState] = useState('saved'); // 'saved' | 'saving' | 'error'
     useEffect(() => {
         const timer = setTimeout(async () => {
-            const payload = { layers, selectedFormat, customFormat, brandKit, briefText, customComponents, mediaAssets: studioMediaAssets };
+            const payload = { layers, pages: withActiveLayers(pages, activePageId, layers), activePageId, selectedFormat, customFormat, brandKit, briefText, customComponents, mediaAssets: studioMediaAssets };
             try { localStorage.setItem(`vp_design_studio_${projectId}`, JSON.stringify({ ...payload, updatedAt: Date.now() })); }
             catch { /* quota: the account copy below is the real save */ }
             setSaveState('saving');
@@ -501,7 +526,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             setSaveState(ok ? 'saved' : 'error');
         }, 1500);
         return () => clearTimeout(timer);
-    }, [layers, selectedFormat, customFormat, brandKit, briefText, customComponents, studioMediaAssets, projectId]);
+    }, [layers, pages, activePageId, selectedFormat, customFormat, brandKit, briefText, customComponents, studioMediaAssets, projectId]);
 
     // Back online: push the cached state that may not have reached the account.
     useEffect(() => {
@@ -1806,7 +1831,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         return canvas.toDataURL('image/png');
     };
 
-    const captureDesignPreview = async () => {
+    const captureDesignPreview = async ({ maxWidth = 1280, mime = 'image/jpeg', quality = 0.86 } = {}) => {
         // SVG-to-image rasterization otherwise races `font-display: swap` and
         // can send a Times fallback to chat/review even though the canvas shows
         // the intended display font a moment later.
@@ -1837,13 +1862,29 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                 || child.hasAttribute('data-design-background')) return;
             child.remove();
         });
-        svg.querySelectorAll('image').forEach((image) => {
+        // An SVG drawn through <img> may not load ANY external resource, so a
+        // photo referenced by URL comes out blank. Embed each one as a data URL
+        // first (R190: exported carousel slides must keep their photos).
+        await Promise.all(Array.from(svg.querySelectorAll('image')).map(async (image) => {
             for (const attr of ['href', 'xlink:href']) {
                 const href = image.getAttribute(attr);
                 if (!href || href.startsWith('data:')) continue;
-                try { image.setAttribute(attr, new URL(href, window.location.href).href); } catch { /* invalid source is omitted by image decoding */ }
+                try {
+                    const absolute = new URL(href, window.location.href).href;
+                    image.setAttribute(attr, absolute);
+                    const response = await fetch(absolute, { mode: 'cors', credentials: 'omit' });
+                    if (!response.ok) continue;
+                    const blob = await response.blob();
+                    const dataUrl = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(reader.result);
+                        reader.onerror = reject;
+                        reader.readAsDataURL(blob);
+                    });
+                    if (typeof dataUrl === 'string') image.setAttribute(attr, dataUrl);
+                } catch { /* unreachable image: left as a URL, as before */ }
             }
-        });
+        }));
         const markup = new XMLSerializer().serializeToString(svg);
         const blobUrl = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
         try {
@@ -1854,14 +1895,20 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                 image.onerror = () => { clearTimeout(timeout); reject(new Error('Preview rendering failed.')); };
                 image.src = blobUrl;
             });
-            const scale = Math.min(1, 1280 / currentFormat.w);
+            const scale = Math.min(1, maxWidth / currentFormat.w);
             const canvas = document.createElement('canvas');
             canvas.width = Math.max(1, Math.round(currentFormat.w * scale));
             canvas.height = Math.max(1, Math.round(currentFormat.h * scale));
             const context = canvas.getContext('2d');
             if (!context) return null;
             context.drawImage(image, 0, 0, canvas.width, canvas.height);
-            return canvas.toDataURL('image/jpeg', 0.86);
+            if (mime === 'image/jpeg') {
+                // JPEG has no transparency: paint the empty areas white rather than black.
+                context.globalCompositeOperation = 'destination-over';
+                context.fillStyle = '#FFFFFF';
+                context.fillRect(0, 0, canvas.width, canvas.height);
+            }
+            return canvas.toDataURL(mime, quality);
         } catch (error) {
             console.warn('[DesignStudioPage] rendered artboard capture failed:', error.message);
             return null;
@@ -2165,6 +2212,135 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             console.error('[DesignStudioPage] handleSaveAsMotionScene error:', err);
             showToast('Could not place the animated scene on the timeline.');
             return { success: false, message: err?.message || 'Could not place the animated scene on the timeline.' };
+        }
+    };
+
+    // ── R190: carousel slides ────────────────────────────────────────────
+    const livePages = () => withActiveLayers(pages, activePageId, layers);
+
+    const showPage = (list, id) => {
+        const target = list.find(p => p.id === id) || list[0];
+        setPages(list);
+        setLayers(target.layers);
+        setActivePageId(target.id);
+        setSelectedLayerId(null);
+        setSelectedLayerIds([]);
+        setEditingTextId(null);
+        // Undo history belongs to one slide: undoing on slide 3 must never
+        // restore slide 2's layers onto it.
+        setUndoStack([]);
+        setRedoStack([]);
+    };
+
+    const handleSelectPage = (id) => {
+        if (id === activePageId) return;
+        showPage(livePages(), id);
+    };
+    const handleAddPage = () => {
+        const bg = layers.find(l => l.type === 'bg');
+        const { pages: next, id } = addPage(livePages(), activePageId, { background: bg });
+        if (id) showPage(next, id); else showToast(`A design can have up to ${MAX_PAGES} slides.`);
+    };
+    const handleDuplicatePage = () => {
+        const { pages: next, id } = duplicatePage(livePages(), activePageId);
+        if (id) showPage(next, id); else showToast(`A design can have up to ${MAX_PAGES} slides.`);
+    };
+    const handleRemovePage = () => {
+        if (pages.length <= 1) return;
+        if (!window.confirm('Delete this slide?')) return;
+        const { pages: next, id } = removePage(livePages(), activePageId);
+        showPage(next, id);
+    };
+    const handleMovePage = (delta) => {
+        setPages(movePage(livePages(), activePageId, delta));
+    };
+
+    const handleGenerateCarousel = async ({ topic, slideCount }) => {
+        // A carousel is square or 4:5. Any other format switches to the
+        // carousel slide size, so the set is posted the way it was designed.
+        const fits = currentFormat.w > 0 && [1, 0.8].some(r => Math.abs(currentFormat.w / currentFormat.h - r) < 0.01);
+        const preset = FORMAT_PRESETS.find(f => f.id === 'carousel');
+        const format = fits ? currentFormat : preset;
+        setCarouselBusy(true);
+        try {
+            const res = await authFetch('/api/ai/design-carousel', {
+                method: 'POST',
+                body: JSON.stringify({
+                    prompt: topic,
+                    slideCount,
+                    format: { w: format.w, h: format.h, id: format.id },
+                    brandKit: kitOn ? brandKit : null,
+                    language: String(document.documentElement.lang || navigator.language || 'en').toLowerCase().startsWith('fr') ? 'fr' : 'en',
+                }),
+            });
+            const data = await res.json().catch(() => null);
+            if (res.status === 402) { showToast(data?.message || 'You have used your AI operations for this month.'); return false; }
+            if (!res.ok || !data?.success) { showToast(data?.error || 'The carousel could not be created. Try again.'); return false; }
+            const bg = layers.find(l => l.type === 'bg');
+            const { pages: built } = buildCarouselPages(data, { format, background: bg });
+            if (!carouselLooksComplete(built)) { showToast('The AI returned slides without text. Nothing was changed. Try again.'); return false; }
+            if (!fits) setSelectedFormat('carousel');
+            const current = livePages();
+            const onlyBlank = current.length === 1 && current[0].layers.every(l => l.type === 'bg');
+            const next = onlyBlank ? built : [...current, ...built].slice(0, MAX_PAGES);
+            showPage(next, built[0].id);
+            if (topic && !briefText) setBriefText(topic);
+            showToast(`${data.message || `Built ${built.length} slides.`}${!fits ? ' Switched to the 1080 × 1350 carousel size.' : ''}`);
+            return true;
+        } catch (err) {
+            console.error('[DesignStudioPage] carousel generation failed:', err);
+            showToast('The carousel could not be created. Check your connection and try again.');
+            return false;
+        } finally {
+            setCarouselBusy(false);
+        }
+    };
+
+    const dataUrlBytes = (dataUrl) => {
+        const b64 = String(dataUrl).split(',')[1] || '';
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+    };
+    const downloadBytes = (bytes, name, type) => {
+        const url = URL.createObjectURL(new Blob([bytes], { type }));
+        const a = document.createElement('a');
+        a.href = url; a.download = name; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+    };
+
+    // Every slide is rendered by the SAME capture as the on-screen canvas (not
+    // the hand-drawn export renderer), so the files match what was designed.
+    const handleExportSlides = async (kind) => {
+        if (slideExport) return;
+        const all = livePages();
+        const startId = activePageId;
+        const mime = kind === 'pdf' ? 'image/jpeg' : 'image/png';
+        setSlideExport(kind);
+        const captured = [];
+        try {
+            for (const page of all) {
+                showPage(all, page.id);
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const shot = await captureDesignPreview({ maxWidth: currentFormat.w, mime, quality: 0.92 });
+                if (!shot) throw new Error(`Slide ${captured.length + 1} could not be rendered.`);
+                captured.push(dataUrlBytes(shot));
+            }
+            const base = `vibed-carousel-${Date.now()}`;
+            if (kind === 'pdf') {
+                downloadBytes(buildSlidesPdf(captured.map(bytes => ({ bytes, width: currentFormat.w, height: currentFormat.h }))), `${base}.pdf`, 'application/pdf');
+            } else {
+                const files = captured.map((bytes, i) => ({ name: slideFileName(base, i, captured.length, 'png'), bytes }));
+                downloadBytes(zipSlides(files), `${base}.zip`, 'application/zip');
+            }
+            showToast(kind === 'pdf' ? `Exported ${captured.length} slides as one PDF.` : `Exported ${captured.length} slides as PNG images (ZIP).`);
+        } catch (err) {
+            console.error('[DesignStudioPage] slide export failed:', err);
+            showToast(`Export stopped: ${err.message || 'a slide could not be rendered.'} Nothing was downloaded.`);
+        } finally {
+            showPage(all, startId);
+            setSlideExport(null);
         }
     };
 
@@ -2595,6 +2771,22 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                         onUpdateLayer={handleUpdateLayer}
                         onAddLayer={handleAddLayer}
                         canvasRef={canvasContainerRef}
+                    />
+
+                    <SlideStrip
+                        pages={withActiveLayers(pages, activePageId, layers)}
+                        activeId={activePageId}
+                        onSelect={handleSelectPage}
+                        onAdd={handleAddPage}
+                        onDuplicate={handleDuplicatePage}
+                        onRemove={handleRemovePage}
+                        onMove={handleMovePage}
+                        renderThumb={(page) => <VariationPreview layers={page.layers} format={currentFormat} />}
+                        onGenerate={handleGenerateCarousel}
+                        generating={carouselBusy}
+                        onExport={handleExportSlides}
+                        exporting={slideExport}
+                        maxPages={MAX_PAGES}
                     />
 
                     {/* Bottom Breadcrumb Bar (Image 5 Inspiration) */}
