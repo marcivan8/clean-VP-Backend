@@ -81,8 +81,15 @@ export default function DesignStudioAiDirector({
     onAddMediaAsset = null,
     capturePreview = null,
     onExpandedChange = null,
+    // Docked: the chat fills the right panel's ROKA tab, always open, with no
+    // floating launcher and no minimize button. Floating stays the default.
+    docked = false,
+    // Called with the reply text each time ROKA answers (the page uses it to
+    // mark the ROKA tab when the reply lands while Properties is shown).
+    onAssistantReply = null,
 }) {
-    const [isExpanded, setIsExpanded] = useState(!!initialPrompt);
+    const [expandedState, setIsExpanded] = useState(!!initialPrompt);
+    const isExpanded = docked || expandedState;
     const [promptText, setPromptText] = useState('');
     const [isExecuting, setIsExecuting] = useState(false);
     const [history, setHistory] = useState([
@@ -94,6 +101,15 @@ export default function DesignStudioAiDirector({
     const [statusMessage, setStatusMessage] = useState(null);
     const [recoverableRun, setRecoverableRun] = useState(null);
     const autoStartedRef = useRef(false);
+    const messagesRef = useRef(null);
+
+    // Keep the newest message in view; in the docked panel the list is tall.
+    useEffect(() => {
+        const list = messagesRef.current;
+        if (list) list.scrollTop = list.scrollHeight;
+        const last = history[history.length - 1];
+        if (history.length > 1 && last?.role === 'assistant') onAssistantReply?.(last.text);
+    }, [history.length]);
 
     useEffect(() => {
         onExpandedChange?.(isExpanded);
@@ -518,7 +534,7 @@ export default function DesignStudioAiDirector({
     }
 
     return (
-        <section className="ds-roka-chat" aria-label="ROKA Design Studio chat">
+        <section className={`ds-roka-chat${docked ? ' ds-roka-chat--docked' : ''}`} aria-label="ROKA Design Studio chat">
             <header className="ds-roka-chat__header">
                 <div className="ds-roka-chat__identity">
                     <span className="ds-roka-chat__mark"><RokaMark state={isExecuting ? 'reading' : 'listening'} size={28} /></span>
@@ -531,13 +547,15 @@ export default function DesignStudioAiDirector({
                     <span className={`ds-roka-chat__status${isExecuting ? ' is-working' : ''}`} role="status">
                         <i />{isExecuting ? 'WORKING' : 'READY'}
                     </span>
-                    <button className="ds-roka-chat__icon-button" type="button" onClick={() => setIsExpanded(false)} aria-label="Minimize ROKA chat" title="Minimize">
-                        <ChevronDown size={18} />
-                    </button>
+                    {!docked && (
+                        <button className="ds-roka-chat__icon-button" type="button" onClick={() => setIsExpanded(false)} aria-label="Minimize ROKA chat" title="Minimize">
+                            <ChevronDown size={18} />
+                        </button>
+                    )}
                 </div>
             </header>
 
-            <div className="ds-roka-chat__messages" aria-live="polite">
+            <div className="ds-roka-chat__messages" aria-live="polite" ref={messagesRef}>
                 {history.map((msg, i) => (
                     <div key={i} className={`ds-roka-chat__message ds-roka-chat__message--${msg.role}`}>
                         {msg.role === 'assistant' && <span className="ds-roka-chat__message-mark"><RokaMark state="listening" size={17} /></span>}

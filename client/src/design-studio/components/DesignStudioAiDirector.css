@@ -314,6 +314,28 @@
 @keyframes ds-roka-pulse { 50% { opacity: .55; transform: scale(.82); } }
 @keyframes ds-roka-chat-enter { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 
+/* Docked in the right panel's ROKA tab: fills the panel, no floating chrome. */
+.ds-roka-chat.ds-roka-chat--docked {
+  position: static;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  border-left: 1px solid #e2e8f0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+.ds-roka-chat--docked .ds-roka-chat__header { min-height: 58px; padding: 10px 14px; }
+.ds-roka-chat--docked .ds-roka-chat__mark { width: 34px; height: 34px; flex-basis: 34px; border-radius: 11px; }
+.ds-roka-chat--docked .ds-roka-chat__messages { flex: 1 1 auto; max-height: none; padding: 16px 14px 12px; }
+.ds-roka-chat--docked .ds-roka-chat__message { max-width: 94%; }
+.ds-roka-chat--docked .ds-roka-chat__suggestions { padding-right: 14px; padding-left: 14px; }
+.ds-roka-chat--docked .ds-roka-chat__composer { padding-right: 12px; padding-left: 12px; }
+
 @media (max-width: 640px) {
   .ds-center-stage.is-chat-expanded { padding-right: 0 !important; }
   .ds-roka-launcher { right: 14px; bottom: 14px; min-height: 48px; padding: 0 16px; }

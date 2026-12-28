@@ -407,7 +407,24 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
 
     // Creative Directions State
     const [directions, setDirections] = useState(DIRECTIONS);
-    const [rokaChatExpanded, setRokaChatExpanded] = useState(Boolean(rokaPrompt));
+    // Right panel: ROKA and Properties share it as two tabs. Opens on ROKA
+    // (nothing is selected when a design opens); clicking a layer or an edit
+    // ROKA makes never switches tabs on its own.
+    const [rightTab, setRightTab] = useState('roka');
+    const [rokaUnread, setRokaUnread] = useState(false);
+    const rightTabRef = useRef(rightTab);
+    rightTabRef.current = rightTab;
+    const openRightTab = (tab) => {
+        setRightTab(tab);
+        if (tab === 'roka') setRokaUnread(false);
+    };
+    // A ROKA prompt handed to the page always shows the chat that runs it.
+    useEffect(() => {
+        if (rokaPrompt) openRightTab('roka');
+    }, [rokaPrompt]);
+    const handleRokaReply = () => {
+        if (rightTabRef.current !== 'roka') setRokaUnread(true);
+    };
 
     // Context Menu State (Figma-class canvas right-click menu)
     const [contextMenu, setContextMenu] = useState(null); // { x: number, y: number, layerId: string|null }
@@ -2681,7 +2698,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                 flex: 1,
                 minHeight: 0,
                 display: 'grid',
-                gridTemplateColumns: 'auto 1fr 300px',
+                gridTemplateColumns: 'auto 1fr 320px',
                 overflow: 'hidden',
                 background: '#0E121A',
             }}>
@@ -2727,11 +2744,9 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                     position: 'relative',
                     overflow: 'hidden',
                     boxSizing: 'border-box',
-                    paddingRight: rokaChatExpanded ? 'min(460px, 38vw)' : 0,
-                    transition: 'padding-right 180ms ease',
                     borderLeft: '1px solid #E2E8F0',
                     borderRight: '1px solid #E2E8F0',
-                }} className={`ds-center-stage${rokaChatExpanded ? ' is-chat-expanded' : ''}`}>
+                }} className="ds-center-stage">
                     {/* Top Canvas Toolbar */}
                     <CanvasToolbar
                         activeTool={activeTool}
@@ -2787,9 +2802,6 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                         onExport={handleExportSlides}
                         exporting={slideExport}
                         maxPages={MAX_PAGES}
-                        // The collapsed ROKA button floats over this strip's right end
-                        // (right 20px, ~160px wide); keep its buttons out from under it.
-                        reserveRight={rokaChatExpanded ? 0 : 172}
                     />
 
                     {/* Bottom Breadcrumb Bar (Image 5 Inspiration) */}
@@ -2824,38 +2836,6 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                         </div>
                     </div>
 
-                    {/* Floating Collapsible AI Copilot Drawer (Image 1 Inspiration) */}
-                    <DesignStudioAiDirector
-                        initialPrompt={rokaPrompt}
-                        platformRunId={rokaRunId}
-                        platformStepId={rokaStepId}
-                        onInitialPromptConsumed={consumeRokaPrompt}
-                        projectId={projectId}
-                        layers={layers}
-                        setLayers={setLayers}
-                        selectedLayerIds={selectedLayerIds}
-                        setSelectedLayerIds={setSelectedLayerIds}
-                        onDirectionApply={applyDirection}
-                        onRemoveBackground={handleToggleBackgroundRemoval}
-                        onSaveAsMotionScene={handleSaveAsMotionScene}
-                        setDirections={setDirections}
-                        directions={directions}
-                        selectedFormat={selectedFormat}
-                        setSelectedFormat={setSelectedFormat}
-                        setShowVariationsTray={setShowVariationsTray}
-                        setBriefText={setBriefText}
-                        showToast={showToast}
-                        onSaveToTimeline={handleSaveToTimeline}
-                        onDesignResult={handleDesignResult}
-                        pushUndo={pushUndo}
-                        format={currentFormat}
-                        brandKit={brandKit}
-                        mediaAssets={studioMediaAssets}
-                        onAddMediaAsset={(asset) => setStudioMediaAssets(prev => prev.some(item => item.id === asset.id) ? prev : [...prev, asset])}
-                        capturePreview={captureDesignPreview}
-                        customComponents={customComponents}
-                        onExpandedChange={setRokaChatExpanded}
-                    />
 
                     {/* Slide-Up Creative Directions Variations Tray */}
                     {showVariationsTray && (
@@ -2936,22 +2916,88 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                     )}
                 </div>
 
-                {/* 3. Right Panel: Properties Inspector with Tabs (Design, Settings, Surfaces) */}
-                <PropertiesInspector
-                    selectedLayers={layers.filter(l => selectedLayerIds.includes(l.id))}
-                    canvasBackground={layers.find(l => l.type === 'bg' || l.id === 'background') || null}
-                    onAddBackground={handleAddBackground}
-                    onUpdateLayer={handleUpdateLayer}
-                    onAlign={handleAlignLayers}
-                    onDistribute={handleDistributeLayers}
-                    onCreateComponent={handleCreateMasterComponent}
-                    onToggleBackgroundRemoval={handleToggleBackgroundRemoval}
-                    currentFormat={currentFormat}
-                    selectedFormat={selectedFormat}
-                    setSelectedFormat={setSelectedFormat}
-                    formatPresets={FORMAT_PRESETS}
-                    onExportSizes={handleExportSizes}
-                />
+                {/* 3. Right Panel: ROKA | Properties. Both stay mounted so a running
+                    ROKA request and the chat history survive switching tabs. */}
+                <aside style={{ display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, overflow: 'hidden', background: '#FFFFFF' }}>
+                    <div role="tablist" aria-label="Right panel" style={{ display: 'flex', flexShrink: 0, borderLeft: '1px solid #E2E8F0', borderBottom: '1px solid #E2E8F0', background: '#FFFFFF' }}>
+                        {[
+                            { id: 'roka', label: 'ROKA', dot: rokaUnread, dotLabel: 'New reply from ROKA' },
+                            { id: 'properties', label: 'Properties', dot: rightTab === 'roka' && selectedLayerIds.length > 0, dotLabel: 'A layer is selected' },
+                        ].map(tab => (
+                            <button
+                                key={tab.id}
+                                type="button"
+                                role="tab"
+                                id={`ds-right-tab-${tab.id}`}
+                                aria-selected={rightTab === tab.id}
+                                aria-controls={`ds-right-panel-${tab.id}`}
+                                onClick={() => openRightTab(tab.id)}
+                                style={{
+                                    flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7,
+                                    height: 40, padding: '0 10px', border: 0, background: 'transparent', cursor: 'pointer',
+                                    fontSize: 12.5, fontWeight: rightTab === tab.id ? 700 : 500,
+                                    color: rightTab === tab.id ? '#0B7C91' : '#64748B',
+                                    boxShadow: rightTab === tab.id ? 'inset 0 -2px 0 #0B7C91' : 'none',
+                                }}
+                            >
+                                {tab.id === 'roka' && <RokaMark state="listening" size={16} />}
+                                {tab.label}
+                                {tab.dot && <span role="img" aria-label={tab.dotLabel} title={tab.dotLabel} style={{ width: 7, height: 7, borderRadius: '50%', background: '#08BDD1' }} />}
+                            </button>
+                        ))}
+                    </div>
+                    <div id="ds-right-panel-roka" role="tabpanel" aria-labelledby="ds-right-tab-roka" hidden={rightTab !== 'roka'} style={{ flex: 1, minHeight: 0, display: rightTab === 'roka' ? 'flex' : 'none', flexDirection: 'column' }}>
+                        <DesignStudioAiDirector
+                            initialPrompt={rokaPrompt}
+                            platformRunId={rokaRunId}
+                            platformStepId={rokaStepId}
+                            onInitialPromptConsumed={consumeRokaPrompt}
+                            projectId={projectId}
+                            layers={layers}
+                            setLayers={setLayers}
+                            selectedLayerIds={selectedLayerIds}
+                            setSelectedLayerIds={setSelectedLayerIds}
+                            onDirectionApply={applyDirection}
+                            onRemoveBackground={handleToggleBackgroundRemoval}
+                            onSaveAsMotionScene={handleSaveAsMotionScene}
+                            setDirections={setDirections}
+                            directions={directions}
+                            selectedFormat={selectedFormat}
+                            setSelectedFormat={setSelectedFormat}
+                            setShowVariationsTray={setShowVariationsTray}
+                            setBriefText={setBriefText}
+                            showToast={showToast}
+                            onSaveToTimeline={handleSaveToTimeline}
+                            onDesignResult={handleDesignResult}
+                            pushUndo={pushUndo}
+                            format={currentFormat}
+                            brandKit={brandKit}
+                            mediaAssets={studioMediaAssets}
+                            onAddMediaAsset={(asset) => setStudioMediaAssets(prev => prev.some(item => item.id === asset.id) ? prev : [...prev, asset])}
+                            capturePreview={captureDesignPreview}
+                            customComponents={customComponents}
+                            docked
+                            onAssistantReply={handleRokaReply}
+                        />
+                    </div>
+                    <div id="ds-right-panel-properties" role="tabpanel" aria-labelledby="ds-right-tab-properties" hidden={rightTab !== 'properties'} style={{ flex: 1, minHeight: 0, display: rightTab === 'properties' ? 'block' : 'none' }}>
+                        <PropertiesInspector
+                            selectedLayers={layers.filter(l => selectedLayerIds.includes(l.id))}
+                            canvasBackground={layers.find(l => l.type === 'bg' || l.id === 'background') || null}
+                            onAddBackground={handleAddBackground}
+                            onUpdateLayer={handleUpdateLayer}
+                            onAlign={handleAlignLayers}
+                            onDistribute={handleDistributeLayers}
+                            onCreateComponent={handleCreateMasterComponent}
+                            onToggleBackgroundRemoval={handleToggleBackgroundRemoval}
+                            currentFormat={currentFormat}
+                            selectedFormat={selectedFormat}
+                            setSelectedFormat={setSelectedFormat}
+                            formatPresets={FORMAT_PRESETS}
+                            onExportSizes={handleExportSizes}
+                        />
+                    </div>
+                </aside>
             </div>
 
 
