@@ -354,3 +354,18 @@
   .ds-roka-chat__composer input,
   .ds-roka-chat__composer button { animation: none; transition: none; }
 }
+
+/* Choices under ROKA's question (for example: pictures missing for a carousel). */
+.ds-roka-chat__message-body { display: block; min-width: 0; }
+.ds-roka-chat__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; white-space: normal; }
+.ds-roka-chat__actions button {
+  padding: 6px 11px;
+  color: var(--roka-deep);
+  font: 600 12px/1.2 inherit;
+  background: #fff;
+  border: 1px solid #a9dce4;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.ds-roka-chat__actions button:first-child { color: #fff; background: var(--roka-deep); border-color: var(--roka-deep); }
+.ds-roka-chat__actions button:disabled { opacity: .5; cursor: not-allowed; }

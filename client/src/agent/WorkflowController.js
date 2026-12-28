@@ -145,6 +145,15 @@ function platformHandoffFor(prompt) {
         && /\b(?:this|it|ce|cette|le|la|video|edit|montage|export|short|reel|clip|publication|youtube|instagram|tiktok)\b/.test(normalized)) {
         return { path: '/planner', param: 'rokaCompose', value: '1', requestParam: 'rokaRequest', message: 'I’m opening the Planner. Choose the export and destination there; ROKA will prepare the post, then you approve its exact copy and time before it is scheduled.' };
     }
+    // A carousel is built in Design Studio. Words like "video" and "frames"
+    // are expected here (stills from the clips), so only real footage edits
+    // keep it in the editor. The Design Studio chat may then use still frames
+    // from the bin's video clips, which it never does for its own requests.
+    if (/\bcarr?ousels?\b/.test(normalized)
+        && /\b(?:create|make|design|build|generate|turn|cree|creer|fais|faire|transforme)\b/.test(normalized)
+        && !/\b(?:cut|trim|clean|cleanup|caption|captions|subtitle|subtitles|multicam|silence|silences|filler|zoom)\b/.test(normalized)) {
+        return { path: '/design', param: 'rokaPrompt', value: text.slice(0, 1800), fromEditor: true, message: 'I’m opening Design Studio with your carousel brief. Name the design project and ROKA will build the slides from your media.' };
+    }
     // A mixed request must stay with the editor agent so it can apply the
     // footage work first. A thumbnail keyword used to discard those clauses.
     const asksForVideoWork = /\b(?:edit|editing|clean|cleanup|crop|cropping|speaker|speakers|multicam|multi-camera|cut|trim|caption|captions|subtitle|subtitles|zoom|frame|full screen|full frame|timeline|video|interview|montage|silence|filler)\b/.test(normalized);
@@ -941,6 +950,11 @@ export class WorkflowController {
             url.searchParams.set(handoff.param, handoff.value);
             if (handoff.requestParam) url.searchParams.set(handoff.requestParam, request.slice(0, 500));
             if (handoff.path === '/planner') {
+                const projectId = useTimelineStore.getState().projectId;
+                if (projectId) url.searchParams.set('rokaProjectId', projectId);
+            }
+            if (handoff.fromEditor) {
+                url.searchParams.set('rokaSource', 'editor');
                 const projectId = useTimelineStore.getState().projectId;
                 if (projectId) url.searchParams.set('rokaProjectId', projectId);
             }

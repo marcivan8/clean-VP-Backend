@@ -24,6 +24,10 @@ import { isReferenceAsset } from '../../utils/assetRoles.js';
 import { buildOriginalVideoUrl, buildVideoUrls } from '../../utils/captureProjectThumbnail.js';
 import { captureSourceFrameCandidates } from '../sourceFrameCapture.js';
 import RokaMark from '../../components/Assistant/RokaMark.jsx';
+import {
+    isCarouselRequest, slideCountFromText, wantsImages, planCarouselImages, missingImagesMessage,
+    missingImagesActions, listCarouselPictures, framesAvailable, sampleVideoFrames, shrinkImage, MAX_CAROUSEL_IMAGES,
+} from '../carouselRequest.js';
 import './DesignStudioAiDirector.css';
 
 const QUICK_SUGGESTIONS = [
@@ -87,6 +91,13 @@ export default function DesignStudioAiDirector({
     // Called with the reply text each time ROKA answers (the page uses it to
     // mark the ROKA tab when the reply lands while Properties is shown).
     onAssistantReply = null,
+    // The page's carousel builder (DesignStudioPage handleGenerateCarousel).
+    // When given, "make a carousel…" in this chat builds slides with the
+    // user's pictures instead of a single design.
+    onGenerateCarousel = null,
+    // True when the handed-over first request came from the video editor's
+    // ROKA chat: only then may a carousel use still frames from video clips.
+    initialPromptFromEditor = false,
 }) {
     const [expandedState, setIsExpanded] = useState(!!initialPrompt);
     const isExpanded = docked || expandedState;
@@ -102,6 +113,12 @@ export default function DesignStudioAiDirector({
     const [recoverableRun, setRecoverableRun] = useState(null);
     const autoStartedRef = useRef(false);
     const messagesRef = useRef(null);
+    const uploadInputRef = useRef(null);
+    // A carousel waiting on the user's choice when pictures are short:
+    // { text, slideCount, fromEditor, checkpoint }.
+    const pendingCarouselRef = useRef(null);
+    const [carouselChoiceOpen, setCarouselChoiceOpen] = useState(false);
+    const [rerunAfterUpload, setRerunAfterUpload] = useState(false);
 
     // Keep the newest message in view; in the docked panel the list is tall.
     useEffect(() => {
@@ -129,7 +146,7 @@ export default function DesignStudioAiDirector({
         return () => { live = false; };
     }, [projectId, platformRunId]);
 
-    const handleExecute = async (customPrompt = null, resumeRun = null) => {
+    const handleExecute = async (customPrompt = null, resumeRun = null, { fromEditor = false } = {}) => {
         const textToRun = (customPrompt || promptText).trim();
         if (!textToRun || isExecuting) return;
 
@@ -201,6 +218,12 @@ export default function DesignStudioAiDirector({
         setRecoverableRun(null);
         if (resumeRun) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Resuming the saved design request', stopReason: null });
         else if (outcome?.run?.id && !platformRunId) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Planning the design change' });
+
+        // A carousel request builds slides with the user's pictures.
+        if (onGenerateCarousel && isCarouselRequest(textToRun)) {
+            await runCarousel({ text: textToRun, slideCount: slideCountFromText(textToRun), fromEditor, checkpoint });
+            return;
+        }
 
         // Tier 1: fast local parser for single edits (instant, free).
         if (!build) {
@@ -509,13 +532,123 @@ export default function DesignStudioAiDirector({
         }
     };
 
+    const say = (text, extra = {}) => setHistory(prev => [...prev, { role: 'assistant', text, ...extra }]);
+
+    /**
+     * Build a carousel from the request and the user's pictures. When there
+     * are fewer pictures than slides that need one, ask first (unless
+     * `proceed`), offering Upload, fewer slides, or continue.
+     */
+    const runCarousel = async ({ text, slideCount, fromEditor = false, checkpoint = async () => {}, proceed = false }) => {
+        const timelineAssets = useTimelineStore.getState().assets || [];
+        const pictures = listCarouselPictures({ studioMedia: mediaAssets, timelineAssets });
+        const frameCount = fromEditor ? framesAvailable(timelineAssets) : 0;
+        const plan = planCarouselImages({ slideCount, have: Math.min(MAX_CAROUSEL_IMAGES, pictures.length + frameCount), wanted: wantsImages(text) });
+        if (plan.ask && !proceed) {
+            pendingCarouselRef.current = { text, slideCount, fromEditor, checkpoint, plan };
+            setCarouselChoiceOpen(true);
+            say(missingImagesMessage(plan, { slideCount }), { actions: missingImagesActions(plan) });
+            setStatusMessage(null);
+            await checkpoint({ status: 'blocked', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+                retrySafe: false, stopReason: 'ROKA is waiting for more pictures for the carousel.' });
+            return;
+        }
+        pendingCarouselRef.current = null;
+        setCarouselChoiceOpen(false);
+        setIsExecuting(true);
+        try {
+            let all = plan.useImages ? pictures : [];
+            if (plan.useImages && fromEditor && frameCount > 0 && all.length < MAX_CAROUSEL_IMAGES) {
+                setStatusMessage({ type: 'info', text: 'Taking still frames from your video clips...' });
+                const frames = await sampleVideoFrames(timelineAssets, Math.min(frameCount, MAX_CAROUSEL_IMAGES - all.length));
+                all = [...all, ...frames];
+            }
+            setStatusMessage({ type: 'info', text: all.length
+                ? `Looking at ${all.length} picture${all.length === 1 ? '' : 's'} and designing ${slideCount} slides...`
+                : `Designing ${slideCount} slides...` });
+            // Pictures that are not stored in Design Studio yet get a portable
+            // copy, so a used one still shows after this session.
+            const media = [];
+            const images = [];
+            for (const picture of all.slice(0, MAX_CAROUSEL_IMAGES)) {
+                let url = picture.url;
+                if (!picture.inStudio && !String(url).startsWith('data:')) url = await shrinkImage(url, 1600, 0.86);
+                if (!url) continue;
+                const thumb = picture.analysis ? null : await shrinkImage(url, 512);
+                media.push({ id: picture.id, name: picture.name, kind: picture.kind, url, analysis: picture.analysis, sourceTime: picture.sourceTime });
+                images.push({ id: picture.id, name: picture.name, kind: picture.kind, analysis: picture.analysis || undefined, thumb: thumb || undefined });
+            }
+            const result = await onGenerateCarousel({ topic: text, slideCount, images, media });
+            if (!result) {
+                const message = 'The carousel could not be built. Nothing was changed. Try again.';
+                say(message, { success: false });
+                setStatusMessage({ type: 'error', text: message });
+                await checkpoint({ status: 'blocked', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null, retrySafe: true, stopReason: message, result: { success: false, verified: false, domain: 'design_studio', message } });
+                return;
+            }
+            const used = Array.isArray(result.usedImageIds) ? result.usedImageIds.length : 0;
+            const message = `Built ${result.slides || slideCount} slides${images.length ? ` using ${used} of your ${images.length} picture${images.length === 1 ? '' : 's'}` : ''}.${result.switchedFormat ? ' Switched to the 1080 × 1350 carousel size.' : ''}`;
+            say(message, { success: true });
+            setStatusMessage({ type: 'success', text: message });
+            setTimeout(() => setStatusMessage(null), 5000);
+            await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+                result: { success: true, verified: true, domain: 'design_studio', message } });
+        } catch (err) {
+            console.error('[DesignStudioAiDirector] carousel failed:', err);
+            const message = 'The carousel could not be built. Nothing was changed. Try again.';
+            say(message, { success: false });
+            setStatusMessage({ type: 'error', text: message });
+        } finally {
+            setIsExecuting(false);
+        }
+    };
+
+    const handleCarouselChoice = (choice) => {
+        const pending = pendingCarouselRef.current;
+        if (!pending || isExecuting) return;
+        if (choice === 'upload') { uploadInputRef.current?.click(); return; }
+        const slideCount = choice === 'fewer' && pending.plan?.fewerSlides ? pending.plan.fewerSlides : pending.slideCount;
+        setHistory(prev => [...prev, { role: 'user', text: choice === 'fewer' ? `Make ${slideCount} slides` : 'Continue anyway' }]);
+        void runCarousel({ ...pending, slideCount, proceed: true });
+    };
+
+    const handleCarouselUpload = async (event) => {
+        const files = [...(event.target.files || [])].filter(file => file.type.startsWith('image/'));
+        event.target.value = '';
+        if (!files.length) return;
+        let added = 0;
+        for (const file of files) {
+            const raw = await new Promise(resolve => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+                reader.onerror = () => resolve(null);
+                reader.readAsDataURL(file);
+            });
+            const url = raw ? (await shrinkImage(raw, 1600, 0.88)) || raw : null;
+            if (!url) continue;
+            onAddMediaAsset?.({ id: `studio_media_${Date.now()}_${added}`, name: file.name.replace(/\.[^.]+$/, ''), type: 'image', url, thumbnailUrl: url, mimeType: 'image/jpeg', origin: 'design-studio' });
+            added += 1;
+        }
+        if (!added) { say('Those files could not be read as pictures.', { success: false }); return; }
+        setHistory(prev => [...prev, { role: 'user', text: `Uploaded ${added} picture${added === 1 ? '' : 's'}` }]);
+        // Re-check once the page has the new pictures (next render).
+        setRerunAfterUpload(true);
+    };
+
+    useEffect(() => {
+        if (!rerunAfterUpload) return;
+        setRerunAfterUpload(false);
+        const pending = pendingCarouselRef.current;
+        if (pending) void runCarousel({ ...pending, proceed: false });
+    }, [rerunAfterUpload, mediaAssets]);
+
     useEffect(() => {
         const prompt = String(initialPrompt || '').trim();
         if (!prompt || !projectId || autoStartedRef.current) return;
         autoStartedRef.current = true;
         setIsExpanded(true);
         onInitialPromptConsumed?.();
-        void handleExecute(prompt);
+        void handleExecute(prompt, null, { fromEditor: initialPromptFromEditor });
     }, [initialPrompt, projectId, platformRunId, platformStepId]);
 
     if (!isExpanded) {
@@ -559,9 +692,19 @@ export default function DesignStudioAiDirector({
                 {history.map((msg, i) => (
                     <div key={i} className={`ds-roka-chat__message ds-roka-chat__message--${msg.role}`}>
                         {msg.role === 'assistant' && <span className="ds-roka-chat__message-mark"><RokaMark state="listening" size={17} /></span>}
-                        {msg.text}
+                        {Array.isArray(msg.actions) && carouselChoiceOpen && i === history.length - 1 ? (
+                            <span className="ds-roka-chat__message-body">
+                                {msg.text}
+                                <span className="ds-roka-chat__actions" role="group" aria-label="Carousel pictures">
+                                    {msg.actions.map(action => (
+                                        <button key={action.id} type="button" disabled={isExecuting} onClick={() => handleCarouselChoice(action.id)}>{action.label}</button>
+                                    ))}
+                                </span>
+                            </span>
+                        ) : msg.text}
                     </div>
                 ))}
+                <input ref={uploadInputRef} type="file" accept="image/*" multiple hidden onChange={handleCarouselUpload} aria-hidden="true" tabIndex={-1} />
             </div>
 
             {statusMessage && (

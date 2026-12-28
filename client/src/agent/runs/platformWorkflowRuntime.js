@@ -17,6 +17,8 @@ export function navigateToPlatformStep(run, step) {
     } else if (step.domain === 'design_studio') {
         url.searchParams.set('rokaPrompt', step.prompt || '');
         url.searchParams.set('rokaProjectId', run.projectId || '');
+        // Multi-step runs start in the video editor's ROKA chat.
+        url.searchParams.set('rokaSource', 'editor');
         if (run.platformContext?.designProjectId) url.searchParams.set('projectId', run.platformContext.designProjectId);
     } else {
         // EditorPage consumes these only after the project has hydrated. The

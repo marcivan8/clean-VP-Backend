@@ -169,9 +169,11 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
     const location = useLocation();
     const [searchParams] = useSearchParams();
     const projectId = searchParams.get('projectId');
-    const rokaPrompt = String(searchParams.get('rokaPrompt') || '').slice(0, 500);
+    const rokaPrompt = String(searchParams.get('rokaPrompt') || '').slice(0, 1800);
     const rokaRunId = String(searchParams.get('rokaRunId') || '');
     const rokaStepId = String(searchParams.get('rokaStepId') || '');
+    // 'editor' when the request was handed over from the video editor's ROKA chat.
+    const rokaSource = searchParams.get('rokaSource') === 'editor' ? 'editor' : '';
     const rokaProjectId = String(searchParams.get('rokaProjectId') || '');
     const [state, setState] = useState({ status: 'loading' });
 
@@ -214,7 +216,7 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
     }, [projectId, navigate, location.state]);
 
     if (state.status === 'new') return rokaPrompt
-        ? <NewDesignDialog initialPrompt={rokaPrompt} rokaRunId={rokaRunId} rokaStepId={rokaStepId} rokaProjectId={rokaProjectId} routeState={location.state} onCancel={onClose} />
+        ? <NewDesignDialog initialPrompt={rokaPrompt} rokaRunId={rokaRunId} rokaStepId={rokaStepId} rokaProjectId={rokaProjectId} rokaSource={rokaSource} routeState={location.state} onCancel={onClose} />
         : <DesignStudioHome onClose={onClose} />;
     if (state.status === 'ready') return <DesignStudioEditor key={projectId} projectId={projectId} projectName={state.name} sourceProjectId={rokaProjectId} onClose={onClose} />;
     if (state.status === 'error') {
@@ -264,7 +266,7 @@ function DesignStudioHome({ onClose }) {
 }
 
 /** "Name your design" — shown whenever the studio is opened without a design. */
-function NewDesignDialog({ initialPrompt = '', initialFormat = 'thumbnail', rokaRunId = '', rokaStepId = '', rokaProjectId = '', routeState = null, onCancel = null, modal = false }) {
+function NewDesignDialog({ initialPrompt = '', initialFormat = 'thumbnail', rokaRunId = '', rokaStepId = '', rokaProjectId = '', rokaSource = '', routeState = null, onCancel = null, modal = false }) {
     const navigate = useNavigate();
     const [name, setName] = useState(() => initialPrompt ? 'ROKA design' : '');
     const [format, setFormat] = useState(initialFormat);
@@ -287,7 +289,8 @@ function NewDesignDialog({ initialPrompt = '', initialFormat = 'thumbnail', roka
             }
         }
         const params = new URLSearchParams({ projectId: created.id });
-        if (initialPrompt) params.set('rokaPrompt', initialPrompt.slice(0, 500));
+        if (initialPrompt) params.set('rokaPrompt', initialPrompt.slice(0, 1800));
+        if (rokaSource) params.set('rokaSource', rokaSource);
         if (rokaRunId) params.set('rokaRunId', rokaRunId);
         if (rokaStepId) params.set('rokaStepId', rokaStepId);
         if (rokaProjectId) params.set('rokaProjectId', rokaProjectId);
@@ -345,15 +348,18 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
     };
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
-    const rokaPrompt = String(searchParams.get('rokaPrompt') || '').slice(0, 500);
+    const rokaPrompt = String(searchParams.get('rokaPrompt') || '').slice(0, 1800);
     const rokaRunId = String(searchParams.get('rokaRunId') || '');
     const rokaStepId = String(searchParams.get('rokaStepId') || '');
+    // 'editor' when the request was handed over from the video editor's ROKA chat.
+    const rokaSource = searchParams.get('rokaSource') === 'editor' ? 'editor' : '';
     const consumeRokaPrompt = () => {
         const next = new URLSearchParams(searchParams);
         next.delete('rokaPrompt');
         next.delete('rokaRunId');
         next.delete('rokaStepId');
         next.delete('rokaProjectId');
+        next.delete('rokaSource');
         setSearchParams(next, { replace: true });
     };
     const { addOverlayClip, addAssets, brandKit: editorBrandKit } = useTimelineStore();
@@ -497,7 +503,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         } catch { /* fall through */ }
         return pages[0].id;
     });
-    const [carouselBusy, setCarouselBusy] = useState(false);
+    const [, setCarouselBusy] = useState(false);
     const [slideExport, setSlideExport] = useState(null); // 'zip' | 'pdf' | null
     const [layerClipboard, setLayerClipboard] = useState(null);
     const [showGuides, setShowGuides] = useState(false);
@@ -2272,7 +2278,10 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         setPages(movePage(livePages(), activePageId, delta));
     };
 
-    const handleGenerateCarousel = async ({ topic, slideCount }) => {
+    // `images`: pictures offered to the AI ({ id, name, kind, thumb?, analysis? });
+    // `media`: the same pictures with their full URL, so slides can place them.
+    // Returns { ok, message, usedImageIds } on success (truthy), false otherwise.
+    const handleGenerateCarousel = async ({ topic, slideCount, images = [], media = [] }) => {
         // A carousel is square or 4:5. Any other format switches to the
         // carousel slide size, so the set is posted the way it was designed.
         const fits = currentFormat.w > 0 && [1, 0.8].some(r => Math.abs(currentFormat.w / currentFormat.h - r) < 0.01);
@@ -2288,13 +2297,15 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                     format: { w: format.w, h: format.h, id: format.id },
                     brandKit: kitOn ? brandKit : null,
                     language: String(document.documentElement.lang || navigator.language || 'en').toLowerCase().startsWith('fr') ? 'fr' : 'en',
+                    images,
                 }),
             });
             const data = await res.json().catch(() => null);
             if (res.status === 402) { showToast(data?.message || 'You have used your AI operations for this month.'); return false; }
             if (!res.ok || !data?.success) { showToast(data?.error || 'The carousel could not be created. Try again.'); return false; }
             const bg = layers.find(l => l.type === 'bg');
-            const { pages: built } = buildCarouselPages(data, { format, background: bg });
+            const offered = (Array.isArray(media) ? media : []).filter(m => m?.id && m.url);
+            const { pages: built } = buildCarouselPages(data, { format, background: bg, media: [...studioMediaAssets, ...offered] });
             if (!carouselLooksComplete(built)) { showToast('The AI returned slides without text. Nothing was changed. Try again.'); return false; }
             if (!fits) setSelectedFormat('carousel');
             const current = livePages();
@@ -2302,8 +2313,23 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             const next = onlyBlank ? built : [...current, ...built].slice(0, MAX_PAGES);
             showPage(next, built[0].id);
             if (topic && !briefText) setBriefText(topic);
+            // Remember what the AI saw in each picture so it is not analysed
+            // again, and keep the editor photos and video frames that were used
+            // in this design's media (their source may not outlive the session).
+            const analyses = data.analyses && typeof data.analyses === 'object' ? data.analyses : {};
+            const usedImageIds = [...new Set((data.slides || []).map(sl => sl.imageId).filter(Boolean))];
+            setStudioMediaAssets(prev => {
+                const withAnalysis = prev.map(item => (analyses[item.id] ? { ...item, analysis: analyses[item.id] } : item));
+                const present = new Set(withAnalysis.map(item => item.id));
+                const added = offered
+                    .filter(item => usedImageIds.includes(item.id) && !present.has(item.id))
+                    .map(item => ({ id: item.id, name: item.name || 'Image', type: 'image', url: item.url, thumbnailUrl: item.url, mimeType: 'image/jpeg',
+                        origin: item.kind === 'frame' ? 'design-studio-source-frame' : 'video-editor-media-bin',
+                        analysis: analyses[item.id] || item.analysis || null, ...(item.sourceTime != null ? { sourceTime: item.sourceTime } : {}) }));
+                return [...added, ...withAnalysis];
+            });
             showToast(`${data.message || `Built ${built.length} slides.`}${!fits ? ' Switched to the 1080 × 1350 carousel size.' : ''}`);
-            return true;
+            return { ok: true, message: data.message || `Built ${built.length} slides.`, slides: built.length, usedImageIds, switchedFormat: !fits };
         } catch (err) {
             console.error('[DesignStudioPage] carousel generation failed:', err);
             showToast('The carousel could not be created. Check your connection and try again.');
@@ -2797,8 +2823,6 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                         onRemove={handleRemovePage}
                         onMove={handleMovePage}
                         renderThumb={(page) => <VariationPreview layers={page.layers} format={currentFormat} />}
-                        onGenerate={handleGenerateCarousel}
-                        generating={carouselBusy}
                         onExport={handleExportSlides}
                         exporting={slideExport}
                         maxPages={MAX_PAGES}
@@ -2978,6 +3002,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                             customComponents={customComponents}
                             docked
                             onAssistantReply={handleRokaReply}
+                            initialPromptFromEditor={rokaSource === 'editor'}
+                            onGenerateCarousel={handleGenerateCarousel}
                         />
                     </div>
                     <div id="ds-right-panel-properties" role="tabpanel" aria-labelledby="ds-right-tab-properties" hidden={rightTab !== 'properties'} style={{ flex: 1, minHeight: 0, display: rightTab === 'properties' ? 'block' : 'none' }}>

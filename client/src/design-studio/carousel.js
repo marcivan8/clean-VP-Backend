@@ -91,9 +91,16 @@ export function movePage(pages, id, delta) {
 
 const PLACEHOLDER = /\{\{\s*(headline|body|number|total)\s*\}\}/g;
 
-/** The template operations with one slide's copy filled in. Unused body lines are dropped. */
+/**
+ * The template operations with one slide's copy filled in. Unused body lines
+ * are dropped. The {{image}} slot of an image layer takes the slide's picture
+ * (`values.image`, a media id); a slide without one loses that layer.
+ */
 export function fillTemplate(operations, values) {
     return (Array.isArray(operations) ? operations : []).map(op => {
+        if (op?.op === 'add_layer' && op.layer?.type === 'image' && op.layer.mediaId === '{{image}}') {
+            return values?.image ? { ...op, layer: { ...op.layer, mediaId: values.image } } : null;
+        }
         if (op?.op !== 'add_layer' || op.layer?.type !== 'text' || typeof op.layer.text !== 'string') return op;
         const raw = op.layer.text;
         if (!PLACEHOLDER.test(raw)) { PLACEHOLDER.lastIndex = 0; return op; }
@@ -107,15 +114,21 @@ export function fillTemplate(operations, values) {
  * Pages from the carousel endpoint's answer.
  * @returns {{ pages: Array, skipped: Array<string> }}
  */
-export function buildCarouselPages(answer, { format = {}, background = null } = {}) {
+export function buildCarouselPages(answer, { format = {}, background = null, media = [] } = {}) {
     const slides = Array.isArray(answer?.slides) ? answer.slides : [];
     const total = slides.length;
     const skipped = [];
+    // A picture is placed only if it is one of the user's media items; the
+    // text-only "plain" template carries a slide that has no picture.
+    const known = new Set((Array.isArray(media) ? media : []).filter(m => m?.id && m.url).map(m => m.id));
     const pages = slides.map((slide, i) => {
-        const template = i === 0 ? answer?.cover?.operations : answer?.slide?.operations;
-        const ops = fillTemplate(template, { headline: slide.headline, body: slide.body, number: i + 1, total });
+        const image = slide.imageId && known.has(slide.imageId) ? slide.imageId : null;
+        const plain = answer?.plain?.operations;
+        const template = i === 0 ? answer?.cover?.operations
+            : (!image && Array.isArray(plain) && plain.length ? plain : answer?.slide?.operations);
+        const ops = fillTemplate(template, { headline: slide.headline, body: slide.body, number: i + 1, total, image });
         const base = background && background.type === 'bg' ? [{ ...background, id: 'background' }] : blankBackground();
-        const result = applyDesignOperations(base, ops, { format, mode: 'build' });
+        const result = applyDesignOperations(base, ops, { format, mode: 'build', media });
         skipped.push(...result.skipped);
         return { id: newPageId(), name: i === 0 ? 'Cover' : i === total - 1 ? 'Call to action' : `Slide ${i + 1}`, layers: result.layers };
     });
