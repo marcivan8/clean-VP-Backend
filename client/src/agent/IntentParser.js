@@ -28,6 +28,8 @@ import { getReferenceStyleProfile } from './referenceStyleService.js';
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { isNewTaskWhileClarifying } from './clarificationRouting.js';
 import { mapSourceRangesToTimeline } from './interviewTimelineRanges.js';
+import { isSpokenMomentQuestion, extractSpokenPhrase, findSpokenMoments, formatSpokenMomentsAnswer } from './spokenMomentSearch.js';
+import { buildTimelineSourceMap } from '../timeline/targetRangeResolver.js';
 
 /**
  * R91: zoom preset named in the request, or nothing, so the planner falls back
@@ -582,6 +584,10 @@ export class IntentParser {
             console.log('[IntentParser] Resolved confirmation from ROKA conversation:', followUpAction);
             prompt = followUpAction;
         }
+        // A question about who says what is answered from the transcripts
+        // before any edit routing (see trySpokenMomentQuestion).
+        const spokenMoment = this.trySpokenMomentQuestion(prompt);
+        if (spokenMoment) return this.validateAndNormalize(spokenMoment, prompt);
         // Contradictory silence instructions are not a safe edit target. In
         // particular, "cut all silences but keep the pauses" must not fall
         // through to the silence remover just because its first clause wins.
@@ -1421,6 +1427,28 @@ export class IntentParser {
             },
             confidence: 'HIGH',
             missingParameters: [],
+        };
+    }
+
+    /**
+     * "What's the clip where the guest says she's from Sierra Leone?" is a
+     * search of the transcripts, not an edit. Sent to the server it came back
+     * as "could not safely map it to an available editing action".
+     */
+    static trySpokenMomentQuestion(prompt) {
+        if (!isSpokenMomentQuestion(prompt)) return null;
+        const state = useTimelineStore.getState();
+        const phrase = extractSpokenPhrase(prompt);
+        const search = findSpokenMoments({
+            phrase,
+            placements: buildTimelineSourceMap(state.tracks, state.assets),
+            assets: state.assets,
+            transcriptsByAsset: state.transcriptsByAsset,
+            transcripts: state.transcripts,
+        });
+        return {
+            intent: 'chat', operation: 'chat', confidence: 'HIGH', missingParameters: [],
+            message: formatSpokenMomentsAnswer({ phrase, ...search }, { french: responseLanguageForMessage(prompt) === 'fr' }),
         };
     }
 
