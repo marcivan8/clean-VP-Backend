@@ -28,6 +28,9 @@ const textBtn = (primary, disabled) => ({
 export default function SlideStrip({
     pages, activeId, onSelect, onAdd, onDuplicate, onRemove, onMove,
     renderThumb, onGenerate, generating = false, onExport, exporting = null, maxPages = 20,
+    // Width kept clear on the right for a floating control drawn over the
+    // strip (the collapsed ROKA button), so it never hides the strip's buttons.
+    reserveRight = 0,
 }) {
     const [formOpen, setFormOpen] = useState(false);
     const [topic, setTopic] = useState('');
@@ -46,7 +49,7 @@ export default function SlideStrip({
     return (
         <div data-slide-strip="true" style={{ background: '#F8FAFC', borderTop: `1px solid ${line}`, flexShrink: 0, zIndex: 20 }}>
             {formOpen && (
-                <form onSubmit={submit} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end', padding: '10px 14px', borderBottom: `1px solid ${line}`, background: '#FFFFFF' }}>
+                <form onSubmit={submit} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end', padding: `10px ${14 + reserveRight}px 10px 14px`, borderBottom: `1px solid ${line}`, background: '#FFFFFF' }}>
                     <label style={{ flex: '1 1 260px', display: 'grid', gap: 4, minWidth: 0 }}>
                         <span style={{ fontSize: 11, fontWeight: 600, color: ink }}>What is the carousel about?</span>
                         <textarea
@@ -75,7 +78,7 @@ export default function SlideStrip({
                 </form>
             )}
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: `8px ${14 + reserveRight}px 8px 14px`, minWidth: 0 }}>
                 <div role="tablist" aria-label="Slides" style={{ display: 'flex', gap: 8, overflowX: 'auto', minWidth: 0, flex: '1 1 auto', paddingBottom: 2 }}>
                     {pages.map((page, i) => {
                         const active = page.id === activeId;

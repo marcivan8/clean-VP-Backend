@@ -2787,6 +2787,9 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                         onExport={handleExportSlides}
                         exporting={slideExport}
                         maxPages={MAX_PAGES}
+                        // The collapsed ROKA button floats over this strip's right end
+                        // (right 20px, ~160px wide); keep its buttons out from under it.
+                        reserveRight={rokaChatExpanded ? 0 : 172}
                     />
 
                     {/* Bottom Breadcrumb Bar (Image 5 Inspiration) */}
