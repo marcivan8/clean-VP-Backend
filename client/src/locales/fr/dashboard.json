@@ -33,12 +33,14 @@
     "nameLabel": "Nom du projet",
     "namePlaceholder": "Projet sans titre",
     "dropMedia": "Déposez vos médias ici ou choisissez des fichiers",
-    "mediaTypes": "Fichiers vidéo, audio ou image",
+    "mediaTypes": "Fichiers vidéo, audio ou image · autant que vous voulez",
     "selectedFiles_one": "{{count}} fichier sélectionné · ouverture directe dans l’éditeur",
     "selectedFiles_other": "{{count}} fichiers sélectionnés · ouverture directe dans l’éditeur",
     "cancel": "Annuler",
     "creating": "Création…",
-    "create": "Créer"
+    "create": "Créer",
+    "selectedList": "Fichiers choisis",
+    "removeFile": "Retirer {{name}}"
   },
   "renameModal": {
     "title": "Renommer le projet",

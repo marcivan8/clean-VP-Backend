@@ -53,6 +53,7 @@ import TrialBanner from '../components/TrialBanner.jsx';
 import { trialInfo } from '../lib/trial.js';
 import { useAiOpsUsage } from '../hooks/useAiOpsUsage.js';
 import { setPendingNewVideo } from '../utils/pendingNewVideo.js';
+import { mergePickedFiles, fileKey, formatFileSize } from '../utils/newProjectFiles.js';
 
 /** Empty timeline state for a new project (same shape the editor autosaves). */
 function blankProjectSkeleton() {
@@ -393,12 +394,15 @@ function NewProjectModal({ onClose, onCreate, modalWidth }) {
     const [loading, setLoading] = useState(false);
     const { t } = useTranslation('dashboard');
 
+    // Picks and drops ADD to the files already chosen (each used to replace
+    // the previous ones, so choosing clips one at a time kept only the last).
     const acceptFiles = (picked) => {
-        const next = Array.from(picked || []).filter(file => /^(video|audio|image)\//i.test(file.type));
-        if (!next.length) return;
+        const next = mergePickedFiles(files, picked);
+        if (next.length === files.length) return;
         setFiles(next);
         if (!name.trim()) setName(next[0].name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim());
     };
+    const removeFile = (key) => setFiles(current => current.filter(file => fileKey(file) !== key));
 
     async function handleCreate() {
         setLoading(true);
@@ -437,8 +441,28 @@ function NewProjectModal({ onClose, onCreate, modalWidth }) {
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '18px 16px', border: '1px dashed var(--glass-stroke)', borderRadius: 'var(--r-md)', background: 'var(--bg-3)', cursor: 'pointer' }}>
                     <span style={{ color: 'var(--fg)', fontSize: 14, fontWeight: 600 }}>{t('newModal.dropMedia')}</span>
                     <span style={{ color: 'var(--fg-4)', fontSize: 12 }}>{files.length ? t('newModal.selectedFiles', { count: files.length }) : t('newModal.mediaTypes')}</span>
-                    <input type="file" accept="video/*,audio/*,image/*" multiple className="sr-only" onChange={event => acceptFiles(event.target.files)} />
+                    <input type="file" accept="video/*,audio/*,image/*" multiple className="sr-only" onChange={event => { acceptFiles(event.target.files); event.target.value = ''; }} />
                 </label>
+
+                {files.length > 0 && (
+                    <ul aria-label={t('newModal.selectedList')} style={{ listStyle: 'none', margin: '-8px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 176, overflowY: 'auto' }}>
+                        {files.map(file => {
+                            const key = fileKey(file);
+                            return (
+                                <li key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 6px 6px 10px', borderRadius: 'var(--r-sm)', background: 'var(--bg-3)', border: '0.5px solid var(--line)' }}>
+                                    <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: 'var(--fg)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file.name}</span>
+                                    <span style={{ fontFamily: 'var(--f-mono)', fontSize: 11, color: 'var(--fg-3)', flexShrink: 0 }}>{formatFileSize(file.size)}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => removeFile(key)}
+                                        aria-label={t('newModal.removeFile', { name: file.name })}
+                                        style={{ width: 28, height: 28, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', border: 0, borderRadius: 6, color: 'var(--fg-3)', cursor: 'pointer', fontSize: 16, lineHeight: 1 }}
+                                    >×</button>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
 
                 {/* Name */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
