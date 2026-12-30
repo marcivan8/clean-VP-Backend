@@ -7483,7 +7483,7 @@ export class MediaExecutionEngine {
         // because we already saved one snapshot above (prevents N intermediate
         // empty-timeline states).
         for (const clip of baseClips) {
-            timelineStore.removeClip(clip._trackId || videoTrack.id, clip.id, { skipHistory: true });
+            timelineStore.removeClip(clip._trackId || videoTrack.id, clip.id, { skipHistory: true, only: true });
         }
 
         // ── Shared source→timeline map ───────────────────────────────────────
@@ -7515,7 +7515,19 @@ export class MediaExecutionEngine {
         const singleTrack = new Set(baseClips.map(c => c._trackId || videoTrack.id)).size === 1;
         if (baseClips.length > 1 && singleTrack && !clipsAreOneRun(baseClips)) {
             const { perClip, shiftAt } = packSegmentsPerClip(validSegs, baseClips);
-            const newIds = new Set();
+            // Move the clips that were already there FIRST, by id. The store
+            // gives added clips new ids, so "skip the clips just added" cannot
+            // be done afterwards: they were moved a second time and overlapped.
+            const baseIds = new Set(baseClips.map(c => String(c.id)));
+            for (const ft of (useTimelineStore.getState().tracks || []).filter(t => t.type === 'video')) {
+                (ft.clips || [])
+                    .filter(c => !baseIds.has(String(c.id)) && c.start >= rangeStart - 0.01)
+                    .sort((a, b) => a.start - b.start)
+                    .forEach(c => {
+                        const shift = shiftAt(c.start);
+                        if (shift > 0.01) timelineStore.updateClip(ft.id, c.id, { start: c.start - shift }, { skipHistory: true });
+                    });
+            }
             perClip.forEach(({ clip: srcClip, pieces }, clipIdx) => {
                 const trackId   = srcClip._trackId || videoTrack.id;
                 const clipSpeed = Number(srcClip.speed) > 0 ? Number(srcClip.speed) : 1;
@@ -7535,21 +7547,10 @@ export class MediaExecutionEngine {
                         keyframes:    srcClip.keyframes ? { ...srcClip.keyframes, scale: [] } : srcClip.keyframes,
                     };
                     delete newClip._trackId;
-                    newIds.add(newClip.id);
                     timelineStore.addClip(trackId, newClip, { skipHistory: true });
                     inserted++;
                 });
             });
-            const freshTracks = (useTimelineStore.getState().tracks || []).filter(t => t.type === 'video');
-            for (const ft of freshTracks) {
-                (ft.clips || [])
-                    .filter(c => !newIds.has(c.id) && c.start >= rangeStart - 0.01)
-                    .sort((a, b) => a.start - b.start)
-                    .forEach(c => {
-                        const shift = shiftAt(c.start);
-                        if (shift > 0.01) timelineStore.updateClip(ft.id, c.id, { start: c.start - shift }, { skipHistory: true });
-                    });
-            }
             const keptTotal = perClip.reduce((sum, p) => sum + p.kept, 0);
             console.log(`[MediaExecutionEngine] ✅ Applied ${validSegs.length} segments to ${baseClips.length} separate pieces of one recording, in place (${keptTotal.toFixed(2)}s kept)`);
             if (droppedZoomKfCount > 0) {
