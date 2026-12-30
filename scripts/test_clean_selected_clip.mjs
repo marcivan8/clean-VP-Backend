@@ -75,5 +75,51 @@ check('compiler passes the recording to repeated-take detection', /function comp
 const engine = fs.readFileSync(new URL('../client/src/agent/MediaExecutionEngine.js', import.meta.url), 'utf8');
 check('executor skips the every-recording pass when one is named', engine.includes("command.args?.optional === true && !command.args?.asset_id"));
 
+// 5. One recording in several pieces with other clips between them
+// (production log: "expanded baseClips from 1 to 3 clips", then the step was
+// rolled back for overlapping clips and the user saw "An edit step could not
+// be completed").
+const { packSegments, clipsAreOneRun, packSegmentsPerClip } = await import('../client/src/agent/segmentPacking.js');
+const { findIntroducedTimelineIntegrityIssues, snapshotTimelineIntegrityState } = await import('../client/src/agent/timelineIntegrityDelta.js');
+const A1 = { id: 'A1', assetId: 'A', start: 0, duration: 20, offset: 0, sourceUrl: 'a' };
+const B  = { id: 'B',  assetId: 'B', start: 20, duration: 10, offset: 0, sourceUrl: 'b' };
+const A2 = { id: 'A2', assetId: 'A', start: 30, duration: 20, offset: 40, sourceUrl: 'a' };
+const A3 = { id: 'A3', assetId: 'A', start: 50, duration: 10, offset: 20, sourceUrl: 'a' }; // moved earlier source later
+const kept = [{ start: 0, duration: 10 }, { start: 15, duration: 15 }, { start: 40, duration: 15 }];
+const beforeState = { assets: [{ id: 'A' }, { id: 'B' }], tracks: [{ id: 'v1', type: 'video', clips: [A1, B, A2, A3] }] };
+check('pieces with a clip between them are not one run', !clipsAreOneRun([A1, A2, A3]));
+check('back-to-back pieces in source order are one run', clipsAreOneRun([{ start: 0, duration: 5, offset: 0 }, { start: 5, duration: 5, offset: 10 }]));
+
+const layout = (pieceSets, others, shiftAt) => [
+    ...pieceSets.flatMap(({ pieces }, i) => pieces.map((p, j) => ({ id: `n${i}_${j}`, assetId: 'A', sourceUrl: 'a', start: p.outStart, duration: p.duration, offset: p.start }))),
+    ...others.map(c => ({ ...c, start: c.start - shiftAt(c.start) })),
+];
+// The old single run puts A's kept parts on top of B:
+const run = packSegments(kept, [A1, A2, A3], 0);
+const oldAfter = { ...beforeState, tracks: [{ id: 'v1', type: 'video', clips: [
+    ...run.pieces.map((p, j) => ({ id: `o${j}`, assetId: 'A', sourceUrl: 'a', start: p.outStart, duration: p.duration, offset: p.start })),
+    { ...B },
+] }] };
+check('the old single run overlaps the clip in between', findIntroducedTimelineIntegrityIssues(snapshotTimelineIntegrityState(beforeState), snapshotTimelineIntegrityState(oldAfter)).some(i => i.type === 'timeline_overlap'));
+
+const { perClip, shiftAt } = packSegmentsPerClip(kept, [A1, A2, A3]);
+const newAfter = { ...beforeState, tracks: [{ id: 'v1', type: 'video', clips: layout(perClip, [B], shiftAt) }] };
+const issues = findIntroducedTimelineIntegrityIssues(snapshotTimelineIntegrityState(beforeState), snapshotTimelineIntegrityState(newAfter));
+check('re-cutting each piece in place leaves no overlap or gap', issues.length === 0);
+const sorted = [...newAfter.tracks[0].clips].sort((a, b) => a.start - b.start);
+check('...the clip in between keeps its place in the order', sorted.findIndex(c => c.id === 'B') === perClip[0].pieces.length);
+check('...each piece keeps only its own kept source', Math.abs(perClip[0].kept - 15) < 1e-6 && Math.abs(perClip[1].kept - 15) < 1e-6 && Math.abs(perClip[2].kept - 10) < 1e-6);
+check('...and later clips move left by what earlier pieces lost', Math.abs(newAfter.tracks[0].clips.find(c => c.id === 'B').start - 15) < 1e-6);
+
+const engineSrc = fs.readFileSync(new URL('../client/src/agent/MediaExecutionEngine.js', import.meta.url), 'utf8');
+check('the clean-up uses the in-place path for separated pieces on one track', /baseClips\.length > 1 && singleTrack && !clipsAreOneRun\(baseClips\)/.test(engineSrc));
+
+// 6. The user is told why the step was undone
+const { safeFailureMessage } = await import('../client/src/agent/EditJobManager.js');
+const rolled = 'This edit step was rolled back because it introduced a timeline integrity issue. Video clips overlap by 3.20s without a transition.';
+check('an integrity rollback is explained, not "could not be completed"', /on top of each other/.test(safeFailureMessage(rolled)) && !/could not be completed/.test(safeFailureMessage(rolled)));
+check('...in French too', /superposé/.test(safeFailureMessage(rolled, 'fr')));
+check('...and a blank gap is named as such', /blank gap/.test(safeFailureMessage('rolled back because it introduced a timeline integrity issue. A 2.00s blank gap was introduced')));
+
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

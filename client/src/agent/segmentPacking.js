@@ -61,4 +61,47 @@ export function packSegments(segments, baseClips, startAt = 0) {
     return { pieces, end: acc };
 }
 
-export default { sourceCoverage, packSegments };
+/**
+ * True when the clips sit back to back on the timeline AND show the source in
+ * order. Only then can every kept piece be packed in one run from the first
+ * clip; otherwise (other clips cut in between, or pieces reordered) the run
+ * lands on top of the clips in between.
+ */
+export function clipsAreOneRun(baseClips, tolerance = 0.05) {
+    const sorted = (Array.isArray(baseClips) ? baseClips : []).slice().sort((a, b) => a.start - b.start);
+    for (let i = 1; i < sorted.length; i++) {
+        const prev = sorted[i - 1];
+        const cur = sorted[i];
+        const prevEnd = (Number(prev.start) || 0) + (Number(prev.duration) || 0);
+        if (Math.abs((Number(cur.start) || 0) - prevEnd) > tolerance) return false;
+        if ((Number(cur.offset) || 0) < (Number(prev.offset) || 0) - tolerance) return false;
+    }
+    return true;
+}
+
+/**
+ * Re-cut each clip where it stands. Each clip keeps the parts of its own
+ * source that survive, packed from its own (shifted) start; everything after
+ * a clip moves left by what that clip lost.
+ *
+ * @returns {{ perClip: Array<{clip, pieces, startAt, kept, removed}>, shiftAt: (t:number)=>number }}
+ *   shiftAt(t) = how far left a clip that started at timeline t must move.
+ */
+export function packSegmentsPerClip(segments, baseClips) {
+    const sorted = (Array.isArray(baseClips) ? baseClips : []).slice().sort((a, b) => a.start - b.start);
+    const removedBefore = []; // [{ end, removed }]
+    let shift = 0;
+    const perClip = sorted.map(clip => {
+        const startAt = (Number(clip.start) || 0) - shift;
+        const { pieces, end } = packSegments(segments, [clip], startAt);
+        const kept = end - startAt;
+        const removed = Math.max(0, (Number(clip.duration) || 0) - kept);
+        shift += removed;
+        removedBefore.push({ end: (Number(clip.start) || 0) + (Number(clip.duration) || 0), removed });
+        return { clip, pieces, startAt, kept, removed };
+    });
+    const shiftAt = (t) => removedBefore.reduce((sum, r) => (r.end <= t + 0.01 ? sum + r.removed : sum), 0);
+    return { perClip, shiftAt };
+}
+
+export default { sourceCoverage, packSegments, clipsAreOneRun, packSegmentsPerClip };

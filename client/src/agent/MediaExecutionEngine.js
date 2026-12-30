@@ -83,7 +83,7 @@ import { reviewAutoFinishVisuals, reviewDesignedScene } from './autoFinishVisual
 import { auditAutoSceneComposition, shouldRejectRenderedSceneReview } from './sceneCompositionQuality.js';
 import { buildStyleReferencePlan } from '../motion/StyleReferenceAdapter.js';
 import { getReferenceStyleProfile } from './referenceStyleService.js';
-import { packSegments } from './segmentPacking.js';
+import { packSegments, clipsAreOneRun, packSegmentsPerClip } from './segmentPacking.js';
 import { splitClipAtSpeakerSegments } from './virtualMulticamTimeline.js';
 import { quotaReason } from '../lib/quotaReason.js';
 import { validateFillerCutProposal } from './fillerCutGuard.js';
@@ -7504,6 +7504,60 @@ export class MediaExecutionEngine {
 
         let droppedZoomKfCount = 0; // clips whose stale zoom-rhythm keyframes had to be cleared (see below)
         let inserted = 0;
+
+        // One recording cut into several pieces with OTHER clips between them
+        // (or pieces reordered): packing every kept part in one run from the
+        // first piece put them on top of the clips in between, the integrity
+        // check then rolled the step back ("An edit step could not be
+        // completed"). Re-cut each piece where it stands instead, and move
+        // later clips left by what each piece lost. Single track only: split
+        // speakers keep the shared map above so the tracks stay in sync (R18).
+        const singleTrack = new Set(baseClips.map(c => c._trackId || videoTrack.id)).size === 1;
+        if (baseClips.length > 1 && singleTrack && !clipsAreOneRun(baseClips)) {
+            const { perClip, shiftAt } = packSegmentsPerClip(validSegs, baseClips);
+            const newIds = new Set();
+            perClip.forEach(({ clip: srcClip, pieces }, clipIdx) => {
+                const trackId   = srcClip._trackId || videoTrack.id;
+                const clipSpeed = Number(srcClip.speed) > 0 ? Number(srcClip.speed) : 1;
+                const persistentUrl = srcClip.sourceUrl || srcClip.url || '';
+                if (srcClip.keyframes?.scale?.length) droppedZoomKfCount++;
+                pieces.forEach((seg, segIdx) => {
+                    const newClip = {
+                        ...srcClip,
+                        id:           `clip_${prefix}_${ts}_${clipIdx}_${segIdx}`,
+                        start:        seg.outStart,
+                        duration:     seg.duration / clipSpeed,
+                        offset:       seg.start,
+                        name:         `Segment ${inserted + 1}`,
+                        originalName: srcClip.originalName || srcClip.name,
+                        url:          persistentUrl,
+                        sourceUrl:    srcClip.sourceUrl || persistentUrl,
+                        keyframes:    srcClip.keyframes ? { ...srcClip.keyframes, scale: [] } : srcClip.keyframes,
+                    };
+                    delete newClip._trackId;
+                    newIds.add(newClip.id);
+                    timelineStore.addClip(trackId, newClip, { skipHistory: true });
+                    inserted++;
+                });
+            });
+            const freshTracks = (useTimelineStore.getState().tracks || []).filter(t => t.type === 'video');
+            for (const ft of freshTracks) {
+                (ft.clips || [])
+                    .filter(c => !newIds.has(c.id) && c.start >= rangeStart - 0.01)
+                    .sort((a, b) => a.start - b.start)
+                    .forEach(c => {
+                        const shift = shiftAt(c.start);
+                        if (shift > 0.01) timelineStore.updateClip(ft.id, c.id, { start: c.start - shift }, { skipHistory: true });
+                    });
+            }
+            const keptTotal = perClip.reduce((sum, p) => sum + p.kept, 0);
+            console.log(`[MediaExecutionEngine] ✅ Applied ${validSegs.length} segments to ${baseClips.length} separate pieces of one recording, in place (${keptTotal.toFixed(2)}s kept)`);
+            if (droppedZoomKfCount > 0) {
+                console.warn(`[MediaExecutionEngine] ⚠️ Cleared stale zoom-rhythm keyframes on ${droppedZoomKfCount} re-segmented clip(s) (R16).`);
+            }
+            useTimelineStore.getState().seek(rangeStart);
+            return { applied: inserted > 0, inserted, inPlace: true, keptDuration: keptTotal, originalDuration: totalOriginalDuration, reason: inserted > 0 ? null : 'no kept segment overlapped the current clips' };
+        }
 
         // Rebuild each base clip by intersecting it with the kept segments.
         // A clip only yields pieces for the parts of ITS OWN source range that

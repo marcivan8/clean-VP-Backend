@@ -40,7 +40,7 @@ const logStep = (message, language = uiLanguage()) => {
     });
 };
 
-function safeFailureMessage(error, language = 'en', partial = false) {
+export function safeFailureMessage(error, language = 'en', partial = false) {
     const detail = String(error?.message || error || '').toLowerCase();
     const french = language === 'fr';
     const retry = french ? ' Réessayez.' : ' Try again.';
@@ -50,7 +50,15 @@ function safeFailureMessage(error, language = 'en', partial = false) {
             ? (french ? 'Le service de traitement est temporairement indisponible.' : 'The processing service is temporarily unavailable.')
             : /network|fetch|offline|connection|réseau|connexion/.test(detail)
                 ? (french ? 'La connexion a été interrompue pendant le montage.' : 'The connection was interrupted while editing.')
-                : (french ? 'Une étape du montage n’a pas pu aboutir.' : 'An edit step could not be completed.');
+                // A step the integrity check undid: say so, plainly, instead of
+                // the generic sentence that hid why nothing changed.
+                : /timeline integrity issue/.test(detail)
+                    ? (/overlap/.test(detail)
+                        ? (french ? 'J’ai annulé cette étape : elle aurait superposé des clips sur la vidéo principale.' : 'I undid this step: it would have left clips on top of each other on the main video.')
+                        : /gap/.test(detail)
+                            ? (french ? 'J’ai annulé cette étape : elle aurait laissé un trou noir dans la vidéo principale.' : 'I undid this step: it would have left a blank gap in the main video.')
+                            : (french ? 'J’ai annulé cette étape : elle aurait laissé la timeline dans un état incohérent.' : 'I undid this step: it would have left the timeline in a broken state.'))
+                    : (french ? 'Une étape du montage n’a pas pu aboutir.' : 'An edit step could not be completed.');
     if (partial) return (french
         ? `Les étapes terminées sont conservées. ${cause} Vous pouvez annuler le montage ou reprendre.`
         : `Finished steps have been kept. ${cause} You can undo the edit or resume.`) + retry;
