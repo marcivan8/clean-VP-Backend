@@ -467,6 +467,8 @@ function compileRemoveRepeatedTakes(step, ctx) {
             },
             // Part of a larger clean-up: "no re-takes found" is not a failure.
             optional: !!step.optional,
+            // A clean-up of one selected clip names its recording.
+            ...(step.asset_id ? { asset_id: step.asset_id } : {}),
         }, {
             source_step_id: step.step_id,
             symbolic_refs: ['$uploaded_file'],

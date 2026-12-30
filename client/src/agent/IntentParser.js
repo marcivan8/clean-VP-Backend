@@ -260,6 +260,12 @@ const NLP_MAP = {
         // Generic clip cleaning (most common user phrasing)
         'clean this clip', 'clean the clip', 'clean this video', 'clean the video',
         'clean it up', 'clean it', 'clean up this clip', 'clean up the clip',
+        // The selected clip: these used to reach the AI, which answered with an
+        // empty "I need a few more details" and no question.
+        'clean the selected clip', 'clean up the selected clip', 'clean selected clip',
+        'clean the current clip', 'clean up the current clip', 'clean this selected clip',
+        'clean the selected video', 'clean up the selected video',
+        'nettoie le clip selectionne', 'nettoie le clip sélectionné', 'nettoie ce clip',
         'make it clean', 'clean up my clip', 'clean up the video',
         // Bare "clean up" used to sit in `improve` below (creative_enhance →
         // a "TikTok or YouTube?" question) instead of cleaning anything.

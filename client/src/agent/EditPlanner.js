@@ -92,6 +92,37 @@ import { contractFor, deriveResources } from './CapabilityGraph.js';
 import { COMMANDS } from './CommandRegistry.js';
 import { groupSpeakerRangesByAsset, mapSourceRangesToTimeline, mergeTimelineRanges } from './interviewTimelineRanges.js';
 
+export function unclearRequestMessage(prompt = '') {
+    return responseLanguageForMessage(prompt) === 'fr'
+        ? 'Je ne suis pas sûr de la modification que vous voulez. Choisissez-en une, ou reformulez.'
+        : 'I am not sure which edit you mean. Pick one, or say it another way.';
+}
+
+export function unclearRequestQuestion(prompt = '') {
+    const fr = responseLanguageForMessage(prompt) === 'fr';
+    return {
+        parameter: 'answer',
+        question: fr ? 'Choisissez une action :' : 'Choose an action:',
+        type: 'option',
+        options: fr ? [
+            { label: 'Tout nettoyer (silences, hésitations, reprises, voix)', value: 'nettoie tout' },
+            { label: 'Supprimer les silences', value: 'supprimer les silences' },
+            { label: 'Ajouter des sous-titres', value: 'ajouter des sous-titres' },
+            { label: 'Dynamiser le montage', value: 'rendre le montage plus dynamique' },
+        ] : [
+            { label: 'Clean it up (silences, fillers, retakes, voice)', value: 'clean up the video' },
+            { label: 'Remove silences', value: 'remove silences' },
+            { label: 'Add captions', value: 'add captions' },
+            { label: 'Make it more dynamic', value: 'make it more dynamic' },
+        ],
+    };
+}
+
+/** "the selected clip", "this selected clip", "the current clip", "le clip sélectionné". */
+export function asksForSelectedClip(prompt = '') {
+    return /\b(?:selected|current|highlighted)\s+(?:clip|video|shot)\b|\bclip\s+s[ée]lectionn[ée](?![\p{L}])/iu.test(String(prompt || ''));
+}
+
 export class EditPlanner {
 
     static async generatePlan(intent, signal = null) {
@@ -115,6 +146,20 @@ export class EditPlanner {
         if (intent.confidence !== 'HIGH') {
             console.log(`[EditPlanner] Intent confidence is ${intent.confidence}. Requesting clarification.`);
             const questions = ClarificationGenerator.generate(intent);
+            if (questions.length === 0) {
+                // A guess with nothing missing used to show "I need a few more
+                // details to proceed." with no question at all, only Cancel.
+                // Ask something the user can answer with one tap.
+                return {
+                    status: 'clarification_needed',
+                    missingParameters: [],
+                    message: unclearRequestMessage(intent.originalPrompt),
+                    questions: [unclearRequestQuestion(intent.originalPrompt)],
+                    // No operation: the tapped answer is parsed again, rather
+                    // than running the low-confidence guess with it attached.
+                    originalIntent: { ...intent, intent: null, operation: null }
+                };
+            }
             return {
                 status: 'clarification_needed',
                 missingParameters: intent.missingParameters,
@@ -1527,7 +1572,17 @@ export class EditPlanner {
         // which requires ContentAnalyzer (a 30-60 s GPT-4 call) and can timeout on
         // long videos. Direct ops are faster, more reliable, and produce correct results.
         if (editMode === 'CLEAN_EDIT') {
-            const state = useTimelineStore.getState();
+            // "clean the selected clip": clean only that clip's recording, not
+            // every file on the timeline. With nothing selected it stays the
+            // whole timeline, as "clean this clip" always did.
+            const fullState = useTimelineStore.getState();
+            const scopedState = (constraints?.target === 'clip' || asksForSelectedClip(constraints?.originalPrompt))
+                ? this.audioTargetState(fullState, { target: 'clip' })
+                : null;
+            const state = scopedState?._audioScopeClipId ? scopedState : fullState;
+            const scopedAssetId = state._audioScopeClipId
+                ? (state.tracks.flatMap(t => t.clips || [])[0]?.assetId || null)
+                : null;
             const steps = [];
 
             // Silence removal is always included for CLEAN_EDIT.
@@ -1578,6 +1633,7 @@ export class EditPlanner {
                     lookback_window: 60,
                     similarity_threshold: 0.72,
                     optional: true,
+                    ...(scopedAssetId ? { asset_id: scopedAssetId } : {}),
                     reason: 'Remove repeated takes and false starts, keeping the best take',
                 });
             }
@@ -1587,7 +1643,11 @@ export class EditPlanner {
             // file must not fail the cuts already made.
             const wantsEnhance = actions.length === 0 || actions.some(a => a === 'enhance_audio');
             if (wantsEnhance) {
-                steps.push({ step_id: 'step_x', action: 'enhance_audio', optional: true, reason: 'Enhance the voice: less noise, even level, standard loudness' });
+                const enhanceSteps = state._audioScopeClipId
+                    ? this._buildPerAssetSteps(state, 'enhance_audio', { optional: true, reason: 'Enhance the voice: less noise, even level, standard loudness' })
+                    : [];
+                if (enhanceSteps.length) enhanceSteps.forEach(st => steps.push(st));
+                else steps.push({ step_id: 'step_x', action: 'enhance_audio', optional: true, reason: 'Enhance the voice: less noise, even level, standard loudness' });
             }
 
             steps.forEach((st, n) => { st.step_id = `step_${n + 1}`; });

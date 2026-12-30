@@ -6382,7 +6382,7 @@ export class MediaExecutionEngine {
         // interview, not just the most represented asset. Source timestamps
         // restart at zero for each file, so each detector request and cut is
         // deliberately scoped to one asset at a time.
-        if (endpoint === '/api/ai/detect-repeated-takes' && command.args?.optional === true) {
+        if (endpoint === '/api/ai/detect-repeated-takes' && command.args?.optional === true && !command.args?.asset_id) {
             const sources = listMainTrackSources(store.tracks, store.assets);
             if (sources.length > 1) {
                 const { authFetch } = await import('../utils/authFetch.js');
