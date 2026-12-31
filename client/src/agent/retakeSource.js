@@ -137,3 +137,91 @@ export function makeRetakeT(i18n) {
         return String(opts.defaultValue || key).replace(/{{(\w+)}}/g, (_, x) => (opts[x] ?? ''));
     };
 }
+
+/**
+ * Audio level of one asset for the retake tie-break, from the peaks the
+ * WaveformEngine already extracted (50 per second, source time). Sent at
+ * 10 per second (max of each window, 3 decimals) to keep the request small:
+ * ~29 k numbers for a 48-minute recording. Null when no peaks are cached yet,
+ * in which case the server breaks ties on pauses and fillers alone.
+ */
+export function retakeLoudness(store, assetId, { rate = 10 } = {}) {
+    const data = assetId ? store?.waveformsByAsset?.[assetId] : null;
+    const peaks = Array.isArray(data?.peaks) ? data.peaks : null;
+    const duration = Number(data?.duration);
+    if (!peaks?.length || !(duration > 0)) return null;
+    const srcRate = peaks.length / duration;
+    const step = srcRate / rate;
+    if (!(step >= 1)) return null;
+    const values = [];
+    for (let i = 0; i * step < peaks.length; i++) {
+        let m = 0;
+        for (let j = Math.floor(i * step); j < Math.min(peaks.length, Math.floor((i + 1) * step)); j++) {
+            const v = Math.abs(Number(peaks[j]) || 0);
+            if (v > m) m = v;
+        }
+        values.push(Math.round(m * 1000) / 1000);
+    }
+    return { rate, values };
+}
+
+const EDGE_PAD = 0.04; // same as services/retakeDetector.js
+
+/**
+ * Kept segments when only some retake groups were approved: the inverse of
+ * the ticked groups' cuts over [0, duration], with the server's edge pad, so
+ * an all-ticked approval reproduces the server's own activeSegments.
+ */
+export function activeSegmentsForGroups(groups, selectedIds, duration) {
+    const pick = new Set(selectedIds || []);
+    const cuts = (groups || []).filter(g => pick.has(g.id)).flatMap(g => g.removed || [])
+        .map(c => ({ start: Number(c.start), end: Number(c.end) }))
+        .filter(c => Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start)
+        .sort((a, b) => a.start - b.start);
+    const merged = [];
+    for (const c of cuts) {
+        const last = merged[merged.length - 1];
+        if (last && c.start <= last.end + 0.01) last.end = Math.max(last.end, c.end);
+        else merged.push({ ...c });
+    }
+    const total = Number(duration) > 0 ? Number(duration) : (merged.at(-1)?.end || 0);
+    const segs = [];
+    let cursor = 0;
+    for (const c of merged) {
+        if (c.start > cursor + 0.01) {
+            const s = Math.max(0, cursor === 0 ? 0 : cursor - EDGE_PAD);
+            const e = Math.min(total, c.start + EDGE_PAD);
+            segs.push({ start: s, end: e, duration: e - s });
+        }
+        cursor = Math.max(cursor, c.end);
+    }
+    if (cursor < total - 0.01) {
+        const s = Math.max(0, cursor - EDGE_PAD);
+        segs.push({ start: s, end: total, duration: total - s });
+    }
+    return { activeSegments: segs, removedRanges: merged };
+}
+
+/**
+ * One checkbox per retake group for the review card (planSteps shape used by
+ * the chat approval card). `source` labels the recording on a timeline built
+ * from several files. Step ids are `${key}:${group.id}`.
+ */
+export function retakeReviewSteps(groups, t, { key = 'a', source = null } = {}) {
+    const lines = retakeReviewLines(groups, t);
+    return (groups || []).map((g, i) => ({
+        id: `${key}:${g.id}`,
+        label: lines[i],
+        ...(source || g.deliveryPick ? {
+            detail: [source, g.deliveryPick ? t('retakes.deliveryPick', { defaultValue: 'picked on delivery' }) : null].filter(Boolean).join(' · '),
+        } : {}),
+    }));
+}
+
+/** User-facing note when part of the video was only checked for exact repeats. */
+export function retakeDegradedNote(degraded, t) {
+    if (!degraded?.fellBack) return '';
+    return degraded.fellBack >= degraded.pieces
+        ? t('retakes.degradedAll', { defaultValue: 'The AI did not answer, so only word-for-word repeats were checked.' })
+        : t('retakes.degradedSome', { count: degraded.fellBack, total: degraded.pieces, defaultValue: 'The AI did not answer for {{count}} of {{total}} parts of the video; those were only checked for word-for-word repeats.' });
+}

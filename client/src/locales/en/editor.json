@@ -779,7 +779,14 @@
     "labelGuess": "Guessed. Tap to correct",
     "labelConfirmed": "Set by you",
     "labelAuto": "Automatic",
-    "labels": {"talking": "Talking clip", "broll": "B-roll", "photo": "Photo", "voiceover": "Voiceover", "music": "Music", "graphic": "Logo or graphic"},
+    "labels": {
+      "talking": "Talking clip",
+      "broll": "B-roll",
+      "photo": "Photo",
+      "voiceover": "Voiceover",
+      "music": "Music",
+      "graphic": "Logo or graphic"
+    },
     "creatingLightweightPreview": "Creating a lightweight preview so editing stays fast",
     "largeFileEta": "Large file ({{size}}, {{duration}}) — this can take up to {{minutes}} min. Still working, not stuck.",
     "deleteThisAsset": "Delete this asset?",
@@ -1135,7 +1142,12 @@
     "kept": "Retakes kept as they are.",
     "applied_one": "Removed {{count}} retake.",
     "applied_other": "Removed {{count}} retakes.",
-    "none": "No retakes found."
+    "none": "No retakes found.",
+    "deliveryPick": "picked on delivery",
+    "degradedAll": "The AI did not answer, so only word-for-word repeats were checked.",
+    "degradedSome": "The AI did not answer for {{count}} of {{total}} parts of the video; those were only checked for word-for-word repeats.",
+    "reviewIntro": "Untick a line to keep it as recorded.",
+    "applySelected": "Remove ticked retakes"
   },
   "layout": {
     "title": "Layout",

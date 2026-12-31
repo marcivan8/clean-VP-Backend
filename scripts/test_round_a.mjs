@@ -145,7 +145,12 @@ await check('post-edit Brain refreshes coalesce Auto operation bursts', () => {
     assert.match(panel, /analysisDebounceTimerRef\.current\s*=\s*null;\s*\n\s*const out = await analyzeProject\('asset_added'\)/);
 });
 await check('Auto mode takes the AI retake picks instead of waiting on a dialog', () => {
-    assert.match(read('client/src/agent/MediaExecutionEngine.js'), /isAutopilotRunning\(\) \? true : await this\._reviewRetakes/);
+    // Both retake paths (one file, several files) only open the review when
+    // Auto is NOT running; Auto keeps every group the AI proposed.
+    const engineSrc = read('client/src/agent/MediaExecutionEngine.js');
+    const guarded = engineSrc.match(/if \(!isAutopilotRunning\(\)\) \{[\s\S]{0,400}?this\._reviewRetakes\(/g) || [];
+    assert.equal(guarded.length, 2, 'both retake review calls sit behind the Auto check');
+    assert.equal((engineSrc.match(/this\._reviewRetakes\(/g) || []).length, 2, 'no unguarded retake review');
 });
 
 // ── 4. Sound effects ─────────────────────────────────────────────────────────

@@ -70,7 +70,7 @@ import { brandPromptProfile } from '../motion/BrandKit.js';
 import { pickMotionTargets, layersForPrompt, scriptFor } from './composeMotionTargets.js';
 import { selectAnimateMoments, sfxPlayableUrl, countMoments, CLUSTER_S } from './animateMoments.js';
 import i18next from 'i18next';
-import { resolveRetakeSource, retakeReviewLines, makeRetakeT, findTranscript } from './retakeSource.js';
+import { resolveRetakeSource, makeRetakeT, findTranscript, retakeLoudness, activeSegmentsForGroups, retakeReviewSteps, retakeDegradedNote } from './retakeSource.js';
 import { clipSourceWords, buildRhythmRequest, shotsToKeyframes } from './rhythmShots.js';
 import { findShortCandidates, rangesOutside, shortWindowPool, MIN_WINDOW_SCORE } from './shortPicker.js';
 import { PLATFORM_PROFILES, MAX_SHORT_COUNT, assignPlatforms, platformsFromText } from './PlatformProfiles.js'; // R92 round B
@@ -6386,10 +6386,14 @@ export class MediaExecutionEngine {
             const sources = listMainTrackSources(store.tracks, store.assets);
             if (sources.length > 1) {
                 const { authFetch } = await import('../utils/authFetch.js');
-                const appliedAssets = [];
+                const rt = makeRetakeT(i18next);
                 const failures = [];
-                let takeCount = 0;
+                const found = []; // { source, asset, words, result }
                 let analyzedAssets = 0;
+                let degradedNote = '';
+                // 1. Detect on every recording first, so the user reviews ONE
+                //    card for the whole interview (it used to cut each file
+                //    straight away, without showing the review).
                 for (const source of sources) {
                     if (job.signal.aborted) throw new Error('API call cancelled');
                     const asset = (store.assets || []).find(item => {
@@ -6400,6 +6404,7 @@ export class MediaExecutionEngine {
                     const detected = resolveRetakeSource(store, { assetId: asset.id, filePath: source.path });
                     if (detected.error || !detected.words?.length) { failures.push(source.name); continue; }
                     try {
+                        const loudness = retakeLoudness(store, asset.id);
                         const response = await authFetch(endpoint, {
                             method,
                             body: JSON.stringify({
@@ -6407,6 +6412,7 @@ export class MediaExecutionEngine {
                                 words: detected.words,
                                 totalDuration: Number(asset.sourceDuration || asset.duration) || detected.words.at(-1)?.end || 0,
                                 language: (typeof navigator !== 'undefined' && navigator.language) ? navigator.language.slice(0, 5) : null,
+                                ...(loudness ? { loudness } : {}),
                             }),
                             signal: job.signal,
                         });
@@ -6414,37 +6420,77 @@ export class MediaExecutionEngine {
                         let result = await response.json();
                         if (result?.jobId) result = await pollJobResult(result.jobId, job.signal);
                         analyzedAssets++;
-                        const segments = result?.activeSegments || [];
-                        if (!segments.length || result?.removedCount === 0) continue;
-                        const speechSafety = validateSpeechCutSafety({
-                            activeSegments: segments,
-                            plannedRemovedSegments: result?.removedRanges || [],
-                            words: detected.words,
-                            toleranceSec: 0,
-                        });
-                        if (!speechSafety.valid) {
-                            failures.push(`${source.name} (${speechSafety.reason})`);
-                            continue;
-                        }
-                        const applied = this._applySegmentsToTimeline(segments, 'take', null, asset.id);
-                        if (applied.applied) {
-                            takeCount += Number(result.removedCount) || segments.length;
-                            appliedAssets.push(source.name);
-                        } else failures.push(source.name);
+                        if (result?.degraded && !degradedNote) degradedNote = retakeDegradedNote(result.degraded, rt);
+                        if (!(result?.activeSegments || []).length || result?.removedCount === 0) continue;
+                        found.push({ source, asset, words: detected.words, result });
                     } catch (error) {
+                        if (job.signal.aborted) throw new Error('API call cancelled');
                         failures.push(`${source.name} (${error.message})`);
                     }
                 }
+
+                // 2. One review card, every group labelled with its recording.
+                let selected = null; // null = everything the detector proposed
+                const withGroups = found.filter(f => Array.isArray(f.result.groups) && f.result.groups.length);
+                if (withGroups.length) {
+                    const { isAutopilotRunning } = await import('./StyleAutopilot.js');
+                    if (!isAutopilotRunning()) {
+                        const steps = withGroups.flatMap((f, i) => retakeReviewSteps(f.result.groups, rt, { key: `f${i}`, source: f.source.name }));
+                        const answer = await this._reviewRetakes(steps, job.signal);
+                        if (!answer) {
+                            return { engine: 'api', success: true, endpoint, skipped: true, message: rt('retakes.kept', { defaultValue: 'Retakes kept as they are.' }) };
+                        }
+                        selected = new Set(answer);
+                    }
+                }
+
+                // 3. Cut, recording by recording, only what was ticked.
+                const appliedAssets = [];
+                let takeCount = 0;
+                for (const f of found) {
+                    const fi = withGroups.indexOf(f);
+                    let segments = f.result.activeSegments;
+                    let removed = f.result.removedRanges || [];
+                    let count = Number(f.result.removedCount) || 0;
+                    if (selected && fi >= 0) {
+                        const ids = f.result.groups.filter(g => selected.has(`f${fi}:${g.id}`)).map(g => g.id);
+                        if (!ids.length) continue;
+                        if (ids.length < f.result.groups.length) {
+                            const rebuilt = activeSegmentsForGroups(f.result.groups, ids, f.result.duration || Number(f.asset.sourceDuration || f.asset.duration));
+                            segments = rebuilt.activeSegments;
+                            removed = rebuilt.removedRanges;
+                            count = removed.length;
+                        }
+                    }
+                    const speechSafety = validateSpeechCutSafety({
+                        activeSegments: segments,
+                        plannedRemovedSegments: removed,
+                        words: f.words,
+                        toleranceSec: 0,
+                    });
+                    if (!speechSafety.valid) {
+                        failures.push(`${f.source.name} (${speechSafety.reason})`);
+                        continue;
+                    }
+                    const applied = this._applySegmentsToTimeline(segments, 'take', null, f.asset.id);
+                    if (applied.applied) {
+                        takeCount += count || segments.length;
+                        appliedAssets.push(f.source.name);
+                    } else failures.push(f.source.name);
+                }
+                const note = degradedNote ? ` ${degradedNote}` : '';
                 return {
                     engine: 'api', success: appliedAssets.length > 0 || (analyzedAssets > 0 && failures.length === 0), endpoint,
                     skipped: appliedAssets.length === 0,
-                    message: appliedAssets.length
+                    message: (appliedAssets.length
                         ? `Removed repeated takes from ${appliedAssets.length} of ${sources.length} recording parts (${takeCount} cut(s)).${failures.length ? ` Could not analyze: ${failures.join(', ')}.` : ''}`
                         : analyzedAssets > 0
                             ? failures.length
                                 ? `Repeated-take cleanup was stopped for safety: ${failures.join('; ')}.`
-                                : 'No repeated takes found in the interview recording parts.'
-                            : `Repeated-take cleanup could not analyze ${failures.join(', ')}.`,
+                                : found.length
+                                    ? rt('retakes.kept', { defaultValue: 'Retakes kept as they are.' })
+                                    : 'No repeated takes found in the interview recording parts.'
+                            : `Repeated-take cleanup could not analyze ${failures.join(', ')}.`) + note,
                 };
             }
         }
@@ -6460,6 +6506,8 @@ export class MediaExecutionEngine {
                 const asset = store.assets?.find(a => a.id === source.assetId);
                 resolvedPayload.totalDuration = Number(asset?.sourceDuration || asset?.duration) || source.words[source.words.length - 1].end;
                 resolvedPayload.language = (typeof navigator !== 'undefined' && navigator.language) ? navigator.language.slice(0, 5) : null;
+                const loudness = retakeLoudness(store, retakeAssetId);
+                if (loudness) resolvedPayload.loudness = loudness;
                 // Remove filename field — endpoint doesn't use it
                 delete resolvedPayload.filename;
                 console.log(`[MediaExecutionEngine] Injected ${resolvedPayload.words.length} source-time words (asset ${retakeAssetId}) for detect-repeated-takes`);
@@ -6706,46 +6754,63 @@ export class MediaExecutionEngine {
 
             // ── 6. Repeated-takes detection ───────────────────────────────
             if (command.action === 'detectRepeatedTakes') {
-                const takeSegs = result?.activeSegments || [];
+                const rt = makeRetakeT(i18next);
+                const degradedNote = retakeDegradedNote(result?.degraded, rt);
+                let takeSegs = result?.activeSegments || [];
+                let plannedRemoved = result?.removedRanges || [];
+                let takeCount = Number(result?.removedCount) || 0;
                 // removedCount === 0 means the backend scanned and found nothing
                 // to cut. Report that honestly instead of letting the generic
                 // API-success path claim the edit was applied — a command that
                 // says "done" over a visually identical timeline is the exact
                 // failure mode this whole path was rewired to eliminate.
                 if (takeSegs.length === 0 || result?.removedCount === 0) {
+                    const none = `No repeated takes found, nothing to remove there.${degradedNote ? ` ${degradedNote}` : ''}`;
                     if (command.args?.optional) {
-                        return { engine: 'api', success: true, endpoint, skipped: true, message: 'No repeated takes found, nothing to remove there.' };
+                        return { engine: 'api', success: true, endpoint, skipped: true, message: none };
                     }
                     return {
                         engine: 'api',
                         success: false,
                         endpoint,
-                        error: 'No repeated takes found — nothing was changed. The transcript had no segments similar enough to be a re-take.',
+                        error: `No repeated takes found — nothing was changed.${degradedNote ? ` ${degradedNote}` : ' The transcript had no lines said more than once.'}`,
                     };
+                }
+                // Show what was found before cutting; each group can be unticked.
+                if (Array.isArray(result?.groups) && result.groups.length > 0) {
+                    // R92: Auto mode runs hands-free, so it takes the AI's retake picks.
+                    const { isAutopilotRunning } = await import('./StyleAutopilot.js');
+                    if (!isAutopilotRunning()) {
+                        const answer = await this._reviewRetakes(retakeReviewSteps(result.groups, rt, { key: 'a' }), job.signal);
+                        if (!answer) {
+                            return { engine: 'api', success: true, endpoint, skipped: true, message: rt('retakes.kept', { defaultValue: 'Retakes kept as they are.' }) };
+                        }
+                        const ids = answer.map(id => String(id).replace(/^a:/, ''));
+                        if (ids.length < result.groups.length) {
+                            const duration = result.duration || Number(resolvedPayload?.totalDuration) || 0;
+                            const rebuilt = activeSegmentsForGroups(result.groups, ids, duration);
+                            takeSegs = rebuilt.activeSegments;
+                            plannedRemoved = rebuilt.removedRanges;
+                            takeCount = plannedRemoved.length;
+                        }
+                    }
                 }
                 const retakeSpeechSafety = validateSpeechCutSafety({
                     activeSegments: takeSegs,
-                    plannedRemovedSegments: result?.removedRanges || [],
+                    plannedRemovedSegments: plannedRemoved,
                     words: resolvedPayload?.words,
                     toleranceSec: 0,
                 });
                 if (!retakeSpeechSafety.valid) {
                     return { engine: 'api', success: false, endpoint, skipped: true, message: retakeSpeechSafety.reason };
                 }
-                // Show what was found before cutting (approval sheet / dialog).
-                if (Array.isArray(result?.groups) && result.groups.length > 0) {
-                    // R92: Auto mode runs hands-free, so it takes the AI's retake picks.
-                    const { isAutopilotRunning } = await import('./StyleAutopilot.js');
-                    const approved = isAutopilotRunning() ? true : await this._reviewRetakes(result.groups, job.signal);
-                    if (!approved) {
-                        return { engine: 'api', success: true, endpoint, skipped: true, message: makeRetakeT(i18next)('retakes.kept', { defaultValue: 'Retakes kept as they are.' }) };
-                    }
-                }
-                console.log(`[MediaExecutionEngine] ✂️  detectRepeatedTakes: ${takeSegs.length} segments, ${result?.removedCount ?? '?'} take(s) cut`);
+                console.log(`[MediaExecutionEngine] ✂️  detectRepeatedTakes: ${takeSegs.length} segments, ${takeCount} take(s) cut`);
                 const applied = this._applySegmentsToTimeline(takeSegs, 'take', null, retakeAssetId);
                 if (!applied.applied) {
                     return { engine: 'api', success: false, endpoint, skipped: true, message: `Retake removal was not applied: ${applied.reason}` };
                 }
+                const done = rt('retakes.applied', { count: takeCount, defaultValue: `Removed ${takeCount} retake(s).` });
+                return { engine: 'api', success: true, endpoint, result, message: degradedNote ? `${done} ${degradedNote}` : done };
             }
 
             // ── 7. Auto captions ─────────────────────────────────────────
@@ -7170,14 +7235,15 @@ export class MediaExecutionEngine {
      * Priority: targetAssetId > targetClipId > single-clip fallback > filename match
      */
     /**
-     * Retake review: list each group ("3 takes of …: keeping take 3") and wait
-     * for Apply / Cancel on the shared approval channel (desktop
-     * ApprovalDialog, mobile MobileRokaApproval). Cancel, abort or 5 minutes
-     * without an answer → nothing is cut.
+     * Retake review: one checkbox per group ("3 takes of …: keeping take 3"),
+     * all ticked, on the chat approval card (planSteps). Resolves with the
+     * ticked step ids, or null when the user says Not now, the job is
+     * aborted, or 5 minutes pass without an answer (then nothing is cut).
      */
-    _reviewRetakes(groups, signal) {
+    _reviewRetakes(steps, signal) {
         const t = makeRetakeT(i18next);
         const jobId = `retakes-${Date.now()}`;
+        const allIds = steps.map(step => step.id);
         return new Promise((resolve) => {
             let settled = false;
             const done = (value) => {
@@ -7188,16 +7254,20 @@ export class MediaExecutionEngine {
                 signal?.removeEventListener?.('abort', onAbort);
                 resolve(value);
             };
-            const offGrant = EventBus.on(EVENT_TYPES.APPROVAL_GRANTED, (p) => { if (p?.jobId === jobId) done(true); });
-            const offDeny  = EventBus.on(EVENT_TYPES.APPROVAL_DENIED,  (p) => { if (p?.jobId === jobId) done(false); });
+            const offGrant = EventBus.on(EVENT_TYPES.APPROVAL_GRANTED, (p) => {
+                if (p?.jobId !== jobId) return;
+                const picked = Array.isArray(p.selectedStepIds) ? p.selectedStepIds.filter(id => allIds.includes(id)) : allIds;
+                done(picked.length ? picked : null);
+            });
+            const offDeny  = EventBus.on(EVENT_TYPES.APPROVAL_DENIED,  (p) => { if (p?.jobId === jobId) done(null); });
             const onAbort = () => {
                 EventBus.emit(EVENT_TYPES.APPROVAL_DENIED, { jobId, reason: 'cancelled', deniedAt: Date.now() });
-                done(false);
+                done(null);
             };
             signal?.addEventListener?.('abort', onAbort, { once: true });
             const timer = setTimeout(() => {
                 EventBus.emit(EVENT_TYPES.APPROVAL_DENIED, { jobId, reason: 'timeout', deniedAt: Date.now() });
-                done(false);
+                done(null);
             }, 5 * 60 * 1000);
 
             useAIStore.getState().setIsAnalyzing?.(false);
@@ -7206,8 +7276,11 @@ export class MediaExecutionEngine {
                 kind: 'take_review',
                 operation: 'remove_repetition',
                 title: t('retakes.title', { defaultValue: 'Retakes found' }),
-                description: t('retakes.description', { count: groups.length, defaultValue: 'Roka found {{count}} line(s) you said more than once. It will keep the best take of each:' }),
-                actions: retakeReviewLines(groups, t).map(l => `• ${l}`).join('\n'),
+                description: t('retakes.description', { count: steps.length, defaultValue: 'Roka found {{count}} line(s) you said more than once. It will keep the best take of each:' }),
+                intro: t('retakes.reviewIntro', { defaultValue: 'Untick a line to keep it as recorded.' }),
+                applyLabel: t('retakes.applySelected', { defaultValue: 'Remove ticked retakes' }),
+                planSteps: steps.map((step, i) => ({ ...step, number: i + 1 })),
+                actions: steps.map(step => `• ${step.label}`).join('\n'),
                 reasons: [],
             });
         });

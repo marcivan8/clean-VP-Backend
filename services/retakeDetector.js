@@ -22,8 +22,13 @@
  *      attempt starts (so the hesitation between them goes too). Guards: the
  *      kept take is never cut, one cut ≤ 20 s, a group spans ≤ 90 s, total
  *      cuts ≤ 40 % of the video.
+ *   5. When the AI marks several attempts as equally good ("tied"), the
+ *      delivery breaks the tie: fewer long pauses and fillers, steadier
+ *      loudness (from the audio waveform, when the client sends it).
  * With no AI available it falls back to exact repeats only (3+ identical
- * words restarted), never guessing at reworded takes.
+ * words restarted), never guessing at reworded takes. Long videos are read
+ * in pieces; a piece the AI could not answer falls back on its own, the
+ * other pieces keep the AI's groups, and the result says how many fell back.
  *
  * Pure except for the injected `complete(prompt)` call. CommonJS (backend).
  */
@@ -142,7 +147,7 @@ Attempts can be cut off mid-sentence ("Tony Robbins said..."), reworded, shorter
 Find every GROUP of attempts at the same sentence/idea, said close together (normally within 60 seconds).
 For each group, choose the attempt to KEEP:
 - complete (not cut off), fluent, fewest hesitations, clearest;
-- if several are complete and equally good, keep the LAST one (speakers retake until it is right).
+- if several are complete and equally good, keep the LAST one (speakers retake until it is right), and list the other equally good ones in "tied".
 
 Do NOT group: intentional repetition (lists, emphasis, a refrain, a callback later in the video), a question then its answer, or two different sentences that merely start with the same words.
 
@@ -155,7 +160,7 @@ Transcript:
 ${transcript}
 
 Respond ONLY with JSON:
-{"groups":[{"summary":"<what the speaker was trying to say>","attempts":[{"start":<seconds>,"text":"<exact words>"}],"keep":<index of the attempt to keep>,"reason":"<one sentence>"}]}
+{"groups":[{"summary":"<what the speaker was trying to say>","attempts":[{"start":<seconds>,"text":"<exact words>"}],"keep":<index of the attempt to keep>,"tied":[<indices of other complete attempts exactly as good as keep, usually empty>],"reason":"<one sentence>"}]}
 Return {"groups":[]} when there are no retakes.`;
 }
 
@@ -178,13 +183,33 @@ function lcs(a, b) {
  * Locate a quoted attempt in the words near `approxStart`.
  * @returns {{ from, to, score } | null} word indices (inclusive)
  */
-function alignQuote(words, tokens, quote, approxStart, { window = 4, minScore = 0.82 } = {}) {
+function alignQuote(words, tokens, quote, approxStart, { window = 4, minScore = 0.82, lines = null } = {}) {
     const q = String(quote || '').split(/\s+/).map(norm).filter(Boolean);
     if (!q.length) return null;
     const t0 = Number(approxStart);
+    // The AI only sees one timestamp per line, so an attempt that begins late
+    // in a long line has a "start" several seconds before its first word.
+    // Search the whole line that timestamp names (plus a couple of words
+    // either side) first, then the time window around the timestamp.
+    if (Array.isArray(lines) && lines.length && Number.isFinite(t0)) {
+        let line = null;
+        for (const l of lines) {
+            const d = Math.abs(l.start - t0);
+            if (d <= window && (!line || d < Math.abs(line.start - t0))) line = l;
+        }
+        if (line) {
+            const hit = alignQuoteIn(words, tokens, q, t0, { minScore, range: [Math.max(0, line.from - 2), Math.min(words.length - 1, line.to + 2)] });
+            if (hit) return hit;
+        }
+    }
+    return alignQuoteIn(words, tokens, q, t0, { window, minScore, range: null });
+}
+
+function alignQuoteIn(words, tokens, q, t0, { window = 4, minScore = 0.82, range = null } = {}) {
     let best = null;
     for (let k = 0; k < words.length; k++) {
-        if (Number.isFinite(t0) && Math.abs(words[k].start - t0) > window) continue;
+        if (range && (k < range[0] || k > range[1])) continue;
+        if (!range && Number.isFinite(t0) && Math.abs(words[k].start - t0) > window) continue;
         if (tokens[k] !== q[0] && tokens[k + 1] !== q[0] && tokens[k] !== q[1]) continue;
         const lo = Math.max(1, q.length - 3), hi = q.length + 3;
         for (let len = lo; len <= hi && k + len <= words.length; len++) {
@@ -201,21 +226,59 @@ function alignQuote(words, tokens, quote, approxStart, { window = 4, minScore = 
     return { from: best.from, to: best.to, score: best.score };
 }
 
+const FILLER_WORDS = new Set(['euh', 'heu', 'hum', 'hmm', 'um', 'uh', 'uhm', 'erm', 'bah', 'ben']);
+
+/**
+ * How cleanly an attempt was delivered, from its words and (optionally) the
+ * audio loudness. Higher is better. Used ONLY to break a tie the AI reported
+ * between complete, equally good attempts.
+ * @param {{ rate:number, values:number[] }|null} loudness level per 1/rate s, source time
+ */
+function deliveryScore(words, from, to, loudness = null) {
+    const span = words.slice(from, to + 1);
+    let pauses = 0, fillers = 0;
+    for (let i = 0; i < span.length; i++) {
+        if (FILLER_WORDS.has(norm(span[i].word))) fillers++;
+        if (i < span.length - 1 && span[i + 1].start - span[i].end >= 0.6) pauses++;
+    }
+    let level = null, unsteady = null;
+    const rate = Number(loudness?.rate);
+    const values = Array.isArray(loudness?.values) ? loudness.values : null;
+    if (values?.length && rate > 0) {
+        const perWord = [];
+        for (const w of span) {
+            const a = Math.max(0, Math.floor(w.start * rate)), b = Math.min(values.length - 1, Math.ceil(w.end * rate));
+            let sum = 0, n = 0;
+            for (let i = a; i <= b; i++) { const v = Number(values[i]); if (Number.isFinite(v)) { sum += v; n++; } }
+            if (n) perWord.push(sum / n);
+        }
+        if (perWord.length >= 2) {
+            const mean = perWord.reduce((x, y) => x + y, 0) / perWord.length;
+            const sd = Math.sqrt(perWord.reduce((x, y) => x + (y - mean) ** 2, 0) / perWord.length);
+            level = mean;
+            unsteady = mean > 0 ? sd / mean : null;
+        }
+    }
+    const score = -pauses - fillers * 0.8 - (unsteady != null ? unsteady * 2 : 0);
+    return { pauses, fillers, level, unsteady, score };
+}
+
 /**
  * Turn the AI's groups into word-accurate cuts.
  * @returns {{ cuts: [{start,end}], groups: [...], rejected: [...] }}
  */
-function groupsToCuts(words, rawGroups, duration) {
+function groupsToCuts(words, rawGroups, duration, { loudness = null } = {}) {
     const tokens = words.map(w => norm(w.word));
+    const lines = buildLines(words);
     const cuts = [];
     const groups = [];
     const rejected = [];
     for (const g of Array.isArray(rawGroups) ? rawGroups : []) {
         const attempts = (Array.isArray(g?.attempts) ? g.attempts : [])
-            .map((a, idx) => ({ idx, ...alignQuote(words, tokens, a?.text, a?.start) }))
+            .map((a, idx) => ({ idx, ...alignQuote(words, tokens, a?.text, a?.start, { lines }) }))
             .filter(a => Number.isInteger(a.from));
         const keepIdx = Number(g?.keep);
-        const kept = attempts.find(a => a.idx === keepIdx);
+        let kept = attempts.find(a => a.idx === keepIdx);
         if (!kept || attempts.length < 2) { rejected.push({ summary: g?.summary, why: 'attempts not found in transcript' }); continue; }
         attempts.sort((a, b) => a.from - b.from);
         // Overlapping attempts mean a misaligned quote: keep the earliest.
@@ -235,6 +298,19 @@ function groupsToCuts(words, rawGroups, duration) {
             continue;
         }
 
+        // Tie-break on delivery: only among the attempts the AI itself called
+        // equally good, and only when one is clearly cleaner (a margin, so a
+        // near-equal score keeps the AI's pick, the last take).
+        const tiedIdx = new Set((Array.isArray(g?.tied) ? g.tied : []).map(Number).filter(Number.isInteger));
+        const candidates = clean.filter(a => a === kept || tiedIdx.has(a.idx));
+        let deliveryPick = false;
+        if (candidates.length >= 2) {
+            const scored = candidates.map(a => ({ a, d: deliveryScore(words, a.from, a.to, loudness) }));
+            const keptScore = scored.find(x => x.a === kept).d.score;
+            const best = scored.reduce((x, y) => (y.d.score > x.d.score ? y : x));
+            if (best.a !== kept && best.d.score >= keptScore + 0.5) { kept = best.a; deliveryPick = true; }
+        }
+
         const groupCuts = [];
         clean.forEach((a, n) => {
             if (a === kept) return;
@@ -251,18 +327,30 @@ function groupsToCuts(words, rawGroups, duration) {
         cuts.push(...groupCuts);
         groups.push({
             summary: String(g?.summary || '').slice(0, 160),
-            reason: String(g?.reason || '').slice(0, 200),
+            reason: deliveryPick
+                ? 'Equally good wording; kept the take delivered most cleanly (fewer pauses, steadier voice).'
+                : String(g?.reason || '').slice(0, 200),
+            deliveryPick,
             takes: clean.length,
             keptTake: clean.indexOf(kept) + 1,
             kept: { start: words[kept.from].start, end: words[kept.to].end, text: words.slice(kept.from, kept.to + 1).map(w => w.word).join(' ') },
             removed: groupCuts,
         });
     }
-    // A cut may never touch ANY group's kept take.
+    // A cut may never touch ANY group's kept take. Each group's own list is
+    // filtered the same way, so what the review card shows (and what a
+    // partial approval re-applies) is exactly what gets cut.
     const keptSpans = groups.map(g => g.kept);
-    const safe = cuts.filter(c => !keptSpans.some(k => c.start < k.end - 0.01 && c.end > k.start + 0.01));
+    const isSafe = c => !keptSpans.some(k => c.start < k.end - 0.01 && c.end > k.start + 0.01);
+    const safe = cuts.filter(isSafe);
     if (safe.length !== cuts.length) rejected.push({ why: `${cuts.length - safe.length} cut(s) overlapped a kept take` });
     cuts.length = 0; cuts.push(...safe);
+    for (let i = groups.length - 1; i >= 0; i--) {
+        groups[i].removed = groups[i].removed.filter(isSafe);
+        if (!groups[i].removed.length) groups.splice(i, 1);
+    }
+    groups.sort((a, b) => a.kept.start - b.kept.start);
+    groups.forEach((g, i) => { g.id = `g${i + 1}`; });
 
     // Merge overlaps, then the global guard.
     cuts.sort((a, b) => a.start - b.start);
@@ -342,34 +430,47 @@ function parseJson(text) {
 
 /**
  * @param {Array} words source-time words of ONE video
- * @param {{ complete?: (prompt) => Promise<string|object>, duration?: number, language?: string, chunkWords?: number }} opts
+ * @param {{ complete?: (prompt) => Promise<string|object>, duration?: number, language?: string, chunkWords?: number, loudness?: {rate:number, values:number[]} }} opts
  */
 async function detectRetakes(words, opts = {}) {
     const w = cleanWords(words);
     const duration = Number(opts.duration) > 0 ? Number(opts.duration) : (w[w.length - 1]?.end || 0);
-    if (w.length < 4) return { method: 'none', groups: [], cuts: [], activeSegments: [{ start: 0, end: duration, duration }], rejected: [] };
+    if (w.length < 4) return { method: 'none', degraded: null, duration, groups: [], cuts: [], activeSegments: [{ start: 0, end: duration, duration }], rejected: [] };
 
     let rawGroups = [];
     let method = 'fallback-exact';
+    let degraded = null;
     if (typeof opts.complete === 'function') {
-        try {
-            // Long videos: overlapping chunks so a group is never split.
-            const size = opts.chunkWords || 700;
-            const overlap = 120;
-            for (let from = 0; from < w.length; from += size - overlap) {
-                const chunk = w.slice(from, from + size);
+        // Long videos: overlapping pieces so a group is never split. A piece
+        // the AI could not answer (after the caller's own provider retries)
+        // falls back to exact repeats on ITS words only; the other pieces
+        // keep the AI's groups. It used to throw the whole video's AI work
+        // away on the first failure, silently.
+        const size = Math.max(20, opts.chunkWords || 700);
+        // Overlap must stay below the piece size or the loop never advances.
+        const overlap = Math.min(120, Math.floor(size / 4));
+        let pieces = 0;
+        const failed = [];
+        for (let from = 0; from < w.length; from += size - overlap) {
+            const chunk = w.slice(from, from + size);
+            pieces++;
+            try {
                 const reply = parseJson(await opts.complete(buildPrompt(chunk, { language: opts.language })));
                 if (!reply || !Array.isArray(reply.groups)) throw new Error('AI reply was not valid JSON');
                 rawGroups.push(...reply.groups);
-                if (from + size >= w.length) break;
+            } catch (err) {
+                failed.push(String(err?.message || err).slice(0, 80));
+                rawGroups.push(...fallbackGroups(chunk));
             }
-            method = 'ai';
-        } catch (err) {
-            rawGroups = fallbackGroups(w);
-            method = `fallback-exact (${String(err.message || err).slice(0, 80)})`;
+            if (from + size >= w.length) break;
         }
+        if (!failed.length) method = 'ai';
+        else if (failed.length === pieces) method = `fallback-exact (${failed[0]})`;
+        else method = 'ai-partial';
+        if (failed.length) degraded = { pieces, fellBack: failed.length, reason: failed[0] };
     } else {
         rawGroups = fallbackGroups(w);
+        degraded = { pieces: 1, fellBack: 1, reason: 'no AI available' };
     }
 
     // Chunk overlap can report one group twice: dedupe on the kept attempt time.
@@ -382,12 +483,12 @@ async function detectRetakes(words, opts = {}) {
         return true;
     });
 
-    const { cuts, groups, rejected } = groupsToCuts(w, rawGroups, duration);
-    return { method, groups, cuts, activeSegments: activeSegmentsFromCuts(cuts, duration), rejected };
+    const { cuts, groups, rejected } = groupsToCuts(w, rawGroups, duration, { loudness: opts.loudness || null });
+    return { method, degraded, duration, groups, cuts, activeSegments: activeSegmentsFromCuts(cuts, duration), rejected };
 }
 
 module.exports = {
     detectRetakes,
     // exported for tests
-    norm, cleanWords, buildLines, findRestarts, buildPrompt, alignQuote, groupsToCuts, fallbackGroups, activeSegmentsFromCuts, parseJson,
+    norm, cleanWords, buildLines, findRestarts, buildPrompt, alignQuote, deliveryScore, groupsToCuts, fallbackGroups, activeSegmentsFromCuts, parseJson,
 };

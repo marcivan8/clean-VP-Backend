@@ -3132,149 +3132,91 @@ Respond ONLY with valid JSON: {"newOrder": ["id1","id2",...], "reasoning": "one 
 // ─── Detect Repeated Takes ─────────────────────────────────────────────────────────────────────────────────
 //
 // POST /api/ai/detect-repeated-takes
-// Body: { words: [{word, start, end}], totalDuration: number }
+// Body: { words: [{word,start,end}] SOURCE time of ONE video, totalDuration?,
+//         language?, loudness?: { rate, values[] } (audio level, source time) }
 //
-// Pipeline:
-//   1. Segment words into overlapping 8-second windows
-//   2. Embed all windows in one batched call to text-embedding-3-small
-//   3. Cosine-similarity scan: flag pairs within 120s with similarity >= 0.88
-//   4. GPT-4o arbitration: for each pair, decide which to KEEP vs CUT
-//   5. Build activeSegments from the kept ranges and apply 100ms padding
-//   6. Fallback: Levenshtein exact-match on 5-gram windows if embeddings fail
+// The detector is services/retakeDetector.js: the AI reads the passage as
+// timestamped lines and returns GROUPS of attempts at the same line plus the
+// best take; cuts are aligned back onto word boundaries; ties the AI reports
+// are broken on delivery (pauses, fillers, loudness steadiness).
 //
+// Model: OpenAI gpt-4o-mini first (RETAKE_OPENAI_MODEL, Marc's choice on
+// 2026-12-31: retakes are judgement-heavy and Groq's small answer budget
+// broke long videos), then the chat provider (e.g. Groq), then Gemini. Each
+// piece of a long video walks that chain on its own; a piece no provider
+// answers falls back to exact repeats only, and the response says so
+// (`degraded`). Covered by aiGate (one AI operation per request).
 
-function dotProduct(a, b) {
-    let s = 0;
-    for (let i = 0; i < a.length; i++) s += a[i] * b[i];
-    return s;
-}
-function magnitude(a) {
-    let s = 0;
-    for (const v of a) s += v * v;
-    return Math.sqrt(s);
-}
-function cosineSimilarity(a, b) {
-    const mag = magnitude(a) * magnitude(b);
-    return mag === 0 ? 0 : dotProduct(a, b) / mag;
+function retakeProviders() {
+    const chain = [];
+    if (isAIConfigured({ provider: 'openai', capability: 'chat' })) {
+        const client = getAIClient({ provider: 'openai', capability: 'chat' });
+        if (client) chain.push({ name: 'openai', client, model: process.env.RETAKE_OPENAI_MODEL || 'gpt-4o-mini', json: true, maxTokens: 3000 });
+    }
+    const primary = resolveProvider({ capability: 'chat' });
+    if (primary !== 'openai' && openai) {
+        chain.push({ name: primary, client: openai, model: resolveModel('gpt-4o', 'chat'), json: primary !== 'groq', maxTokens: primary === 'groq' ? 4000 : 3000 });
+    }
+    if (primary !== 'gemini' && isAIConfigured({ provider: 'gemini' })) {
+        const client = getAIClient({ provider: 'gemini', capability: 'chat' });
+        if (client) chain.push({ name: 'gemini', client, model: process.env.GEMINI_MODEL || 'gemini-3.8-flash', json: true, maxTokens: 3000, gemini: true });
+    }
+    return chain;
 }
 
-/** Build 8-second non-overlapping windows from a word list. */
-function buildWindows(words, windowSec = 8) {
-    const windows = [];
-    let buf = [];
-    let winStart = words[0]?.start || 0;
-
-    for (const w of words) {
-        buf.push(w.word);
-        if (w.end - winStart >= windowSec || w === words[words.length - 1]) {
-            windows.push({
-                text:  buf.join(' '),
-                start: winStart,
-                end:   w.end,
-            });
-            buf      = [];
-            winStart = w.end;
+async function retakeComplete(chain, prompt) {
+    let lastErr = null;
+    for (const p of chain) {
+        try {
+            const reqOpts = {
+                model: p.model,
+                messages: [{ role: 'user', content: prompt }],
+                temperature: 0.1,
+                max_tokens: p.maxTokens,
+                ...(p.json ? { response_format: { type: 'json_object' } } : {}),
+            };
+            const out = p.gemini
+                ? await createGeminiChatCompletionWithFailover(p.client, reqOpts)
+                : await p.client.chat.completions.create(reqOpts, { timeout: 60_000 });
+            const content = out?.choices?.[0]?.message?.content || '';
+            // An answer cut off by the token budget is not JSON: try the next provider.
+            if (out?.choices?.[0]?.finish_reason === 'length') throw new Error(`${p.name} answer was cut off`);
+            if (!content.trim()) throw new Error(`${p.name} returned an empty answer`);
+            return content;
+        } catch (err) {
+            lastErr = err;
+            console.warn(`[detectRepeatedTakes] ${p.name} failed: ${err.message}`);
         }
     }
-    return windows;
+    throw lastErr || new Error('no AI provider configured');
 }
 
-/** Simple Levenshtein distance on character level (for fallback). */
-function levenshtein(a, b) {
-    const m = a.length, n = b.length;
-    const dp = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
-    for (let j = 0; j <= n; j++) dp[0][j] = j;
-    for (let i = 1; i <= m; i++) {
-        for (let j = 1; j <= n; j++) {
-            dp[i][j] = a[i-1] === b[j-1]
-                ? dp[i-1][j-1]
-                : 1 + Math.min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1]);
-        }
-    }
-    return dp[m][n];
+/** Keep a client-sent loudness track only if it is a sane, bounded number list. */
+function cleanLoudness(raw) {
+    const rate = Number(raw?.rate);
+    const values = Array.isArray(raw?.values) ? raw.values : null;
+    if (!(rate > 0 && rate <= 50) || !values?.length || values.length > 200_000) return null;
+    return { rate, values: values.map(v => (Number.isFinite(Number(v)) ? Number(v) : 0)) };
 }
 
-/** Fallback: find pairs of windows with edit-distance similarity >= 0.75. */
-function levenshteinDuplicates(windows, thresholdSec = 120) {
-    const pairs = [];
-    for (let i = 0; i < windows.length; i++) {
-        for (let j = i + 1; j < windows.length; j++) {
-            if (windows[j].start - windows[i].end > thresholdSec) break;
-            const a = windows[i].text.toLowerCase();
-            const b = windows[j].text.toLowerCase();
-            const maxLen = Math.max(a.length, b.length);
-            if (maxLen === 0) continue;
-            const sim = 1 - levenshtein(a, b) / maxLen;
-            if (sim >= 0.75) pairs.push({ i, j, similarity: sim });
-        }
-    }
-    return pairs;
-}
-
-// Retake detection v2 (services/retakeDetector.js): the AI reads the whole
-// passage as timestamped lines and returns GROUPS of attempts at the same line
-// (reworded, cut off, false starts) plus the best take; cuts are aligned back
-// onto word boundaries. The old 8-second-window + 0.88-similarity scan above
-// (buildWindows / levenshteinDuplicates) missed reworded takes and kept the
-// earlier take on ties. Body: { words: [{word,start,end}] SOURCE time of ONE
-// video, totalDuration?, language? }.
-// TODO(rate-limit): covered by aiGate (counts one AI operation).
 const detectRepeatedTakesHandler = async (req, res) => {
-    const { words, totalDuration, language } = req.body || {};
+    const { words, totalDuration, language, loudness } = req.body || {};
     if (!Array.isArray(words) || words.length === 0) {
         return res.status(400).json({ error: '"words" array with {word, start, end} objects is required' });
     }
     try {
         const { detectRetakes } = require('../services/retakeDetector');
-        const activeProvider = resolveProvider({ capability: 'chat' });
-        const retakeMaxTokens = activeProvider === 'groq' ? 1800 : 3000;
-        const complete = openai
-            ? async (prompt) => {
-                let out;
-                try {
-                    const reqOpts = {
-                        model: resolveModel('gpt-4o', 'chat'),
-                        messages: [{ role: 'user', content: prompt }],
-                        temperature: 0.1,
-                        max_tokens: retakeMaxTokens,
-                    };
-                    if (activeProvider !== 'groq') {
-                        reqOpts.response_format = { type: 'json_object' };
-                    }
-                    out = await openai.chat.completions.create(reqOpts, { timeout: 60_000 });
-                } catch (callErr) {
-                    const isLimit = callErr.status === 429 || callErr.status === 413 || callErr.status === 400 || /quota|rate limit|tokens per minute|tpm|validate json|failed_generation/i.test(callErr.message || '');
-                    if (isLimit && isAIConfigured({ provider: 'gemini' })) {
-                        try {
-                            const geminiAi = getAIClient({ provider: 'gemini', capability: 'chat' });
-                            if (geminiAi) {
-                                console.warn('[detectRepeatedTakes] Primary model failed, failing over to Gemini...');
-                                out = await createGeminiChatCompletionWithFailover(geminiAi, {
-                                    model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-                                    messages: [{ role: 'user', content: prompt }],
-                                    response_format: { type: 'json_object' },
-                                    temperature: 0.1,
-                                    max_tokens: 3000,
-                                });
-                            }
-                        } catch (gErr) {
-                            console.warn('[detectRepeatedTakes] Gemini failover failed:', gErr.message);
-                        }
-                    }
-                    if (!out) throw callErr;
-                }
-                return out.choices?.[0]?.message?.content || '';
-            }
-            : null;
-
+        const chain = retakeProviders();
         const result = await detectRetakes(words, {
-            complete,
+            complete: chain.length ? (prompt) => retakeComplete(chain, prompt) : null,
             duration: typeof totalDuration === 'number' ? totalDuration : undefined,
             language: typeof language === 'string' ? language.slice(0, 12) : null,
+            loudness: cleanLoudness(loudness),
         });
 
         console.log(`[detectRepeatedTakes] ${result.method}: ${result.groups.length} group(s), ${result.cuts.length} cut(s)` +
-            (result.rejected.length ? `, ${result.rejected.length} rejected` : ''));
+            (result.rejected.length ? `, ${result.rejected.length} rejected` : '') +
+            (result.degraded ? `, ${result.degraded.fellBack}/${result.degraded.pieces} piece(s) exact-only` : ''));
 
         return res.json({
             activeSegments: result.activeSegments,
@@ -3282,6 +3224,8 @@ const detectRepeatedTakesHandler = async (req, res) => {
             removedCount:   result.cuts.length,
             groups:         result.groups,
             method:         result.method,
+            degraded:       result.degraded,
+            duration:       result.duration,
             ...(result.cuts.length === 0 ? { message: 'No repeated takes detected.' } : {}),
         });
     } catch (err) {

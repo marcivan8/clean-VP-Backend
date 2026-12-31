@@ -779,7 +779,14 @@
     "labelGuess": "Deviné. Touchez pour corriger",
     "labelConfirmed": "Choisi par vous",
     "labelAuto": "Automatique",
-    "labels": {"talking": "Prise parlée", "broll": "B-roll", "photo": "Photo", "voiceover": "Voix off", "music": "Musique", "graphic": "Logo ou graphisme"},
+    "labels": {
+      "talking": "Prise parlée",
+      "broll": "B-roll",
+      "photo": "Photo",
+      "voiceover": "Voix off",
+      "music": "Musique",
+      "graphic": "Logo ou graphisme"
+    },
     "creatingLightweightPreview": "Création d'un aperçu léger pour un montage fluide",
     "largeFileEta": "Fichier volumineux ({{size}}, {{duration}}) — jusqu'à {{minutes}} min. Toujours en cours, pas bloqué.",
     "deleteThisAsset": "Supprimer cet asset ?",
@@ -1135,7 +1142,12 @@
     "kept": "Prises conservées telles quelles.",
     "applied_one": "{{count}} prise en trop retirée.",
     "applied_other": "{{count}} prises en trop retirées.",
-    "none": "Aucune prise multiple trouvée."
+    "none": "Aucune prise multiple trouvée.",
+    "deliveryPick": "choisie sur le débit",
+    "degradedAll": "L'IA n'a pas répondu : seules les répétitions mot pour mot ont été vérifiées.",
+    "degradedSome": "L'IA n'a pas répondu pour {{count}} parties sur {{total}} de la vidéo : elles n'ont été vérifiées que pour les répétitions mot pour mot.",
+    "reviewIntro": "Décochez une ligne pour la garder telle qu'enregistrée.",
+    "applySelected": "Retirer les prises cochées"
   },
   "layout": {
     "title": "Mise en page",

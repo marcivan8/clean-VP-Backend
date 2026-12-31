@@ -32,16 +32,21 @@ const RokaPlanApprovalCard = ({ approval, onAnswer }) => {
     const { t } = useTranslation('editor');
     const [selected, setSelected] = useState(() => (approval.planSteps || []).map(step => step.id));
     const estimated = approval.estimatedDuration || { lowerMinutes: 1, upperMinutes: 2 };
+    // Retake review (MediaExecutionEngine._reviewRetakes) brings its own
+    // wording: it is a list of findings to keep or drop, not an edit plan.
+    const review = approval.kind === 'take_review';
     return (
         <section className="roka-action-card animate-in fade-in slide-in-from-bottom-2 duration-300" style={{ padding: 14, marginBottom: 10 }} aria-label="ROKA edit plan approval">
             <header style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 9 }}>
                 <RokaMark size={17} />
-                <strong style={{ fontSize: 13 }}>{t('approvalDialog.planTitle')}</strong>
-                <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--fg-3)', textAlign: 'right' }}>
-                    {t('approvalDialog.estimatedRangeMinutes', { min: estimated.lowerMinutes, max: estimated.upperMinutes })}
-                </span>
+                <strong style={{ fontSize: 13 }}>{review ? approval.title : t('approvalDialog.planTitle')}</strong>
+                {!review && (
+                    <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--fg-3)', textAlign: 'right' }}>
+                        {t('approvalDialog.estimatedRangeMinutes', { min: estimated.lowerMinutes, max: estimated.upperMinutes })}
+                    </span>
+                )}
             </header>
-            <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--fg-2)', lineHeight: 1.45 }}>{t('approvalDialog.planIntro')}</p>
+            <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--fg-2)', lineHeight: 1.45 }}>{review ? [approval.description, approval.intro].filter(Boolean).join(' ') : t('approvalDialog.planIntro')}</p>
             <div style={{ display: 'grid', gap: 6, marginBottom: 12 }}>
                 {approval.planSteps.map(step => (
                     <label key={step.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '7px 8px', borderRadius: 9, background: 'rgba(255,255,255,0.04)', fontSize: 12, lineHeight: 1.4 }}>
@@ -51,7 +56,7 @@ const RokaPlanApprovalCard = ({ approval, onAnswer }) => {
                 ))}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="vl-action-primary" disabled={!selected.length} onClick={() => onAnswer(true, selected)} style={{ flex: 1, minHeight: 38, opacity: selected.length ? 1 : .5 }}>{t('approvalDialog.applySelected')}</button>
+                <button type="button" className="vl-action-primary" disabled={!selected.length} onClick={() => onAnswer(true, selected)} style={{ flex: 1, minHeight: 38, opacity: selected.length ? 1 : .5 }}>{review && approval.applyLabel ? approval.applyLabel : t('approvalDialog.applySelected')}</button>
                 <button type="button" className="vl-action-secondary" onClick={() => onAnswer(false)} style={{ minHeight: 38, padding: '0 12px' }}>{t('approvalDialog.notNow')}</button>
             </div>
         </section>
