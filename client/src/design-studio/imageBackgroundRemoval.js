@@ -12,6 +12,8 @@
  * Runs 100% locally in browser memory with zero server latency.
  */
 
+import { refineCutout, processingSize } from './maskRefine.js';
+
 const TASKS_VERSION = '0.10.17';
 const VENDOR_BASE = `/vendor/mediapipe/tasks-vision/${TASKS_VERSION}`;
 const TASKS_URL_MIRRORS = [`${VENDOR_BASE}/vision_bundle.mjs`];
@@ -273,42 +275,101 @@ function fallbackFloodFillRemoval(img, options = {}) {
  * @param {object} [options] - Configuration options
  * @returns {Promise<string>} Transparent PNG data URL
  */
-export function removeBackgroundFromImage(src, options = {}) {
+function loadImage(src) {
     return new Promise((resolve, reject) => {
-        if (!src) {
-            reject(new Error('No image source provided for background removal.'));
-            return;
-        }
-
         const img = new Image();
         img.crossOrigin = 'anonymous';
-
-        img.onload = async () => {
-            try {
-                // Tier 1: Try on-device MediaPipe semantic person segmentation
-                const mpResult = await segmentWithMediaPipe(img, options);
-                if (mpResult) {
-                    resolve(mpResult);
-                    return;
-                }
-
-                // Tier 2: Fall back to edge-connected flood-fill
-                const fallbackResult = fallbackFloodFillRemoval(img, options);
-                resolve(fallbackResult);
-            } catch (err) {
-                try {
-                    const fallbackResult = fallbackFloodFillRemoval(img, options);
-                    resolve(fallbackResult);
-                } catch (fallbackErr) {
-                    reject(fallbackErr);
-                }
-            }
-        };
-
-        img.onerror = (err) => {
-            reject(new Error(`Failed to load image for background removal: ${err?.message || 'Network/CORS error'}`));
-        };
-
+        img.onload = () => resolve(img);
+        img.onerror = (err) => reject(new Error(`Failed to load image for background removal: ${err?.message || 'Network/CORS error'}`));
         img.src = src;
     });
+}
+
+/** The model's rough cutout (MediaPipe for people, flood fill otherwise), as a data URL. */
+async function roughCutout(img, options) {
+    try {
+        const mpResult = await segmentWithMediaPipe(img, options);
+        if (mpResult) return mpResult;
+    } catch { /* fall through to the flood fill */ }
+    return fallbackFloodFillRemoval(img, options);
+}
+
+function pixelsOf(source, w, h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(source, 0, 0, w, h);
+    return ctx.getImageData(0, 0, w, h).data;
+}
+
+/** A mask as a PNG data URL (white, with the mask as transparency), so it can be saved and edited. */
+export function maskToDataUrl(alpha, w, h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    const out = ctx.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) {
+        out.data[i * 4] = 255; out.data[i * 4 + 1] = 255; out.data[i * 4 + 2] = 255;
+        out.data[i * 4 + 3] = Math.round(Math.max(0, Math.min(1, alpha[i])) * 255);
+    }
+    ctx.putImageData(out, 0, 0);
+    return canvas.toDataURL('image/png');
+}
+
+/** RGBA pixels as a PNG data URL. */
+export function rgbaToDataUrl(rgba, w, h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    const out = ctx.createImageData(w, h);
+    out.data.set(rgba);
+    ctx.putImageData(out, 0, 0);
+    return canvas.toDataURL('image/png');
+}
+
+/** Load an image (photo or saved mask) and return its pixels at a given size. */
+export async function loadPixels(src, w, h) {
+    const img = await loadImage(src);
+    return pixelsOf(img, w, h);
+}
+
+/**
+ * R191: background removal with clean edges, and the mask kept for the brush.
+ * 1. rough cutout from the on-device model (unchanged)
+ * 2. at up to 2048 px: drop specks, fill holes, soft colour-matched edges for
+ *    hair and fur, and remove the old background's colour from those edges
+ *    (design-studio/maskRefine.js)
+ * Runs entirely in the browser: no upload, no per-image cost.
+ *
+ * @returns {Promise<{ dataUrl: string, maskDataUrl: string, width: number, height: number, refined: boolean, stats: object|null }>}
+ */
+export async function removeBackgroundWithMask(src, options = {}) {
+    if (!src) throw new Error('No image source provided for background removal.');
+    const img = await loadImage(src);
+    const rough = await roughCutout(img, options);
+    const naturalW = img.naturalWidth || img.width || 800;
+    const naturalH = img.naturalHeight || img.height || 600;
+    const { w, h } = processingSize(naturalW, naturalH);
+    const roughImg = await loadImage(rough);
+    const photo = pixelsOf(img, w, h);
+    const roughPx = pixelsOf(roughImg, w, h);
+    const alpha = new Float32Array(w * h);
+    for (let i = 0; i < alpha.length; i++) alpha[i] = roughPx[i * 4 + 3] / 255;
+    if (options.refine === false) {
+        return { dataUrl: rough, maskDataUrl: maskToDataUrl(alpha, w, h), width: w, height: h, refined: false, stats: null };
+    }
+    try {
+        const result = refineCutout(photo, alpha, w, h);
+        return { dataUrl: rgbaToDataUrl(result.rgba, w, h), maskDataUrl: maskToDataUrl(result.alpha, w, h), width: w, height: h, refined: true, stats: result.stats };
+    } catch (err) {
+        // Refinement is an improvement, never a reason to fail: keep the model's cutout.
+        console.warn('[imageBackgroundRemoval] edge refinement failed, using the rough cutout:', err?.message);
+        return { dataUrl: rough, maskDataUrl: maskToDataUrl(alpha, w, h), width: w, height: h, refined: false, stats: null };
+    }
+}
+
+/** Same as before for existing callers (video editor, Background panel): a cutout data URL, now refined. */
+export async function removeBackgroundFromImage(src, options = {}) {
+    const { dataUrl } = await removeBackgroundWithMask(src, options);
+    return dataUrl;
 }

@@ -56,7 +56,8 @@ import DesignStudioAiDirector from '../design-studio/components/DesignStudioAiDi
 import WorkspaceNavigation from '../components/WorkspaceNavigation.jsx';
 import { executeBooleanOperation, generateRoundedRectPath } from '../design-studio/vectorMath.js';
 import { distributeSmartSelection } from '../design-studio/autoLayout.js';
-import { removeBackgroundFromImage } from '../design-studio/imageBackgroundRemoval.js';
+import { removeBackgroundWithMask } from '../design-studio/imageBackgroundRemoval.js';
+import CutoutRefiner from '../design-studio/components/CutoutRefiner.jsx';
 
 const FORMAT_PRESETS = [
     { id: 'thumbnail', label: 'Video thumbnail', res: '1280 × 720 · YouTube', w: 1280, h: 720, aspect: '16/9' },
@@ -701,8 +702,10 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         try {
             const intensity = Math.max(0, Math.min(100, Number(intensityOverride ?? target.backgroundRemovalIntensity ?? 55)));
             const source = target.backgroundRemoved ? (target.originalSrc || imgSrc) : imgSrc;
-            const transparentDataUrl = await removeBackgroundFromImage(source, { intensity });
+            const cut = await removeBackgroundWithMask(source, { intensity });
+            const transparentDataUrl = cut?.dataUrl;
             if (!transparentDataUrl || transparentDataUrl === source) throw new Error('The image processor returned no cutout.');
+            pushUndo();
             setLayers(prev => prev.map(l => {
                 if (l.id === target.id) {
                     return {
@@ -711,6 +714,9 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                         src: transparentDataUrl,
                         url: transparentDataUrl,
                         sourceUrl: transparentDataUrl,
+                        // R191: the mask is kept so the Erase / Restore brush can edit it.
+                        cutoutMask: cut.maskDataUrl,
+                        cutoutSize: { w: cut.width, h: cut.height },
                         backgroundRemoved: true,
                         backgroundRemovalIntensity: intensity,
                         opacity: 100,
@@ -718,12 +724,43 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                 }
                 return l;
             }));
-            showToast(`Isolated subject and removed background from "${target.name || 'image'}"`);
+            showToast(`Removed the background from "${target.name || 'image'}". Use Erase / restore to touch up the edges.`);
             return true;
         } catch (err) {
             showToast(`Background removal failed: ${err?.message || 'could not create a cutout'}`);
             return false;
         }
+    };
+
+    // R191: Erase / Restore brush on a cutout.
+    const [cutoutRefiner, setCutoutRefiner] = useState(null); // { layerId, originalSrc, maskSrc, w, h }
+    const handleOpenCutoutRefiner = async (layerId) => {
+        const target = layers.find(l => l.id === (layerId || selectedLayerId));
+        if (!target?.backgroundRemoved) { showToast('Remove the background first, then touch it up.'); return; }
+        const original = target.originalSrc || target.src;
+        let maskSrc = target.cutoutMask, w = target.cutoutSize?.w, h = target.cutoutSize?.h;
+        if (!maskSrc) {
+            // A cutout made before masks were saved: recreate its mask once.
+            showToast('Preparing the cutout for editing…');
+            try {
+                const cut = await removeBackgroundWithMask(original, { intensity: target.backgroundRemovalIntensity ?? 55 });
+                maskSrc = cut.maskDataUrl; w = cut.width; h = cut.height;
+            } catch (err) {
+                showToast(`The cutout could not be opened: ${err?.message || 'unknown error'}`);
+                return;
+            }
+        }
+        setCutoutRefiner({ layerId: target.id, originalSrc: original, maskSrc, w, h });
+    };
+    const handleApplyCutoutRefiner = ({ dataUrl, maskDataUrl, width, height }) => {
+        const id = cutoutRefiner?.layerId;
+        setCutoutRefiner(null);
+        if (!id) return;
+        pushUndo();
+        setLayers(prev => prev.map(l => (l.id === id
+            ? { ...l, src: dataUrl, url: dataUrl, sourceUrl: dataUrl, cutoutMask: maskDataUrl, cutoutSize: { w: width, h: height }, backgroundRemoved: true }
+            : l)));
+        showToast('Cutout updated.');
     };
 
     const handleExecuteBoolean = (op) => {
@@ -2814,6 +2851,16 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                         canvasRef={canvasContainerRef}
                     />
 
+                    {cutoutRefiner && (
+                        <CutoutRefiner
+                            originalSrc={cutoutRefiner.originalSrc}
+                            maskSrc={cutoutRefiner.maskSrc}
+                            width={cutoutRefiner.w}
+                            height={cutoutRefiner.h}
+                            onApply={handleApplyCutoutRefiner}
+                            onClose={() => setCutoutRefiner(null)}
+                        />
+                    )}
                     <SlideStrip
                         pages={withActiveLayers(pages, activePageId, layers)}
                         activeId={activePageId}
@@ -3016,6 +3063,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                             onDistribute={handleDistributeLayers}
                             onCreateComponent={handleCreateMasterComponent}
                             onToggleBackgroundRemoval={handleToggleBackgroundRemoval}
+                            onRefineCutout={handleOpenCutoutRefiner}
                             currentFormat={currentFormat}
                             selectedFormat={selectedFormat}
                             setSelectedFormat={setSelectedFormat}

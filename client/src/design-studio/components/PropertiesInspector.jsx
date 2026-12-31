@@ -80,6 +80,7 @@ export default function PropertiesInspector({
     onDistribute,
     onCreateComponent,
     onToggleBackgroundRemoval,
+    onRefineCutout,
     currentFormat = { id: 'thumbnail', label: 'Video thumbnail', res: '1280 × 720 · YouTube', w: 1280, h: 720, aspect: '16/9' },
     selectedFormat = 'thumbnail',
     setSelectedFormat,
@@ -444,8 +445,17 @@ export default function PropertiesInspector({
                                 onClick={() => onToggleBackgroundRemoval?.(primaryLayer.id, backgroundRemovalIntensity, true)}
                                 style={{ width: '100%', padding: '8px 10px', color: '#fff', background: '#087C91', border: 0, borderRadius: 7, fontSize: 12, fontWeight: 650, cursor: 'pointer' }}
                             >
-                                {primaryLayer.backgroundRemoved ? 'Refine cutout' : 'Remove background'}
+                                {primaryLayer.backgroundRemoved ? 'Redo cutout' : 'Remove background'}
                             </button>
+                            {primaryLayer.backgroundRemoved && onRefineCutout && (
+                                <button
+                                    type="button"
+                                    onClick={() => onRefineCutout(primaryLayer.id)}
+                                    style={{ width: '100%', marginTop: 6, padding: '8px 10px', color: '#0F172A', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: 7, fontSize: 12, fontWeight: 650, cursor: 'pointer' }}
+                                >
+                                    Erase / restore with a brush
+                                </button>
+                            )}
                         </section>
                     )}
                     {primaryLayer ? (
