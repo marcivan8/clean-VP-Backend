@@ -91,7 +91,7 @@ export class ValidationService {
         // Skip it for those operations so they never trigger an erroneous rollback.
         const RESTRUCTURING_OPS = new Set([
             'silence_removal', 'remove_filler_words', 'long_form_edit',
-            'smart_cleanup', 'remove_repetition', 'auto_captions', 'translate_captions', 'generate_captions', 'generate_transcript',
+            'smart_cleanup', 'remove_repetition', 'remove_repeated_takes', 'enhance_audio', 'auto_captions', 'translate_captions', 'generate_captions', 'generate_transcript',
             'reorder_clips',
             'polish_short', 'repurpose_shorts', 'auto_reel', 'apply_style_recipe', 'resume_failed_job',
             // S7: extract_short creates a Shorts-panel deliverable and does not
@@ -104,7 +104,15 @@ export class ValidationService {
             'apply_motion_effect_stack', 'design_scene', 'compose_motion', 'add_motion_component', 'storyboard_video',
         ]);
         const opKey = plan.steps?.[0]?.action || plan.operation || plan.intent_operation;
-        const skipIntegrityCheck = RESTRUCTURING_OPS.has(opKey) || opKey === 'addMotionComponent';
+        // The plan's own operation counts too, not only its first step. A
+        // "clean up" (long_form_edit) starts with remove_repeated_takes, which
+        // was missing here, so every clean-up ran this whole-timeline check
+        // and an old overlap anywhere failed an edit whose steps had all
+        // succeeded ("Finished steps have been kept. An edit step could not
+        // be completed."). The executor already checks each step for issues
+        // it INTRODUCED, which is the check that matters for these edits.
+        const skipIntegrityCheck = [opKey, plan.operation, plan.intent_operation].some(op => RESTRUCTURING_OPS.has(op))
+            || opKey === 'addMotionComponent';
 
         try {
             // 1. Validate operation-specific results

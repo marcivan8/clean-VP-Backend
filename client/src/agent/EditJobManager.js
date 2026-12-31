@@ -40,7 +40,19 @@ const logStep = (message, language = uiLanguage()) => {
     });
 };
 
-export function safeFailureMessage(error, language = 'en', partial = false) {
+/**
+ * A step's own reason, when it reads as a sentence for a person: no HTTP
+ * codes, stack traces, code identifiers or JSON. Anything else stays hidden
+ * behind the generic sentence.
+ */
+export function plainStepReason(reason) {
+    const text = String(reason || '').replace(/\s+/g, ' ').trim();
+    if (text.length < 8 || text.length > 240 || !/\s/.test(text)) return '';
+    if (/https?:|\bHTTP\b|\b[45]\d\d\b|undefined|\bnull\b|\bNaN\b|Error:|TypeError|ReferenceError|at\s+\S+\s*\(|\.jsx?\b|[{}\[\]<>]|=>|\b[a-z]+[A-Z]\w*\b|\b\w+_\w+\b/.test(text)) return '';
+    return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+export function safeFailureMessage(error, language = 'en', partial = false, { step = null } = {}) {
     const detail = String(error?.message || error || '').toLowerCase();
     const french = language === 'fr';
     const retry = french ? ' Réessayez.' : ' Try again.';
@@ -59,10 +71,17 @@ export function safeFailureMessage(error, language = 'en', partial = false) {
                             ? (french ? 'J’ai annulé cette étape : elle aurait laissé un trou noir dans la vidéo principale.' : 'I undid this step: it would have left a blank gap in the main video.')
                             : (french ? 'J’ai annulé cette étape : elle aurait laissé la timeline dans un état incohérent.' : 'I undid this step: it would have left the timeline in a broken state.'))
                     : (french ? 'Une étape du montage n’a pas pu aboutir.' : 'An edit step could not be completed.');
+    // Name the step that broke (English labels only), with its own reason
+    // when that reason is plain language.
+    let named = cause;
+    if (!french && step?.label && cause === 'An edit step could not be completed.') {
+        const reason = plainStepReason(step.reason);
+        named = `${String(step.label).replace(/[.…]+$/, '')} could not be completed.${reason ? ` ${reason}` : ''}`;
+    }
     if (partial) return (french
-        ? `Les étapes terminées sont conservées. ${cause} Vous pouvez annuler le montage ou reprendre.`
-        : `Finished steps have been kept. ${cause} You can undo the edit or resume.`) + retry;
-    return cause + retry;
+        ? `Les étapes terminées sont conservées. ${named} Vous pouvez annuler le montage ou reprendre.`
+        : `Finished steps have been kept. ${named} You can undo the edit or resume.`) + retry;
+    return named + retry;
 }
 
 function compileMisses(plan, compileResult, language) {
@@ -537,7 +556,7 @@ export class EditJobManager {
                 : 'No measurable change was applied to the timeline. Check the selection or specify what to change.';
             const failureMessage = verifiedEdit.noChange
                 ? noChangeMessage
-                : safeFailureMessage(verifiedEdit.error || executionResult.error, responseLanguage, !!verifiedEdit.partialResult);
+                : safeFailureMessage(verifiedEdit.error || executionResult.error, responseLanguage, !!verifiedEdit.partialResult, { step: executionResult.failedStep || verifiedEdit.execution?.failedStep || null });
             actor.send({ type: 'ERROR', error: failureMessage });
             return {
                 success: false,

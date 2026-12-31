@@ -746,6 +746,7 @@ export class MediaExecutionEngine {
                 return {
                     success: false, jobId: job.id, state: EXECUTION_STATES.FAILED,
                     error: message, completedSteps, failedSteps, partial,
+                    failedStep: failedResult ? { label: failedResult.stepLabel || null, reason: String(failedResult.error || failedResult.message || '') } : null,
                 };
             }
         } catch (err) {
@@ -929,6 +930,9 @@ export class MediaExecutionEngine {
             } else {
                 try { useTimelineStore.getState().endHistoryGroup?.(); } catch (_) {}
             }
+            // The work-journal label travels with the result, so a failure can
+            // say WHICH step broke instead of "an edit step".
+            if (result && typeof result === 'object' && label && !result.stepLabel) result = { ...result, stepLabel: label };
             job.results.push(result);
 
             if (label) {
@@ -7246,12 +7250,17 @@ export class MediaExecutionEngine {
         const allIds = steps.map(step => step.id);
         return new Promise((resolve) => {
             let settled = false;
-            const done = (value) => {
+            const done = (value, { stopped = false } = {}) => {
                 if (settled) return;
                 settled = true;
                 offGrant?.(); offDeny?.();
                 clearTimeout(timer);
                 signal?.removeEventListener?.('abort', onAbort);
+                // The spinner was paused for the card. The job goes on after an
+                // answer either way (Apply cuts, Not now keeps them, the other
+                // clean-up steps still run), so ROKA shows it is working again.
+                // It used to stay on "Ready" for the rest of the clean-up.
+                if (!stopped && !signal?.aborted) useAIStore.getState().setIsAnalyzing?.(true);
                 resolve(value);
             };
             const offGrant = EventBus.on(EVENT_TYPES.APPROVAL_GRANTED, (p) => {
@@ -7261,8 +7270,8 @@ export class MediaExecutionEngine {
             });
             const offDeny  = EventBus.on(EVENT_TYPES.APPROVAL_DENIED,  (p) => { if (p?.jobId === jobId) done(null); });
             const onAbort = () => {
+                done(null, { stopped: true });
                 EventBus.emit(EVENT_TYPES.APPROVAL_DENIED, { jobId, reason: 'cancelled', deniedAt: Date.now() });
-                done(null);
             };
             signal?.addEventListener?.('abort', onAbort, { once: true });
             const timer = setTimeout(() => {
