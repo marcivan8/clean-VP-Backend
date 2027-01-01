@@ -20,7 +20,7 @@ export const EDITING_STYLES = {
     vlog: {
         id: 'vlog',
         // Silence removal: shortest pause that gets cut, and breathing room kept around speech.
-        pacing: { minSilence: 0.6, padding: 0.1 },
+        pacing: { minSilence: 0.6, padding: 0.12 },
         recipeId: 'travel',
         rhythmZoom: 'subtle',
         transition: 'speed-lines',
@@ -30,7 +30,7 @@ export const EDITING_STYLES = {
     talking_head: {
         id: 'talking_head',
         // Silence removal: shortest pause that gets cut, and breathing room kept around speech.
-        pacing: { minSilence: 0.35, padding: 0.05 },
+        pacing: { minSilence: 0.35, padding: 0.12 },
         recipeId: 'punchy',
         rhythmZoom: 'dynamic',
         transition: 'flash',
@@ -60,7 +60,7 @@ export const EDITING_STYLES = {
     reel: {
         id: 'reel',
         // Silence removal: shortest pause that gets cut, and breathing room kept around speech.
-        pacing: { minSilence: 0.3, padding: 0.05 },
+        pacing: { minSilence: 0.3, padding: 0.12 },
         recipeId: 'punchy',
         // R173: Reel captions set the key words larger in the same colour
         // (CaptionModel 'big-words'), instead of the recipe's own pack.

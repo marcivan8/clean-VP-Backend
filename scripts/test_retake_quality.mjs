@@ -92,7 +92,7 @@ await check('tied: the cleaner earlier take is kept, and marked as picked on del
     const { groups, cuts } = det.groupsToCuts(tieWords, tieGroup(true), 60);
     assert.equal(groups[0].keptTake, 1);
     assert.equal(groups[0].deliveryPick, true);
-    assert.ok(cuts[0].start >= 5, 'the hesitant later take is the one cut');
+    assert.ok(cuts[0].start >= 5 - 0.15 - 1e-6 && cuts[0].start > tieWords[7].end, 'the hesitant later take is the one cut');
 });
 await check('not tied: the AI pick (last take) stands', () => {
     const { groups } = det.groupsToCuts(tieWords, tieGroup(false), 60);
@@ -126,6 +126,22 @@ await check('groups carry ids in time order; every listed removal is in the cuts
     assert.ok(r.duration > 0);
 });
 
+await check('a cut leaves a breath before the kept take and never touches its first word', () => {
+    // dropped take, 0.8 s hesitation, kept take
+    const w = [...speak('I started this company because.', 0), ...speak('I started this company because I was bored.', 2.55)];
+    const { cuts, groups } = det.groupsToCuts(w, [{ attempts: [{ start: 0, text: 'I started this company because.' }, { start: 2.55, text: 'I started this company because I was bored.' }], keep: 1 }], 60);
+    const keptStart = groups[0].kept.start;
+    const breath = keptStart - cuts[0].end;
+    assert.ok(breath >= 0.119 && breath <= 0.121, `breath ${breath.toFixed(3)} s`);
+    assert.ok(cuts[0].end < keptStart, 'kept word untouched');
+    assert.ok(Math.abs(cuts[0].start - 0) < 1e-6, 'starts at the very beginning (nothing before it)');
+});
+await check('before a dropped take a long pause is left to the silence step (cut reaches back 0.15 s at most)', () => {
+    const w = [...speak('Intro line here.', 0), ...speak('So the plan is.', 4), ...speak('So the plan is simple.', 5.7)];
+    const { cuts } = det.groupsToCuts(w, [{ attempts: [{ start: 4, text: 'So the plan is.' }, { start: 5.7, text: 'So the plan is simple.' }], keep: 1 }], 60);
+    assert.ok(Math.abs(cuts[0].start - (4 - 0.15)) < 1e-6, `start ${cuts[0].start}`);
+});
+
 console.log('\n5 · Client helpers');
 await check('all groups ticked → same kept segments as the server', async () => {
     const words = [
@@ -140,7 +156,7 @@ await check('all groups ticked → same kept segments as the server', async () =
     assert.deepEqual(all.activeSegments.map(s => [s.start.toFixed(3), s.end.toFixed(3)]), r.activeSegments.map(s => [s.start.toFixed(3), s.end.toFixed(3)]));
     const one = src.activeSegmentsForGroups(r.groups, ['g2'], r.duration);
     assert.equal(one.removedRanges.length, 1);
-    assert.ok(one.removedRanges[0].start >= 10, 'only the second group is cut');
+    assert.ok(one.removedRanges[0].start >= 10 - 0.15 - 1e-6, 'only the second group is cut');
     assert.equal(src.activeSegmentsForGroups(r.groups, [], 20).activeSegments.length, 1, 'nothing ticked → whole video kept');
 });
 await check('loudness track: 50 peaks/s → 10 values/s, max of each window', () => {
@@ -172,11 +188,11 @@ await check('degraded note: some parts vs all', () => {
 console.log('\n6 · Wiring');
 const ctrl = read('controllers/aiAgentController.js');
 const engine = read('client/src/agent/MediaExecutionEngine.js');
-await check('route: gpt-4o-mini first, then the chat provider, then Gemini; cut-off answers move on', () => {
+await check('route: gpt-4o first, then the chat provider, then Gemini; cut-off answers move on', () => {
     const chainFn = ctrl.slice(ctrl.indexOf('function retakeProviders()'), ctrl.indexOf('async function retakeComplete'));
     const iOpen = chainFn.indexOf("provider: 'openai'"), iPrim = chainFn.indexOf('primary !== \'openai\''), iGem = chainFn.indexOf("provider: 'gemini'");
     assert.ok(iOpen > 0 && iOpen < iPrim && iPrim < iGem, 'order openai → primary → gemini');
-    assert.match(chainFn, /RETAKE_OPENAI_MODEL \|\| 'gpt-4o-mini'/);
+    assert.match(chainFn, /RETAKE_OPENAI_MODEL \|\| 'gpt-4o'/);
     assert.match(ctrl, /finish_reason === 'length'\) throw/);
     assert.match(ctrl, /loudness: cleanLoudness\(loudness\)/);
     assert.match(ctrl, /degraded:\s+result\.degraded/);

@@ -671,7 +671,8 @@ await check('silence pacing and zoom follow the style; explicit values win', asy
     assert.equal(r.steps[0].reframe_mode, 'face');
     S.getState().setEditingStyle(null);
     r = await plan('Remove silences');
-    assert.equal(r.steps[0].min_duration, 0.5); assert.equal(r.steps[0].padding, 0.1);
+    // 0.12 s: the floor that keeps a breath and protects word edges (2027-01-01).
+    assert.equal(r.steps[0].min_duration, 0.5); assert.equal(r.steps[0].padding, 0.12);
     r = await plan('make it more dynamic');
     assert.equal(r.steps[0].style, 'dynamic');
     r = await plan('Set the aspect ratio to 9:16');

@@ -3140,9 +3140,9 @@ Respond ONLY with valid JSON: {"newOrder": ["id1","id2",...], "reasoning": "one 
 // best take; cuts are aligned back onto word boundaries; ties the AI reports
 // are broken on delivery (pauses, fillers, loudness steadiness).
 //
-// Model: OpenAI gpt-4o-mini first (RETAKE_OPENAI_MODEL, Marc's choice on
-// 2026-12-31: retakes are judgement-heavy and Groq's small answer budget
-// broke long videos), then the chat provider (e.g. Groq), then Gemini. Each
+// Model: OpenAI gpt-4o first (RETAKE_OPENAI_MODEL; Marc's choices: mini on
+// 2026-12-31, then gpt-4o on 2027-01-01 because reworded retakes were missed),
+// then the chat provider (e.g. Groq), then Gemini. Each
 // piece of a long video walks that chain on its own; a piece no provider
 // answers falls back to exact repeats only, and the response says so
 // (`degraded`). Covered by aiGate (one AI operation per request).
@@ -3151,7 +3151,7 @@ function retakeProviders() {
     const chain = [];
     if (isAIConfigured({ provider: 'openai', capability: 'chat' })) {
         const client = getAIClient({ provider: 'openai', capability: 'chat' });
-        if (client) chain.push({ name: 'openai', client, model: process.env.RETAKE_OPENAI_MODEL || 'gpt-4o-mini', json: true, maxTokens: 3000 });
+        if (client) chain.push({ name: 'openai', client, model: process.env.RETAKE_OPENAI_MODEL || 'gpt-4o', json: true, maxTokens: 3000 });
     }
     const primary = resolveProvider({ capability: 'chat' });
     if (primary !== 'openai' && openai) {

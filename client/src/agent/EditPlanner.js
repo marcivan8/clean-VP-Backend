@@ -1291,7 +1291,11 @@ export class EditPlanner {
         const pace = stylePacing(useTimelineStore.getState().editingStyle);
         return {
             min_duration: constraints.min_duration || pace?.minSilence || 0.5,
-            padding:      constraints.padding      || pace?.padding    || 0.1,
+            // `padding` is kept on BOTH sides of speech, so it is also the
+            // breath left at the join (2 × padding). 0.05 s clipped word edges
+            // (speech-to-text word times are often a little late/early) and
+            // glued sentences together; 0.12 s is the floor for style values.
+            padding:      constraints.padding      || Math.max(0.12, pace?.padding || 0.12),
         };
     }
 

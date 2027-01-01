@@ -140,14 +140,29 @@ function applyPaddingToSegments(segments, padding, totalDuration) {
 // Sends the full word-timestamp list to GPT-4o and gets back a list of ranges
 // to cut, with per-range confidence scores (0–1). Cuts with confidence >= 0.8
 // are applied; lower-confidence cuts are silently skipped (conservative).
+// Long transcripts are read in pieces: one call per ~350 words. The whole
+// transcript used to go in ONE call; on Groq (800 answer tokens, 8,000 tokens
+// a minute) anything long was cut off or refused, and the job fell back to
+// the um/uh keyword list for the whole video, which is why hesitations stayed.
+const FILLER_CHUNK_WORDS = 350;
+
 async function gptSemanticFillerAnalysis(words, openai, language = 'auto', requestedFillers = []) {
-    // Build a compact representation: index, start, end, word
-    const wordList = words.map((w, i) => ({
-        i,
-        s: parseFloat((w.start || 0).toFixed(3)),
-        e: parseFloat((w.end   || 0).toFixed(3)),
-        w: w.word,
-    }));
+    const pieces = [];
+    for (let from = 0; from < words.length; from += FILLER_CHUNK_WORDS) pieces.push(words.slice(from, from + FILLER_CHUNK_WORDS));
+    const cuts = [];
+    let failed = 0;
+    for (const piece of pieces) {
+        const got = await semanticFillerPiece(piece, openai, language, requestedFillers);
+        if (got === null) { failed++; cuts.push(...keywordFillerSpans(piece)); } else cuts.push(...got);
+    }
+    if (failed === pieces.length) return null; // all pieces failed: caller uses the keyword fallback
+    if (failed) console.warn(`[gptSemanticFiller] ${failed}/${pieces.length} piece(s) used the keyword fallback`);
+    return cuts;
+}
+
+async function semanticFillerPiece(words, openai, language = 'auto', requestedFillers = []) {
+    // Compact lines "start end word" (about a third of the JSON's tokens).
+    const wordLines = words.map(w => `${Number(w.start || 0).toFixed(2)} ${Number(w.end || 0).toFixed(2)} ${w.word}`).join('\n');
 
     // The speaker's language, so the filler/hesitation examples below actually
     // match what they'll say -- without this the prompt only ever gave English
@@ -183,8 +198,10 @@ DO NOT CUT:
 - Never cut mid-sentence unless it is a clear false start
 ${requestedFillers.length ? `- The user specifically asked to remove these terms only when they function as fillers: ${requestedFillers.join(', ')}. Keep every use that carries meaning (for example, causal "du coup" or corrective "en fait").` : ''}
 
-Words (JSON array with index i, start s, end e, word w):
-${JSON.stringify(wordList)}
+Also CUT hesitations: a word or two said and dropped ("so the, the plan"), a stutter on the first sound, a trailing "and..." / "et..." that leads nowhere, and "no wait" / "sorry" before the speaker corrects themselves.
+
+Words, one per line as "start end word" (seconds):
+${wordLines}
 
 Respond ONLY with valid JSON:
 {
@@ -195,7 +212,7 @@ Respond ONLY with valid JSON:
 
     try {
         const isGroq = resolveProvider({ capability: 'chat' }) === 'groq';
-        const maxTokens = isGroq ? 800 : 2048;
+        const maxTokens = isGroq ? 1600 : 2048;
 
         let completion = null;
         try {
@@ -248,9 +265,9 @@ Respond ONLY with valid JSON:
         if (isQuotaExhausted(err)) {
             console.warn('[gptSemanticFiller] OpenAI quota exhausted — using keyword fallback immediately');
         } else {
-            console.warn('[gptSemanticFiller] GPT-4o call failed, using keyword fallback:', err.message);
+            console.warn('[gptSemanticFiller] GPT-4o call failed, using keyword fallback for this piece:', err.message);
         }
-        return null; // triggers fallback
+        return null; // this piece falls back to keywords
     }
 }
 
@@ -298,6 +315,39 @@ function keywordFillerSpans(words) {
     }
     if (current) spans.push(current);
     return spans;
+}
+
+// ── Remove the pauses around a filler, keep a breath ──────────────────────────────────────────
+// A filler was cut exactly on its own word edges, so the pauses on both sides
+// stayed: "I … um … think" became "I … … think", which still sounds hesitant.
+// The cut now also takes the pause before and after, leaving FILLER_BREATH_SEC
+// (or half the pause when shorter) next to the words that stay. A pause over
+// FILLER_MAX_ABSORB_SEC is left to the silence step (editing style).
+const FILLER_BREATH_SEC = 0.12;
+const FILLER_MAX_ABSORB_SEC = 1.0;
+
+function widenFillerCuts(cuts, words) {
+    const sorted = (Array.isArray(words) ? words : [])
+        .map(w => ({ start: Number(w.start), end: Number(w.end) }))
+        .filter(w => Number.isFinite(w.start) && Number.isFinite(w.end))
+        .sort((a, b) => a.start - b.start);
+    return cuts.map(c => {
+        let prevEnd = null, nextStart = null;
+        for (const w of sorted) {
+            if (w.end <= c.start + 0.01) prevEnd = w.end;
+            else if (w.start >= c.end - 0.01) { nextStart = w.start; break; }
+        }
+        let start = c.start, end = c.end;
+        if (prevEnd != null) {
+            const gap = c.start - prevEnd;
+            if (gap > 0 && gap <= FILLER_MAX_ABSORB_SEC) start = prevEnd + Math.min(FILLER_BREATH_SEC, gap / 2);
+        }
+        if (nextStart != null) {
+            const gap = nextStart - c.end;
+            if (gap > 0 && gap <= FILLER_MAX_ABSORB_SEC) end = nextStart - Math.min(FILLER_BREATH_SEC, gap / 2);
+        }
+        return end > start ? { ...c, start: Math.min(start, c.start), end: Math.max(end, c.end) } : c;
+    });
 }
 
 // ── Build activeSegments by inverting cut spans ──────────────────────────────────────────────
@@ -377,6 +427,7 @@ async function detectFillerWords(inputPath, language = 'auto', tempDir = null, p
             console.log(`[detectFillerWords] 📝 Keyword fallback: ${cutSpans.length} filler spans identified`);
         }
 
+        cutSpans = widenFillerCuts(cutSpans, words);
         const activeSegments = invertCutsToSegments(cutSpans, totalDuration);
         // Filler spans are word-grounded edits. Padding the retained ranges can
         // trim a neighboring spoken word, so only silence removal uses padding.
@@ -1142,3 +1193,8 @@ Return ONLY valid JSON: {"p":[{"i":N,"v":0.0-1.0,"z":"wide"|"medium"|"close"}]}`
             throw new Error(`Unknown audio action: ${action}`);
     }
 };
+
+// Exported for tests.
+module.exports.widenFillerCuts = widenFillerCuts;
+module.exports.gptSemanticFillerAnalysis = gptSemanticFillerAnalysis;
+module.exports.FILLER_CHUNK_WORDS = FILLER_CHUNK_WORDS;

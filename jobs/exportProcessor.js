@@ -1310,7 +1310,28 @@ const JOIN_AUDIO_CONCURRENCY = 4;
  * @param {{ tmpDir: string, audioBitrate?: string, bin?: string }} opts
  * @returns {Promise<{ segments: number, silentSegments: number, audioSeconds: number }>}
  */
-async function joinSegments(segments, outputPath, { tmpDir, audioBitrate = '192k', bin = ffmpegPath, durations = null } = {}) {
+// A hard cut in the middle of a waveform clicks. At every real cut (not where
+// two pieces simply continue the same recording) the sound fades out and in
+// over JOIN_FADE_SEC: too short to hear as a fade, long enough to remove the
+// click. `cuts[i]` is true when the join after segment i is a real cut.
+const JOIN_FADE_SEC = 0.012;
+
+/** Which joins are real cuts: different source, a jump in source time, or a speed change. */
+function joinCutFlags(clips) {
+    const list = Array.isArray(clips) ? clips : [];
+    return list.slice(0, -1).map((a, i) => {
+        const b = list[i + 1];
+        if (!a || !b) return true;
+        const src = (c) => c.assetId || c.sourceUrl || c.url || c.src || null;
+        if (!src(a) || src(a) !== src(b)) return true;
+        const speedA = Number(a.speed) || 1, speedB = Number(b.speed) || 1;
+        if (Math.abs(speedA - speedB) > 1e-3) return true;
+        const aEnd = (Number(a.offset) || 0) + (Number(a.duration) || 0) * speedA;
+        return Math.abs(aEnd - (Number(b.offset) || 0)) > 0.05;
+    });
+}
+
+async function joinSegments(segments, outputPath, { tmpDir, audioBitrate = '192k', bin = ffmpegPath, durations = null, cuts = null } = {}) {
     const probes = await Promise.all(segments.map(probeSegment));
     const missing = probes.findIndex(p => !p.videoDuration);
     if (missing !== -1) throw new Error(`segment ${missing + 1} has no readable video length`);
@@ -1339,8 +1360,12 @@ async function joinSegments(segments, outputPath, { tmpDir, audioBitrate = '192k
             const i = next++;
             const dur = lengths[i].toFixed(6);
             const wav = path.join(tmpDir, `join-audio-${i}.wav`);
+            const fade = Math.min(JOIN_FADE_SEC, lengths[i] / 4);
+            const fadeIn = Array.isArray(cuts) && i > 0 && cuts[i - 1] === true;
+            const fadeOut = Array.isArray(cuts) && i < segments.length - 1 && cuts[i] === true;
+            const fades = `${fadeIn ? `,afade=t=in:st=0:d=${fade.toFixed(4)}` : ''}${fadeOut ? `,afade=t=out:st=${(lengths[i] - fade).toFixed(6)}:d=${fade.toFixed(4)}` : ''}`;
             const args = probes[i].hasAudio
-                ? ['-y', '-v', 'error', '-i', segments[i], '-map', '0:a:0', '-af', `aresample=${JOIN_SAMPLE_RATE},aformat=sample_fmts=s16:channel_layouts=stereo,apad`, '-t', dur, '-c:a', 'pcm_s16le', wav]
+                ? ['-y', '-v', 'error', '-i', segments[i], '-map', '0:a:0', '-af', `aresample=${JOIN_SAMPLE_RATE},aformat=sample_fmts=s16:channel_layouts=stereo,apad,atrim=0:${dur}${fades}`, '-t', dur, '-c:a', 'pcm_s16le', wav]
                 : ['-y', '-v', 'error', '-f', 'lavfi', '-i', `anullsrc=channel_layout=stereo:sample_rate=${JOIN_SAMPLE_RATE}`, '-t', dur, '-c:a', 'pcm_s16le', wav];
             await runFfmpegArgs(bin, args);
             wavs[i] = wav;
@@ -4144,7 +4169,11 @@ module.exports = async function processExportJob(job) {
         // R182: pictures stream-copied, sound rebuilt once so it cannot drift
         // and a clip without audio cannot silence the export (joinSegments).
         const durations = segOutputStarts.map((start, i) => (i + 1 < segOutputStarts.length ? segOutputStarts[i + 1] : cumulativeOut) - start);
-        const joined = await joinSegments(segments, outputPath, { tmpDir, audioBitrate, durations: durations.length === segments.length ? durations : null });
+        const joined = await joinSegments(segments, outputPath, {
+            tmpDir, audioBitrate,
+            durations: durations.length === segments.length ? durations : null,
+            cuts: segClips.length === segments.length ? joinCutFlags(segClips) : null,
+        });
         console.log(`  ✅ Concatenated ${joined.segments} segments (sound rebuilt: ${joined.audioSeconds.toFixed(2)} s${joined.silentSegments ? `, ${joined.silentSegments} without audio filled with silence` : ''})`);
     }
 
@@ -5749,6 +5778,7 @@ module.exports.rotationFromProbeStream = rotationFromProbeStream;
 module.exports.buildSmoothZoomFilter = buildSmoothZoomFilter;
 module.exports.atempoChain = atempoChain;
 module.exports.joinSegments = joinSegments;
+module.exports.joinCutFlags = joinCutFlags;
 module.exports.restoreSegmentAudioIfMissing = restoreSegmentAudioIfMissing;
 // R100 — pure helpers, exported for scripts/test_base_clip_transform_export.mjs.
 module.exports.fitContainSizePx = fitContainSizePx;

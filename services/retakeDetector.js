@@ -43,6 +43,10 @@ const MAX_CUT_SEC = 20;
 const MAX_GROUP_SPAN_SEC = 90;
 const MAX_TOTAL_CUT_RATIO = 0.4;
 const EDGE_PAD = 0.04;
+// Silence left at a retake cut, next to the speech that stays (each side).
+const BREATH_SEC = 0.12;
+// How far a cut reaches back before a dropped take's first word.
+const LEAD_SEC = 0.15;
 
 /** Comparable form of a word: lower case, no accents, letters/digits only. */
 function norm(word) {
@@ -135,10 +139,38 @@ function findRestarts(words, { minRun = 2, maxGap = 40 } = {}) {
 
 function fmt(t) { return `${Number(t).toFixed(1)}s`; }
 
+/**
+ * "Same idea, other words" hints: two lines within `maxGap` seconds sharing
+ * most of their meaningful words (length ≥ 4, not a stop word), in any order.
+ * The exact-opening scan (findRestarts) cannot see a reworded retake; this
+ * points the AI at the candidates. Returns [{ a, b }] line pairs.
+ */
+function findRewordedCandidates(lines, { maxGap = 45, minShared = 2, minRatio = 0.5 } = {}) {
+    const bag = (text) => new Set(String(text).split(/\s+/).map(norm).filter(t => t.length >= 4 && !STOP.has(t) && !DISCOURSE.has(t)));
+    const bags = lines.map(l => bag(l.text));
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+        if (bags[i].size < 2) continue;
+        for (let j = i + 1; j < lines.length; j++) {
+            if (lines[j].start - lines[i].end > maxGap) break;
+            if (bags[j].size < 2) continue;
+            let shared = 0;
+            for (const t of bags[i]) if (bags[j].has(t)) shared++;
+            if (shared >= minShared && shared / Math.min(bags[i].size, bags[j].size) >= minRatio) {
+                out.push({ a: lines[i], b: lines[j] });
+                break; // nearest candidate for this line
+            }
+        }
+    }
+    return out;
+}
+
 function buildPrompt(words, { language = null } = {}) {
     const lines = buildLines(words);
     const hints = findRestarts(words).slice(0, 60)
         .map(h => `${fmt(h.at)} → ${fmt(h.againAt)} ("${words.slice(h.i, h.i + h.n).map(w => w.word).join(' ')}")`);
+    const reworded = findRewordedCandidates(lines).slice(0, 40)
+        .map(p => `${fmt(p.a.start)} ↔ ${fmt(p.b.start)}`);
     const transcript = lines.map(l => `[${fmt(l.start)}] ${l.text}`).join('\n');
     return `You are a professional video editor cleaning up a talking-head recording${language ? ` (language: ${language})` : ''}.
 The speaker often restarts a sentence to get a better take: they say it 2, 3 or more times in a row.
@@ -153,8 +185,13 @@ Do NOT group: intentional repetition (lists, emphasis, a refrain, a callback lat
 
 For each attempt give "start" (the timestamp in seconds where it begins, from the transcript) and "text": the EXACT words of that attempt copied from the transcript, from its first word up to where the speaker stopped (the kept attempt: up to the end of its sentence). Never invent or translate words.
 
-Possible restarts found automatically (may include false alarms):
+Reworded retakes are the ones most often missed: the speaker says the SAME idea again in different words ("We grew fast in year one" → "In our first year we grew really fast"), often after a pause, a "no wait", "let me say that again", "sorry", or a laugh. Treat those as attempts of one group even when no word is shared at the start. Check every pair listed below.
+
+Possible restarts found automatically (same opening said again; may include false alarms):
 ${hints.length ? hints.join('\n') : '(none)'}
+
+Lines that share most of their meaningful words (possibly the same idea reworded; may include false alarms):
+${reworded.length ? reworded.join('\n') : '(none)'}
 
 Transcript:
 ${transcript}
@@ -315,10 +352,30 @@ function groupsToCuts(words, rawGroups, duration, { loudness = null } = {}) {
         clean.forEach((a, n) => {
             if (a === kept) return;
             const next = clean[n + 1];
-            const start = words[a.from].start;
-            // Up to the next attempt (removes the hesitation between takes),
-            // but never into the kept take.
-            const end = next ? words[next.from].start : words[a.to].end;
+            // The cut swallows the hesitation between the dropped take and
+            // the next one, leaving a breath (BREATH_SEC, or half the pause
+            // when it is shorter) before the speech that stays. It used to run from the
+            // dropped take's first word exactly to the next take's first
+            // word: the next take's first sound was clipped whenever the
+            // word timestamp was late, and the join had no breath at all.
+            const prevEnd = a.from > 0 ? words[a.from - 1].end : null;
+            const firstStart = words[a.from].start;
+            // Before the dropped take: only reach back far enough to catch
+            // its first sound (LEAD_SEC); how much of a longer pause stays is
+            // the silence step's call, which follows the editing style.
+            const start = prevEnd == null
+                ? Math.max(0, firstStart - LEAD_SEC)
+                : Math.min(firstStart, Math.max(firstStart - LEAD_SEC, prevEnd + Math.min(BREATH_SEC, Math.max(0, firstStart - prevEnd) / 2)));
+            let end;
+            if (next) {
+                const nextStart = words[next.from].start;
+                const beforeNextEnd = words[next.from - 1]?.end ?? words[a.to].end;
+                end = nextStart - Math.min(BREATH_SEC, Math.max(0, nextStart - beforeNextEnd) / 2);
+            } else {
+                const lastEnd = words[a.to].end;
+                const after = words[a.to + 1]?.start;
+                end = after == null ? lastEnd : Math.max(lastEnd, after - Math.min(BREATH_SEC, Math.max(0, after - lastEnd) / 2));
+            }
             if (end - start > MAX_CUT_SEC || end <= start) return;
             if (start < words[kept.to].end && end > words[kept.from].start) return;
             groupCuts.push({ start, end, text: words.slice(a.from, a.to + 1).map(w => w.word).join(' ') });
@@ -490,5 +547,5 @@ async function detectRetakes(words, opts = {}) {
 module.exports = {
     detectRetakes,
     // exported for tests
-    norm, cleanWords, buildLines, findRestarts, buildPrompt, alignQuote, deliveryScore, groupsToCuts, fallbackGroups, activeSegmentsFromCuts, parseJson,
+    norm, cleanWords, buildLines, findRestarts, findRewordedCandidates, buildPrompt, alignQuote, deliveryScore, groupsToCuts, fallbackGroups, activeSegmentsFromCuts, parseJson,
 };

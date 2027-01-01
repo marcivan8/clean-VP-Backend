@@ -98,7 +98,7 @@ async function exportCuts(name, n, len, { firstSource = SRC } = {}) {
 
         console.log('\n§3 wiring');
         const src = fs.readFileSync(path.join(ROOT, 'jobs/exportProcessor.js'), 'utf8');
-        ok(/const joined = await joinSegments\(segments, outputPath, \{ tmpDir, audioBitrate, durations/.test(src), 'STEP 2 joins through joinSegments with the timeline lengths');
+        ok(/const joined = await joinSegments\(segments, outputPath, \{\s*tmpDir, audioBitrate,\s*durations/.test(src), 'STEP 2 joins through joinSegments with the timeline lengths');
         ok(!/inputOptions\(\['-f', 'concat', '-safe', '0'\]\)\s*\.videoCodec\('copy'\)\s*\.audioCodec\('copy'\)/.test(src), 'the old stream-copied audio concat is gone');
     } catch (err) {
         fail++; console.log('  ✗ export failed:', err.message);
