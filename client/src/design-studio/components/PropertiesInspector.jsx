@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { copyLayerProperties, pasteLayerProperties } from '../designSystem.js';
 import { EDITOR_FONT_FAMILIES } from '../../lib/editorFonts.js';
+import { effectiveFill, colorInputValue, hasNoFill, DEFAULT_TEXT_GRADIENT, DEFAULT_TEXT_SHADOW, DEFAULT_TEXT_GLOW } from '../textStyle.js';
 
 const DESIGN_STUDIO_FONT_FAMILIES = [...new Set([
     'Plus Jakarta Sans',
@@ -69,6 +70,132 @@ function GeometryNumberInput({ value, min = -100000, max = 100000, onCommit, sty
         onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
         style={{ width: '100%', background: 'transparent', border: 'none', color: '#0F172A', fontSize: '12px', outline: 'none', ...style }}
     />;
+}
+
+const fieldBox = { display: 'flex', alignItems: 'center', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '4px 8px' };
+const fieldLabel = { color: '#94A3B8', fontSize: '11px', marginRight: '4px', whiteSpace: 'nowrap' };
+const fieldInput = { width: '100%', background: 'transparent', border: 'none', color: '#0F172A', fontSize: '12px', outline: 'none' };
+const segButton = (active) => ({ flex: 1, padding: '5px 0', fontSize: 11, border: '1px solid #E2E8F0', background: active ? '#E0F7FA' : '#F8FAFC', color: active ? '#0B7C91' : '#475569', fontWeight: active ? 700 : 500, cursor: 'pointer' });
+const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+
+/** Line height, letter spacing, and where the text sits inside its box. */
+function TextLayoutControls({ layer, onChange }) {
+    const h = layer.textAlign || 'left';
+    const v = layer.verticalAlign || 'top';
+    return (
+        <div style={{ marginTop: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '8px' }}>
+                <label style={fieldBox}>
+                    <span style={fieldLabel}>Line height</span>
+                    <input type="number" step="0.05" min="0.6" max="4" aria-label="Line height" value={num(layer.lineHeight, 1.15)}
+                        onChange={(e) => onChange('lineHeight', Math.max(0.6, Math.min(4, num(e.target.value, 1.15))))} style={fieldInput} />
+                </label>
+                <label style={fieldBox}>
+                    <span style={fieldLabel}>Spacing</span>
+                    <input type="number" step="0.5" min="-20" max="100" aria-label="Letter spacing" value={num(layer.letterSpacing, 0)}
+                        onChange={(e) => onChange('letterSpacing', Math.max(-20, Math.min(100, num(e.target.value, 0))))} style={fieldInput} />
+                </label>
+            </div>
+            <div role="group" aria-label="Horizontal alignment" style={{ display: 'flex', marginBottom: 6 }}>
+                {[['left', 'Left'], ['center', 'Centre'], ['right', 'Right']].map(([id, label]) => (
+                    <button key={id} type="button" aria-pressed={h === id} onClick={() => onChange('textAlign', id)} style={segButton(h === id)}>{label}</button>
+                ))}
+            </div>
+            <div role="group" aria-label="Vertical alignment" style={{ display: 'flex', marginBottom: 8 }}>
+                {[['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']].map(([id, label]) => (
+                    <button key={id} type="button" aria-pressed={v === id} onClick={() => onChange('verticalAlign', id)} style={segButton(v === id)}>{label}</button>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+/** Gradient, shadow and glow. Each one is off until switched on. */
+function TextEffectControls({ layer, onChange }) {
+    const grad = layer.textGradient;
+    const shadow = layer.textShadow;
+    const glow = layer.textGlow;
+    const toggle = (key, on, value) => onChange(key, on ? value : null);
+    const row = { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 };
+    const colour = (value, label, set) => (
+        <input type="color" aria-label={label} value={colorInputValue(value)} onChange={(e) => set(e.target.value)}
+            style={{ width: 26, height: 26, border: 'none', borderRadius: 4, background: 'transparent', cursor: 'pointer' }} />
+    );
+    const small = (value, label, min, max, set) => (
+        <label style={{ ...fieldBox, flex: 1 }}>
+            <span style={fieldLabel}>{label}</span>
+            <input type="number" min={min} max={max} aria-label={label} value={value} onChange={(e) => set(Math.max(min, Math.min(max, num(e.target.value, value))))} style={fieldInput} />
+        </label>
+    );
+    return (
+        <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: 8 }}>
+            <label style={row}>
+                <input type="checkbox" checked={!!grad} onChange={(e) => toggle('textGradient', e.target.checked, { ...DEFAULT_TEXT_GRADIENT, from: colorInputValue(layer.fill, DEFAULT_TEXT_GRADIENT.from) })} />
+                <span style={{ fontSize: 12, color: '#0F172A' }}>Gradient</span>
+            </label>
+            {grad && (
+                <div style={row}>
+                    {colour(grad.from, 'Gradient start', c => onChange('textGradient', { ...grad, from: c }))}
+                    {colour(grad.to, 'Gradient end', c => onChange('textGradient', { ...grad, to: c }))}
+                    {small(num(grad.angle, 0), 'Angle', -360, 360, a => onChange('textGradient', { ...grad, angle: a }))}
+                </div>
+            )}
+            <label style={row}>
+                <input type="checkbox" checked={!!shadow} onChange={(e) => toggle('textShadow', e.target.checked, { ...DEFAULT_TEXT_SHADOW })} />
+                <span style={{ fontSize: 12, color: '#0F172A' }}>Shadow</span>
+            </label>
+            {shadow && (
+                <div style={{ ...row, flexWrap: 'wrap' }}>
+                    {colour(shadow.color, 'Shadow colour', c => onChange('textShadow', { ...shadow, color: c }))}
+                    {small(num(shadow.blur, 8), 'Blur', 0, 80, b => onChange('textShadow', { ...shadow, blur: b }))}
+                    {small(num(shadow.y, 4), 'Y', -80, 80, y => onChange('textShadow', { ...shadow, y }))}
+                    {small(num(shadow.opacity, 60), 'Opacity', 0, 100, o => onChange('textShadow', { ...shadow, opacity: o }))}
+                </div>
+            )}
+            <label style={row}>
+                <input type="checkbox" checked={!!glow} onChange={(e) => toggle('textGlow', e.target.checked, { ...DEFAULT_TEXT_GLOW })} />
+                <span style={{ fontSize: 12, color: '#0F172A' }}>Glow</span>
+            </label>
+            {glow && (
+                <div style={row}>
+                    {colour(glow.color, 'Glow colour', c => onChange('textGlow', { ...glow, color: c }))}
+                    {small(num(glow.blur, 12), 'Size', 0, 80, b => onChange('textGlow', { ...glow, blur: b }))}
+                </div>
+            )}
+        </div>
+    );
+}
+
+/**
+ * The words of a text layer. Typed into a draft and written on blur (or
+ * Ctrl/Cmd+Enter), so one edit is one undo step rather than one per key. An
+ * emptied field keeps the previous words.
+ */
+function TextContentField({ layer, onCommit }) {
+    // Remounted (via its key) when the layer or its words change elsewhere.
+    const [draft, setDraft] = useState(String(layer?.text || ''));
+    const commit = () => {
+        if (!draft.trim()) { setDraft(String(layer?.text || '')); return; }
+        if (draft !== layer?.text) onCommit(draft);
+    };
+    return (
+        <label style={{ display: 'block', marginBottom: '8px' }}>
+            <span style={{ fontSize: '11px', color: '#94A3B8', display: 'block', marginBottom: '4px' }}>Text</span>
+            <textarea
+                aria-label="Text"
+                value={draft}
+                rows={Math.min(6, Math.max(2, draft.split('\n').length))}
+                disabled={!!layer?.locked}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={commit}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commit(); }
+                    if (e.key === 'Escape') { e.preventDefault(); setDraft(String(layer?.text || '')); }
+                }}
+                style={{ width: '100%', boxSizing: 'border-box', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '6px 8px', color: '#0F172A', fontSize: '12px', lineHeight: 1.4, outline: 'none', resize: 'vertical', fontFamily: 'inherit' }}
+            />
+        </label>
+    );
 }
 
 export default function PropertiesInspector({
@@ -648,6 +775,7 @@ export default function PropertiesInspector({
                         {primaryLayer.type === 'text' && (
                             <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: '12px' }}>
                                 <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 600, display: 'block', marginBottom: '8px' }}>TYPOGRAPHY</span>
+                                <TextContentField key={`${primaryLayer.id}:${primaryLayer.text || ''}`} layer={primaryLayer} onCommit={value => handleChange('text', value)} />
                                 <div style={{ marginBottom: '8px' }}>
                                     <select
                                         value={primaryLayer.fontFamily || 'Plus Jakarta Sans'}
@@ -679,22 +807,33 @@ export default function PropertiesInspector({
                                         </select>
                                     </div>
                                 </div>
+                                <TextLayoutControls layer={primaryLayer} onChange={handleChange} />
+                                <TextEffectControls layer={primaryLayer} onChange={handleChange} />
                             </div>
                         )}
 
                         {/* 5. Fill & Stroke */}
                         <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: '12px' }}>
                             <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 600, display: 'block', marginBottom: '8px' }}>FILL & STROKE</span>
+                            {/* The colour the canvas really paints: a layer with no explicit
+                                fill shows its type's default, not #0B7C91. A picture has no
+                                fill at all, so none is offered for it. */}
+                            {!hasNoFill(primaryLayer) && (<>
+                            {primaryLayer.type === 'text' && primaryLayer.textGradient && (
+                                <p style={{ margin: '0 0 6px', fontSize: 11, color: '#64748B' }}>The gradient below is drawn instead of this colour.</p>
+                            )}
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                                 <input
                                     type="color"
-                                    value={primaryLayer.fill && primaryLayer.fill.startsWith('#') ? primaryLayer.fill : '#0B7C91'}
+                                    aria-label="Fill colour"
+                                    value={colorInputValue(effectiveFill(primaryLayer))}
                                     onChange={(e) => handleChange('fill', e.target.value)}
                                     style={{ width: '28px', height: '28px', border: 'none', borderRadius: '4px', cursor: 'pointer', background: 'transparent' }}
                                 />
                                 <input
                                     type="text"
-                                    value={primaryLayer.fill || '#0B7C91'}
+                                    aria-label="Fill"
+                                    value={effectiveFill(primaryLayer)}
                                     onChange={(e) => handleChange('fill', e.target.value)}
                                     style={{ flex: 1, background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '6px 8px', color: '#0F172A', fontSize: '12px' }}
                                 />
@@ -720,6 +859,7 @@ export default function PropertiesInspector({
                                     />
                                 ))}
                             </div>
+                            </>)}
 
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '4px 8px' }}>

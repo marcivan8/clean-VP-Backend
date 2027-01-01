@@ -10,6 +10,9 @@
  * layer of type 'bg' (the canvas paints it separately).
  */
 import { sanitizeLayerPatch, isSafeFill } from './designVariations.js';
+import { withoutQuoted, asksToPreserve } from './quotedText.js';
+import { nameFromText, isGenericTextName } from './textStyle.js';
+import { measurerFor, textLayerHeight } from './textWrap.js';
 
 export const CREATABLE_TYPES = new Set(['rect', 'ellipse', 'star', 'line', 'badge', 'text', 'image', 'vector']);
 export const MAX_LAYERS = 80;
@@ -76,28 +79,42 @@ function safeVectorFields(src) {
     return patch;
 }
 
-/** Give AI-created text a box that can actually hold its type. */
-function fitTextLayerBounds(layer, format) {
+/**
+ * Give AI-created text a box that can actually hold its type. Text wraps to its
+ * box (textWrap.js), so the size the user or the model asked for is KEPT: the
+ * box widens to the longest line (up to the safe width) and grows tall enough
+ * for the wrapped lines. The font shrinks only when one single WORD is wider
+ * than the slide, which no wrapping can fix. It used to shrink whenever a line
+ * looked too wide, so "270 px on three lines" came out at three sizes.
+ */
+function fitTextLayerBounds(layer, format, { keepFontSize = false, warnings = null } = {}) {
     if (layer?.type !== 'text') return layer;
     const canvasW = Number(format?.w) || 1280;
     const canvasH = Number(format?.h) || 720;
     const fontSize = Math.max(8, Number(layer.fontSize) || 48);
-    const lines = String(layer.text || layer.content || '').split('\n');
-    const widest = Math.max(1, ...lines.map(line => [...line].length));
-    const estimatedWidth = widest * fontSize * 0.62 + 20;
-    const estimatedHeight = lines.length * fontSize * Math.max(1, Number(layer.lineHeight) || 1.15) + 10;
+    const text = String(layer.text || layer.content || '');
     const safeWidth = Math.max(80, canvasW - 96);
-    const safeHeight = Math.max(60, canvasH - 96);
-    let fittedFontSize = fontSize;
-    if (estimatedWidth > safeWidth) fittedFontSize = Math.max(8, Math.floor(fontSize * safeWidth / estimatedWidth));
-    const fittedWidth = Math.min(safeWidth, Math.max(Number(layer.w) || 300, widest * fittedFontSize * 0.62 + 20));
-    const fittedHeight = Math.min(safeHeight, Math.max(Number(layer.h) || 80, lines.length * fittedFontSize * Math.max(1, Number(layer.lineHeight) || 1.15) + 10));
+    const measure = measurerFor({ ...layer, fontSize });
+    const longestWord = Math.max(1, ...text.split(/\s+/).filter(Boolean).map(word => measure(word)));
+    // A size the user stated is kept even then, and the overflow is reported.
+    if (longestWord > safeWidth && keepFontSize && Array.isArray(warnings)) {
+        const word = text.split(/\s+/).filter(Boolean).reduce((a, b) => (measure(b) > measure(a) ? b : a), '');
+        warnings.push(`"${word.slice(0, 30)}" is wider than the slide at ${fontSize} px`);
+    }
+    const fittedFontSize = longestWord > safeWidth && !keepFontSize ? Math.max(8, Math.floor(fontSize * safeWidth / longestWord)) : fontSize;
+    const fittedMeasure = fittedFontSize === fontSize ? measure : measurerFor({ ...layer, fontSize: fittedFontSize });
+    const widestLine = Math.max(1, ...text.split('\n').map(line => fittedMeasure(line)));
+    // A kept size wider than the slide widens the box to its longest word, so
+    // the word runs past the edge (and is reported) instead of breaking apart.
+    const longestFitted = fittedFontSize === fontSize ? longestWord : Math.max(1, ...text.split(/\s+/).filter(Boolean).map(word => fittedMeasure(word)));
+    const fittedWidth = Math.round(Math.max(Math.min(safeWidth, Math.max(Number(layer.w) || 300, widestLine + 8)), longestFitted + 8));
+    const fittedHeight = Math.max(Number(layer.h) || 80, textLayerHeight({ ...layer, fontSize: fittedFontSize, w: fittedWidth }));
     let x = Number(layer.x) || 0;
     if (layer.textAlign === 'center') x -= (fittedWidth - (Number(layer.w) || 300)) / 2;
     else if (layer.textAlign === 'right') x -= fittedWidth - (Number(layer.w) || 300);
     x = Math.max(48, Math.min(canvasW - 48 - fittedWidth, x));
-    const y = Math.max(48, Math.min(canvasH - 48 - fittedHeight, Number(layer.y) || 0));
-    return { ...layer, x: Math.round(x), y: Math.round(y), w: Math.round(fittedWidth), h: Math.round(fittedHeight), fontSize: fittedFontSize };
+    const y = Math.max(0, Math.min(Math.max(0, canvasH - 48 - fittedHeight), Number(layer.y) || 0));
+    return { ...layer, x: Math.round(x), y: Math.round(y), w: fittedWidth, h: Math.round(fittedHeight), fontSize: fittedFontSize };
 }
 
 function makeEditablePart(src, groupId, originX = 0, originY = 0) {
@@ -127,14 +144,41 @@ export function buildComponentCatalog(components) {
     }));
 }
 
-/** Whether a prompt asks for a whole design rather than one change. */
-export function isBuildRequest(prompt) {
-    const s = String(prompt || '').toLowerCase().trim();
+/**
+ * Whether a prompt asks for a whole design rather than one change. A build
+ * REPLACES every layer but the background, so it must never be guessed on a
+ * canvas that already has work on it:
+ *   - quoted copy never counts ("set the text to 'Thumbnails, posts…'" is an edit);
+ *   - "keep the picture", "do not change anything else" → an edit, always;
+ *   - a long message (25+ words) is a brief only on an EMPTY canvas. It used
+ *     to be a build anywhere, so a careful, detailed edit on a carousel slide
+ *     wiped its picture and texts.
+ * @param {string} prompt
+ * @param {{ canvasHasContent?: boolean }} [opts]
+ */
+export function isBuildRequest(prompt, { canvasHasContent = false } = {}) {
+    const s = withoutQuoted(prompt).toLowerCase().trim();
+    if (canvasHasContent && asksToPreserve(prompt)) return false;
     const words = s.split(/\s+/).filter(Boolean).length;
     const creates = /^(please\s+)?(create|design|make|build|generate|draft|compose|produce|cr[ée]e|cr[ée]er|fais|faire|g[ée]n[èe]re|g[ée]n[ée]rer|con[çc]ois|r[ée]alise)\b/.test(s);
     const wholeThing = /\b(thumbnail|miniature|poster|affiche|cover|couverture|banner|banni[èe]re|ad\b|pub\b|publicit|post\b|visual|visuel|design|layout|flyer|card|carte|story)\b/.test(s);
-    return (creates && wholeThing) || words >= 25;
+    if (creates && wholeThing) return true;
+    return !canvasHasContent && words >= 25;
 }
+
+const PLACEHOLDER_WORDS = /^(?:headline|heading|title|subtitle|subline|body|body text|caption|label|text|kicker|cta|your text here|type something|lorem ipsum.*)$/i;
+/** A model "update" that writes a template word or the layer's name over real copy. */
+export function isPlaceholderText(value, target = {}) {
+    const v = String(value || '').trim();
+    if (!v) return true;
+    if (/\{\{[^}]*\}\}/.test(v)) return true;
+    if (PLACEHOLDER_WORDS.test(v) && !PLACEHOLDER_WORDS.test(String(target.text || '').trim())) return true;
+    const name = String(target.name || '').trim();
+    return !!name && v.toLowerCase() === name.toLowerCase() && v !== String(target.text || '').trim();
+}
+
+/** True when a canvas holds anything besides its background. */
+export const hasCanvasContent = (layers) => Array.isArray(layers) && layers.some(l => l && l.type !== 'bg' && l.id !== 'background');
 
 function placeComponent(op, components, format) {
     const cmp = components.find(c => c.id === op.componentId);
@@ -165,10 +209,22 @@ function placeComponent(op, components, format) {
 /**
  * @param {Array} layers     current layers
  * @param {Array} operations the model's operations
- * @param {{ components?: Array, media?: Array, format?: {w,h}, mode?: 'edit'|'build' }} ctx
+ * @param {{ components?: Array, media?: Array, format?: {w,h}, mode?: 'edit'|'build', allowDelete?: boolean }} ctx
+ *   allowDelete: false refuses every delete_layer (reported as skipped). The
+ *   chat passes false unless the user asked to remove or replace something:
+ *   "keep the picture" must never cost the picture because the model chose to
+ *   rebuild a slide by deleting and re-adding its layers.
+ *   lockedKeys: fields an update may not change (the words when the request
+ *   asked for none, sizes/colours the user stated, during the repair pass).
+ *   keepFontSizes: the request stated sizes, so text keeps them even when a word
+ *   is wider than the slide (reported in `warnings`) instead of shrinking.
+ *   A text update to a placeholder ("HEADLINE", "{{body}}") or to the layer's
+ *   own name is always refused: it replaced a real headline with "HEADLINE".
  * @returns {{ layers: Array, applied: number, skipped: Array<string>, selectIds: Array<string> }}
  */
-export function applyDesignOperations(layers, operations, { components = [], media = [], format = {}, mode = 'edit' } = {}) {
+export function applyDesignOperations(layers, operations, { components = [], media = [], format = {}, mode = 'edit', allowDelete = true, lockedKeys = [], keepFontSizes = false } = {}) {
+    const warnings = [];
+    const locked = new Set(Array.isArray(lockedKeys) ? lockedKeys : []);
     let next = (Array.isArray(layers) ? layers : []).map(l => ({ ...l }));
     const skipped = [];
     const selectIds = [];
@@ -209,7 +265,15 @@ export function applyDesignOperations(layers, operations, { components = [], med
             if (!Number.isFinite(layer.w) || !Number.isFinite(layer.h)) { layer.w = layer.w || 300; layer.h = layer.h || (src.type === 'text' ? 80 : 200); }
             if (!Number.isFinite(layer.x)) layer.x = 48;
             if (!Number.isFinite(layer.y)) layer.y = 48;
-            if (src.type === 'text') Object.assign(layer, fitTextLayerBounds(layer, format));
+            if (src.type === 'text') Object.assign(layer, fitTextLayerBounds(layer, format, { keepFontSize: keepFontSizes, warnings }));
+            // A text is named by its words, not "text".
+            // The role word the model used ("Headline", "Body") is kept as `role`,
+            // so later edits still know which text is which.
+            if (src.type === 'text' && isGenericTextName(layer)) {
+                const roleWord = String(layer.name || '').trim().toLowerCase();
+                if (roleWord && roleWord !== 'text' && !/^text_/.test(roleWord)) layer.role = roleWord.slice(0, 30);
+                layer.name = nameFromText(layer.text);
+            }
             next = [...next, layer];
             selectIds.push(layer.id);
             applied++;
@@ -242,11 +306,15 @@ export function applyDesignOperations(layers, operations, { components = [], med
             const target = next.find(l => l.id === id);
             if (!target) { skipped.push('a change to a layer that is not on the canvas'); continue; }
             const patch = sanitizeLayerPatch(op.patch || op.layer || {});
+            for (const key of locked) delete patch[key];
+            if (target.type === 'text' && typeof patch.text === 'string' && isPlaceholderText(patch.text, target)) delete patch.text;
             if (Object.keys(patch).length === 0) { skipped.push(`a change to "${target.name || id}" with nothing usable`); continue; }
+            if (target.type === 'text' && typeof patch.text === 'string' && isGenericTextName(target, target.text)) patch.name = nameFromText(patch.text);
             next = next.map(l => (l.id === id ? { ...l, ...patch } : l));
             applied++;
         } else if (kind === 'delete_layer') {
             const id = op.layerId || op.layer?.id;
+            if (!allowDelete) { skipped.push(`removing "${next.find(l => l.id === id)?.name || 'a layer'}", which you did not ask for`); continue; }
             if (!next.some(l => l.id === id)) { skipped.push('removing a layer that is not on the canvas'); continue; }
             next = next.filter(l => l.id !== id);
             applied++;
@@ -254,5 +322,5 @@ export function applyDesignOperations(layers, operations, { components = [], med
             skipped.push(`an unknown operation ("${kind}")`);
         }
     }
-    return { layers: next, applied, skipped, selectIds };
+    return { layers: next, applied, skipped, selectIds, warnings };
 }

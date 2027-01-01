@@ -52,7 +52,8 @@ check('slide counter filled', texts[1].includes('2/4') && texts[3].includes('4/4
 check('empty body line dropped, not left blank', !texts[2].some(t => t === '') && texts[2].length === 2, JSON.stringify(texts[2]));
 const bgs = pages.map(p => p.layers.find(l => l.type === 'bg')?.fill);
 check('same background on every slide', bgs.every(b => b === '#101820'), JSON.stringify(bgs));
-const headlineFont = pages.slice(1).map(p => p.layers.find(l => l.name === 'Headline')?.fontFamily);
+// R193: text layers are named by their words; the template's role word is kept as `role`.
+const headlineFont = pages.slice(1).map(p => p.layers.find(l => l.role === 'headline')?.fontFamily);
 check('inner slides share one layout', headlineFont.every(f => f === 'Anton'));
 check('page ids unique', new Set(pages.map(p => p.id)).size === pages.length);
 check('names: Cover … Call to action', pages[0].name === 'Cover' && pages[3].name === 'Call to action');

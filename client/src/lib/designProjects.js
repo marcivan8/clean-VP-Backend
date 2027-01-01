@@ -47,7 +47,9 @@ export function designState(payload = {}) {
                     .map(page => ({ id: String(page.id || '').slice(0, 60), name: String(page.name || '').slice(0, 40), layers: page.layers })),
                 activePageId: typeof payload.activePageId === 'string' ? payload.activePageId.slice(0, 60) : null,
             } : {}),
-            updatedAt: Date.now(),
+            // The local copy's own time, so the editor can tell on opening whether
+            // the browser holds a change the account never received.
+            updatedAt: Number.isFinite(Number(payload.updatedAt)) && Number(payload.updatedAt) > 0 ? Number(payload.updatedAt) : Date.now(),
         },
     };
 }

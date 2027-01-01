@@ -167,18 +167,28 @@ router.post('/:id/thumbnail', authMiddleware, upload.single('thumbnail'), async 
             console.log(`[projectRoutes] Thumbnail saved locally: ${thumbnailUrl}`);
         }
 
-        // Update the projects row in Supabase
-        const { error } = await supabaseAdmin
+        // Update the projects row in Supabase. Only the owner's row: the id comes
+        // from the URL, and without the user_id filter anyone signed in could
+        // point someone else's project thumbnail at an image of theirs (R27).
+        // The version suffix makes galleries load the new picture instead of a
+        // cached one (the object path never changes).
+        const versionedUrl = `${thumbnailUrl}?v=${Date.now()}`;
+        const { data: updated, error } = await supabaseAdmin
             .from('projects')
-            .update({ thumbnail_url: thumbnailUrl })
-            .eq('id', projectId);
+            .update({ thumbnail_url: versionedUrl })
+            .eq('id', projectId)
+            .eq('user_id', userId)
+            .select('id');
 
         if (error) {
             console.error('[projectRoutes] Supabase update failed:', error.message);
             return res.status(500).json({ error: 'Failed to persist thumbnail URL' });
         }
+        // R38: an update matching no row is not an error; a project that is not
+        // this user's reads exactly like a missing one.
+        if (!updated || updated.length === 0) return res.status(404).json({ error: 'Project not found' });
 
-        res.json({ thumbnailUrl });
+        res.json({ thumbnailUrl: versionedUrl });
     } catch (err) {
         console.error('[projectRoutes] Thumbnail upload error:', err);
         res.status(500).json({ error: err.message });

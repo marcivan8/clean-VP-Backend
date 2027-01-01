@@ -20,6 +20,7 @@
 import { isReferenceAsset } from '../utils/assetRoles.js';
 import { buildOriginalVideoUrl, buildVideoUrls } from '../utils/captureProjectThumbnail.js';
 import { captureSourceFrameCandidates } from './sourceFrameCapture.js';
+import { withoutQuoted } from './quotedText.js';
 
 export const CAROUSEL_MIN_SLIDES = 3;
 export const CAROUSEL_MAX_SLIDES = 10;
@@ -27,7 +28,9 @@ export const MAX_CAROUSEL_IMAGES = 16;
 const MAX_FRAMES = 8;
 const FRAMES_PER_VIDEO = 3;
 
-const fold = text => String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+// Quoted copy never decides anything: "make the text 'Thumbnails, carousels
+// and calendar'" is not a carousel request.
+const fold = text => withoutQuoted(text).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 /** "Make a carousel about…", "a 5-slide post for LinkedIn", French too. */
 export function isCarouselRequest(text) {

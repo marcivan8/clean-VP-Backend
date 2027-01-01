@@ -29,8 +29,12 @@ const textBtn = (primary, disabled) => ({
 
 export default function SlideStrip({
     pages, activeId, onSelect, onAdd, onDuplicate, onRemove, onMove,
-    renderThumb, onExport, exporting = null, maxPages = 20,
+    renderThumb, onExport, exporting = null, maxPages = 20, selectedIds = [],
 }) {
+    // Shift-click selects a range, Cmd/Ctrl-click adds one slide; Delete or the
+    // bin removes the selection (Undo is offered in the page's toast).
+    const selection = selectedIds.length ? selectedIds : [activeId];
+    const deleteCount = selection.length;
     const index = Math.max(0, pages.findIndex(p => p.id === activeId));
     const many = pages.length > 1;
     const full = pages.length >= maxPages;
@@ -39,19 +43,24 @@ export default function SlideStrip({
         <div data-slide-strip="true" style={{ background: '#F8FAFC', borderTop: `1px solid ${line}`, flexShrink: 0, zIndex: 20 }}>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', minWidth: 0 }}>
-                <div role="tablist" aria-label="Slides" style={{ display: 'flex', gap: 8, overflowX: 'auto', minWidth: 0, flex: '1 1 auto', paddingBottom: 2 }}>
+                <div role="tablist" aria-label="Slides" aria-multiselectable="true"
+                    onKeyDown={(e) => { if ((e.key === 'Delete' || e.key === 'Backspace') && many) { e.preventDefault(); e.stopPropagation(); onRemove(); } }}
+                    style={{ display: 'flex', gap: 8, overflowX: 'auto', minWidth: 0, flex: '1 1 auto', paddingBottom: 2 }}>
                     {pages.map((page, i) => {
                         const active = page.id === activeId;
+                        const picked = selectedIds.length > 0 && selectedIds.includes(page.id);
                         return (
                             <button
                                 key={page.id}
                                 type="button"
                                 role="tab"
-                                aria-selected={active}
-                                aria-label={`Slide ${i + 1} of ${pages.length}${page.name ? `: ${page.name}` : ''}`}
-                                onClick={() => onSelect(page.id)}
+                                aria-selected={active || picked}
+                                aria-label={`Slide ${i + 1} of ${pages.length}${page.name ? `: ${page.name}` : ''}${picked ? ' (selected)' : ''}`}
+                                title="Click to open. Shift or Cmd/Ctrl-click to select several."
+                                onClick={(e) => onSelect(page.id, e)}
                                 style={{ position: 'relative', width: many ? 54 : 44, flexShrink: 0, padding: 2, borderRadius: 7, cursor: 'pointer',
-                                    border: active ? `2px solid ${accent}` : `1px solid ${line}`, background: '#FFFFFF' }}
+                                    border: active ? `2px solid ${accent}` : picked ? `2px dashed ${accent}` : `1px solid ${line}`,
+                                    background: picked ? '#E0F7FA' : '#FFFFFF' }}
                             >
                                 {renderThumb(page)}
                                 <span style={{ position: 'absolute', left: 4, bottom: 3, fontSize: 9, fontWeight: 700, color: '#FFFFFF', background: 'rgba(15,23,42,0.72)', borderRadius: 4, padding: '0 4px', lineHeight: '14px' }}>{i + 1}</span>
@@ -68,7 +77,7 @@ export default function SlideStrip({
                         <button type="button" onClick={() => onMove(-1)} disabled={index === 0} aria-label="Move slide left" title="Move left" style={iconBtn(index === 0)}><ChevronLeft size={14} /></button>
                         <button type="button" onClick={() => onMove(1)} disabled={index === pages.length - 1} aria-label="Move slide right" title="Move right" style={iconBtn(index === pages.length - 1)}><ChevronRight size={14} /></button>
                         <button type="button" onClick={onDuplicate} disabled={full} aria-label="Duplicate slide" title="Duplicate" style={iconBtn(full)}><Copy size={14} /></button>
-                        <button type="button" onClick={onRemove} aria-label="Delete slide" title="Delete slide" style={iconBtn(false)}><Trash2 size={14} /></button>
+                        <button type="button" onClick={onRemove} aria-label={deleteCount > 1 ? `Delete ${deleteCount} slides` : 'Delete slide'} title={deleteCount > 1 ? `Delete ${deleteCount} slides (Undo in the message)` : 'Delete slide (Undo in the message)'} style={{ ...iconBtn(false), width: deleteCount > 1 ? 'auto' : 28, padding: deleteCount > 1 ? '0 6px' : 0 }}><Trash2 size={14} />{deleteCount > 1 && <span style={{ fontSize: 10, marginLeft: 2 }}>{deleteCount}</span>}</button>
                     </div>
                 )}
 

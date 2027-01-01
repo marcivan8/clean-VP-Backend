@@ -19,6 +19,8 @@ import {
     getBoundsOfPoints
 } from '../vectorMath.js';
 import { distributeSmartSelection } from '../autoLayout.js';
+import { wrapTextLayer } from '../textWrap.js';
+import { svgId, gradientVector, textVerticalOffset, textNeedsFilter } from '../textStyle.js';
 
 export default function InteractiveVectorCanvas({
     layers = [],
@@ -40,6 +42,41 @@ export default function InteractiveVectorCanvas({
 }) {
     const containerRef = useRef(null);
     const svgRef = useRef(null);
+
+    // Text typed straight on the canvas: double-click a text layer (or place a
+    // new one with the Text tool) to edit it. Commits on blur or Ctrl/Cmd+Enter,
+    // Escape cancels. A text left empty keeps its previous words.
+    const [editingText, setEditingText] = useState(null); // { id, value, selectAll }
+    const textEditorRef = useRef(null);
+    const startTextEdit = (layer, { selectAll = false } = {}) => {
+        if (!layer || layer.type !== 'text' || layer.locked) return;
+        setEditingText({ id: layer.id, value: String(layer.text || ''), selectAll });
+    };
+    const editingTextRef = useRef(null);
+    editingTextRef.current = editingText;
+    const commitTextEdit = (cancel = false) => {
+        const current = editingTextRef.current;
+        if (!current) return;
+        // Cleared first, so the blur that follows an Enter/Escape commit is a no-op.
+        editingTextRef.current = null;
+        setEditingText(null);
+        const layer = layers.find(l => l.id === current.id);
+        if (!cancel && layer && current.value.trim() && current.value !== layer.text) {
+            onUpdateLayer?.(current.id, { text: current.value });
+        }
+    };
+    useEffect(() => {
+        if (!editingText) return;
+        const node = textEditorRef.current;
+        if (!node) return;
+        node.focus({ preventScroll: true });
+        if (editingText.selectAll) node.select();
+        else node.setSelectionRange(node.value.length, node.value.length);
+    }, [editingText?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    // The layer disappeared (undo, slide switch, deletion): stop editing it.
+    useEffect(() => {
+        if (editingText && !layers.some(l => l.id === editingText.id)) setEditingText(null);
+    }, [layers, editingText]);
 
     // Viewport pan & keyboard space navigation
     const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -225,8 +262,9 @@ export default function InteractiveVectorCanvas({
 
         // Tool: Text
         if (activeTool === 'text') {
+            const textId = `text_${Date.now()}`;
             onAddLayer({
-                id: `text_${Date.now()}`,
+                id: textId,
                 name: 'Text',
                 type: 'text',
                 x: pt.x,
@@ -243,6 +281,8 @@ export default function InteractiveVectorCanvas({
                 locked: false,
             });
             setActiveTool('select');
+            // Type straight away: the placeholder is selected, so the first key replaces it.
+            setEditingText({ id: textId, value: 'Type something', selectAll: true });
             return;
         }
 
@@ -703,6 +743,7 @@ export default function InteractiveVectorCanvas({
                                 mixBlendMode: blendMode,
                             }}
                             onPointerDown={(e) => handleLayerPointerDown(e, layer)}
+                            onDoubleClick={layer.type === 'text' ? (e) => { e.stopPropagation(); startTextEdit(layer); } : undefined}
                         >
                             {/* Shape: Rectangle / Frame */}
                             {(layer.type === 'rect' || layer.type === 'frame') && (
@@ -781,11 +822,52 @@ export default function InteractiveVectorCanvas({
                             )}
 
                             {/* Layer: Text */}
+                            {layer.type === 'text' && (layer.textGradient || textNeedsFilter(layer)) && (
+                                // Per-layer defs INSIDE the layer group, so the export
+                                // (which keeps only layer groups) keeps them too.
+                                <defs>
+                                    {layer.textGradient && (
+                                        <linearGradient id={`tg_${svgId(layer.id)}`} {...gradientVector(layer.textGradient.angle)}>
+                                            <stop offset="0%" stopColor={layer.textGradient.from || '#FFFFFF'} />
+                                            <stop offset="100%" stopColor={layer.textGradient.to || '#00E5FF'} />
+                                        </linearGradient>
+                                    )}
+                                    {textNeedsFilter(layer) && (
+                                        <filter id={`tf_${svgId(layer.id)}`} x="-50%" y="-50%" width="200%" height="200%">
+                                            {layer.textGlow && (
+                                                <>
+                                                    <feGaussianBlur in="SourceAlpha" stdDeviation={Math.max(0, Number(layer.textGlow.blur) || 12) / 2} result="glowBlur" />
+                                                    <feFlood floodColor={layer.textGlow.color || '#00E5FF'} result="glowColor" />
+                                                    <feComposite in="glowColor" in2="glowBlur" operator="in" result="glow" />
+                                                </>
+                                            )}
+                                            {layer.textShadow && (
+                                                <feDropShadow
+                                                    in="SourceGraphic"
+                                                    dx={Number(layer.textShadow.x) || 0}
+                                                    dy={Number(layer.textShadow.y ?? 4)}
+                                                    stdDeviation={Math.max(0, Number(layer.textShadow.blur ?? 8)) / 2}
+                                                    floodColor={layer.textShadow.color || '#000000'}
+                                                    floodOpacity={Math.max(0, Math.min(100, Number(layer.textShadow.opacity ?? 60))) / 100}
+                                                    result="shadowed"
+                                                />
+                                            )}
+                                            <feMerge>
+                                                {layer.textGlow && <feMergeNode in="glow" />}
+                                                {layer.textGlow && <feMergeNode in="glow" />}
+                                                <feMergeNode in={layer.textShadow ? 'shadowed' : 'SourceGraphic'} />
+                                            </feMerge>
+                                        </filter>
+                                    )}
+                                </defs>
+                            )}
                             {layer.type === 'text' && (
                                 <text
+                                    visibility={editingText?.id === layer.id ? 'hidden' : undefined}
                                     x={layer.textAlign === 'center' ? lw / 2 : layer.textAlign === 'right' ? lw : 0}
-                                    y={Number(layer.fontSize || 32)}
-                                    fill={layer.fill || '#EDEAE3'}
+                                    y={Number(layer.fontSize || 32) + textVerticalOffset(layer)}
+                                    fill={layer.textGradient ? `url(#tg_${svgId(layer.id)})` : (layer.fill || '#EDEAE3')}
+                                    filter={textNeedsFilter(layer) ? `url(#tf_${svgId(layer.id)})` : undefined}
                                     fontFamily={layer.fontFamily || 'Plus Jakarta Sans'}
                                     fontSize={layer.fontSize || 32}
                                     fontWeight={layer.fontWeight || 700}
@@ -797,7 +879,7 @@ export default function InteractiveVectorCanvas({
                                         textTransform: layer.textTransform || 'none',
                                     }}
                                 >
-                                    {(layer.text || '').split('\n').map((line, idx) => (
+                                    {wrapTextLayer(layer).map((line, idx) => (
                                         <tspan
                                             key={idx}
                                             x={layer.textAlign === 'center' ? lw / 2 : layer.textAlign === 'right' ? lw : 0}
@@ -1017,6 +1099,66 @@ export default function InteractiveVectorCanvas({
                         )}
                     </g>
                 )}
+
+                {/* Inline text editor (UI only: not a layer, so exports drop it). */}
+                {editingText && (() => {
+                    const layer = layers.find(l => l.id === editingText.id);
+                    if (!layer) return null;
+                    const lw = layer.w || 100;
+                    const size = Number(layer.fontSize) || 32;
+                    const lineHeight = Number(layer.lineHeight) || 1.15;
+                    const lines = Math.max(1, editingText.value.split('\n').length);
+                    const boxH = Math.max(layer.h || 40, Math.ceil(size * lineHeight * (lines + 1)));
+                    return (
+                        <foreignObject
+                            data-text-editor="true"
+                            x={0}
+                            y={0}
+                            width={lw}
+                            height={boxH}
+                            transform={`translate(${layer.x}, ${layer.y}) rotate(${layer.rotation || 0}, ${lw / 2}, ${(layer.h || 40) / 2})`}
+                        >
+                            <textarea
+                                ref={textEditorRef}
+                                aria-label="Edit text"
+                                value={editingText.value}
+                                onChange={(e) => setEditingText(current => current ? { ...current, value: e.target.value, selectAll: false } : current)}
+                                onBlur={() => commitTextEdit(false)}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onDoubleClick={(e) => e.stopPropagation()}
+                                onKeyDown={(e) => {
+                                    e.stopPropagation();
+                                    if (e.key === 'Escape') { e.preventDefault(); commitTextEdit(true); }
+                                    else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commitTextEdit(false); }
+                                }}
+                                spellCheck
+                                style={{
+                                    width: '100%',
+                                    height: '100%',
+                                    margin: 0,
+                                    padding: 0,
+                                    border: 'none',
+                                    outline: '1px dashed rgba(0, 229, 255, 0.8)',
+                                    background: 'transparent',
+                                    resize: 'none',
+                                    overflow: 'hidden',
+                                    color: layer.fill || '#EDEAE3',
+                                    caretColor: '#00E5FF',
+                                    fontFamily: `"${layer.fontFamily || 'Plus Jakarta Sans'}", sans-serif`,
+                                    fontSize: `${size}px`,
+                                    fontWeight: layer.fontWeight || 700,
+                                    lineHeight,
+                                    letterSpacing: layer.letterSpacing !== undefined ? `${layer.letterSpacing}px` : undefined,
+                                    textAlign: layer.textAlign || 'left',
+                                    textTransform: layer.textTransform || 'none',
+                                    whiteSpace: 'pre-wrap',
+                                    overflowWrap: 'anywhere',
+                                    boxSizing: 'border-box',
+                                }}
+                            />
+                        </foreignObject>
+                    );
+                })()}
             </svg>
                 );
             })()}

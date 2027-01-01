@@ -35,14 +35,18 @@ import RokaMark from '../components/Assistant/RokaMark.jsx';
 import { useUserPlan } from '../hooks/useUserPlan.js';
 import ProFeatureLock from '../components/ProFeatureLock.jsx';
 import { createDesignProject, loadDesign, saveDesign, isCloudId } from '../lib/designProjects.js';
+import { wrapTextLayer, textLayerHeight, TEXT_FLOW_KEYS } from '../design-studio/textWrap.js';
+import { nameFromText, isGenericTextName } from '../design-studio/textStyle.js';
+import { createSaveQueue, contentSignature, pickOpeningCopy } from '../design-studio/designSaveQueue.js';
 import { updateProject } from '../lib/projectsApi.js';
 import { listProjects } from '../lib/projectsApi.js';
 import useAIStore from '../store/useAIStore.js';
 import { buildLocalVariations, applyVariationPatches } from '../design-studio/designVariations.js';
+import { hasCanvasContent } from '../design-studio/designOperations.js';
 import { authFetch } from '../utils/authFetch.js';
 import SlideStrip from '../design-studio/components/SlideStrip.jsx';
 import {
-    normalisePages, withActiveLayers, addPage, duplicatePage, removePage, movePage,
+    normalisePages, withActiveLayers, addPage, duplicatePage, movePage,
     buildCarouselPages, carouselLooksComplete, zipSlides, buildSlidesPdf, slideFileName, MAX_PAGES,
 } from '../design-studio/carousel.js';
 import useTimelineStore from '../store/useTimelineStore.js';
@@ -204,10 +208,20 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
             }
             const loaded = await loadDesign(projectId);
             if (loaded.error) { done({ status: 'error', message: loaded.error, notDesign: loaded.notDesign }); return; }
-            // The editor reads its first state from this cache key.
-            try { localStorage.setItem(`vp_design_studio_${projectId}`, JSON.stringify(loaded.design)); }
-            catch { /* quota: the editor then starts from defaults and the account copy is kept */ }
-            done({ status: 'ready', name: loaded.name });
+            // The editor reads its first state from this cache key. A browser copy
+            // NEWER than the account's is a change whose upload never landed
+            // (the page closed while saving): keep it and upload it, rather than
+            // overwrite it with the older account copy, which lost work.
+            let local = null;
+            try { local = JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null'); }
+            catch { local = null; }
+            const opening = pickOpeningCopy(local, loaded.design);
+            if (opening.pending) console.warn('[DesignStudio] this browser holds changes the account never received; keeping them and saving now');
+            else {
+                try { localStorage.setItem(`vp_design_studio_${projectId}`, JSON.stringify(loaded.design)); }
+                catch { /* quota: the editor then starts from defaults and the account copy is kept */ }
+            }
+            done({ status: 'ready', name: loaded.name, pendingLocal: opening.pending });
           } catch (error) {
             console.error('[DesignStudio] project open failed:', error?.message || error);
             done({ status: 'error', message: 'Design Studio could not open this project. Check your connection and try again.' });
@@ -219,7 +233,7 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
     if (state.status === 'new') return rokaPrompt
         ? <NewDesignDialog initialPrompt={rokaPrompt} rokaRunId={rokaRunId} rokaStepId={rokaStepId} rokaProjectId={rokaProjectId} rokaSource={rokaSource} routeState={location.state} onCancel={onClose} />
         : <DesignStudioHome onClose={onClose} />;
-    if (state.status === 'ready') return <DesignStudioEditor key={projectId} projectId={projectId} projectName={state.name} sourceProjectId={rokaProjectId} onClose={onClose} />;
+    if (state.status === 'ready') return <DesignStudioEditor key={projectId} projectId={projectId} projectName={state.name} sourceProjectId={rokaProjectId} pendingLocal={!!state.pendingLocal} onClose={onClose} />;
     if (state.status === 'error') {
         return (
             <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', color: 'var(--fg)', padding: 16 }}>
@@ -324,7 +338,7 @@ function NewDesignDialog({ initialPrompt = '', initialFormat = 'thumbnail', roka
     );
 }
 
-function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onClose = null }) {
+function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pendingLocal = false, onClose = null }) {
     const handleDesignResult = async ({ message, preview }) => {
         let previewUrl = null;
         try {
@@ -539,30 +553,109 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
     // The two copies of the old sync/autosave/online blocks wrote
     // `{ metadata: { design_studio } }` as a project's whole timeline_state,
     // which wiped the video project the studio had borrowed an id from.
-    const [saveState, setSaveState] = useState('saved'); // 'saved' | 'saving' | 'error'
-    useEffect(() => {
-        const timer = setTimeout(async () => {
-            const payload = { layers, pages: withActiveLayers(pages, activePageId, layers), activePageId, selectedFormat, customFormat, brandKit, briefText, customComponents, mediaAssets: studioMediaAssets };
-            try { localStorage.setItem(`vp_design_studio_${projectId}`, JSON.stringify({ ...payload, updatedAt: Date.now() })); }
-            catch { /* quota: the account copy below is the real save */ }
-            setSaveState('saving');
-            const ok = await saveDesign(projectId, payload);
-            setSaveState(ok ? 'saved' : 'error');
-        }, 1500);
-        return () => clearTimeout(timer);
-    }, [layers, pages, activePageId, selectedFormat, customFormat, brandKit, briefText, customComponents, studioMediaAssets, projectId]);
-
-    // Back online: push the cached state that may not have reached the account.
-    useEffect(() => {
-        const handleOnline = () => {
+    // The save queue (design-studio/designSaveQueue.js): one upload at a time,
+    // the newest design always wins, nothing is sent when only the open slide
+    // changed, failures retry, and the header says "Unsaved changes" the moment
+    // something changes. The browser copy is written on every change (and on
+    // leaving), so a reload mid-save keeps the work (see pickOpeningCopy).
+    const [saveState, setSaveState] = useState(pendingLocal ? 'unsaved' : 'saved'); // 'saved' | 'unsaved' | 'saving' | 'error'
+    const latestPayloadRef = useRef(null);
+    const saveQueueRef = useRef(null);
+    // The gallery preview: a small JPEG of the open slide, uploaded after a
+    // save at most every 20 s (designs used to have no preview at all).
+    const scheduleThumbnailRef = useRef(null);
+    const captureRef = useRef(null);
+    const lastThumbAtRef = useRef(0);
+    const thumbTimerRef = useRef(null);
+    scheduleThumbnailRef.current = () => {
+        clearTimeout(thumbTimerRef.current);
+        const wait = Math.max(0, 20000 - (Date.now() - lastThumbAtRef.current));
+        thumbTimerRef.current = setTimeout(async () => {
+            lastThumbAtRef.current = Date.now();
             try {
-                const cached = JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null');
-                if (cached) saveDesign(projectId, cached).then(ok => setSaveState(ok ? 'saved' : 'error'));
-            } catch { /* nothing cached */ }
+                const shot = await (captureRef.current || (() => null))({ maxWidth: 480, mime: 'image/jpeg', quality: 0.78 });
+                if (!shot) return;
+                const blob = await (await fetch(shot)).blob();
+                const body = new FormData();
+                body.append('thumbnail', blob, 'thumbnail.jpg');
+                const res = await authFetch(`/api/projects/${projectId}/thumbnail`, { method: 'POST', body });
+                if (!res.ok) console.warn('[DesignStudio] gallery preview upload failed:', res.status);
+            } catch (err) {
+                console.warn('[DesignStudio] gallery preview skipped:', err?.message || err);
+            }
+        }, wait);
+    };
+    useEffect(() => () => clearTimeout(thumbTimerRef.current), []);
+    const writeLocalCopy = (payload) => {
+        try { localStorage.setItem(`vp_design_studio_${projectId}`, JSON.stringify(payload)); }
+        catch { /* quota: the account copy is the real save */ }
+    };
+    useEffect(() => {
+        const payload = { layers, pages: withActiveLayers(pages, activePageId, layers), activePageId, selectedFormat, customFormat, brandKit, briefText, customComponents, mediaAssets: studioMediaAssets };
+        if (!saveQueueRef.current) {
+            // The design as opened is what the account holds, unless the browser
+            // kept a newer copy the account never received: then upload it now.
+            let cachedAt = Date.now();
+            try { cachedAt = Number(JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null')?.updatedAt) || cachedAt; } catch { /* keep now */ }
+            const stamped = { ...payload, updatedAt: cachedAt };
+            saveQueueRef.current = createSaveQueue({
+                save: async (p) => {
+                    const ok = await saveDesign(projectId, p);
+                    if (ok) scheduleThumbnailRef.current?.();
+                    return ok;
+                },
+                onState: setSaveState,
+                initialSignature: pendingLocal ? null : contentSignature(payload),
+            });
+            latestPayloadRef.current = stamped;
+            saveQueueRef.current.update(stamped);
+            if (pendingLocal) saveQueueRef.current.flush();
+            return undefined;
+        }
+        const queue = saveQueueRef.current;
+        const changed = queue.update({ ...payload, updatedAt: latestPayloadRef.current?.updatedAt });
+        if (!changed) {
+            // Same content as the account (only the open slide changed, or an
+            // edit was undone): upload nothing, and settle the header on "Saved".
+            latestPayloadRef.current = { ...(latestPayloadRef.current || payload), activePageId };
+            queue.flush();
+            return undefined;
+        }
+        const stamped = { ...payload, updatedAt: Date.now() };
+        latestPayloadRef.current = stamped;
+        queue.update(stamped);
+        const timer = setTimeout(() => {
+            writeLocalCopy(stamped);
+            queue.flush();
+        }, 1200);
+        return () => clearTimeout(timer);
+    }, [layers, pages, activePageId, selectedFormat, customFormat, brandKit, briefText, customComponents, studioMediaAssets, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Leaving with changes the account has not received: keep them in this
+    // browser (the next open uploads them) and ask before closing.
+    useEffect(() => {
+        const keepLocal = () => {
+            if (saveQueueRef.current?.isDirty() && latestPayloadRef.current) writeLocalCopy(latestPayloadRef.current);
         };
+        const handleBeforeUnload = (event) => {
+            keepLocal();
+            if (!saveQueueRef.current?.isDirty()) return undefined;
+            event.preventDefault();
+            event.returnValue = '';
+            return '';
+        };
+        const handleOnline = () => { if (saveQueueRef.current?.isDirty()) saveQueueRef.current.flush(); };
+        window.addEventListener('beforeunload', handleBeforeUnload);
+        window.addEventListener('pagehide', keepLocal);
         window.addEventListener('online', handleOnline);
-        return () => window.removeEventListener('online', handleOnline);
-    }, [projectId]);
+        return () => {
+            keepLocal();
+            window.removeEventListener('beforeunload', handleBeforeUnload);
+            window.removeEventListener('pagehide', keepLocal);
+            window.removeEventListener('online', handleOnline);
+            saveQueueRef.current?.dispose();
+        };
+    }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // R170: Variations are the CURRENT design restyled. `aiVariations` holds
     // the last AI set; until Regenerate is pressed (or after the tray closes)
@@ -895,7 +988,17 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         const current = layers.find(layer => layer.id === layerId);
         if (!current || !Object.entries(updates).some(([key, value]) => current[key] !== value)) return;
         pushUndo();
-        setLayers(prev => prev.map(l => l.id === layerId ? { ...l, ...updates } : l));
+        // Text wraps to its box width; grow the box so every line stays inside it.
+        let patch = updates;
+        // A text named by its words follows them when they change.
+        if (current.type === 'text' && typeof updates.text === 'string' && !('name' in updates) && isGenericTextName(current, current.text)) {
+            patch = { ...patch, name: nameFromText(updates.text) };
+        }
+        if (current.type === 'text' && TEXT_FLOW_KEYS.some(key => key in updates) && !('h' in updates)) {
+            const needed = textLayerHeight({ ...current, ...updates });
+            if (needed > (Number(current.h) || 0)) patch = { ...patch, h: needed };
+        }
+        setLayers(prev => prev.map(l => l.id === layerId ? { ...l, ...patch } : l));
     };
 
     const handleAddLayer = (newLayer) => {
@@ -925,9 +1028,15 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
     const [undoStack, setUndoStack] = useState([]);
     const [redoStack, setRedoStack] = useState([]);
 
-    const showToast = (msg) => {
+    // A toast can carry one action (Undo after deleting slides). It stays up
+    // longer then, so there is time to press it.
+    const [toastAction, setToastAction] = useState(null);
+    const toastTimerRef = useRef(null);
+    const showToast = (msg, { action = null } = {}) => {
+        clearTimeout(toastTimerRef.current);
         setToastMessage(msg);
-        setTimeout(() => setToastMessage(''), 3500);
+        setToastAction(action);
+        toastTimerRef.current = setTimeout(() => { setToastMessage(''); setToastAction(null); }, action ? 8000 : 3500);
     };
 
     // Close context menu & modals on escape or click outside
@@ -1119,22 +1228,29 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             name: (typeof assetOrUrl === 'object' && assetOrUrl.name) ? assetOrUrl.name : name,
             type: 'image',
             src: url,
-            x: Math.round(currentFormat.w * 0.25),
-            y: Math.round(currentFormat.h * 0.2),
-            w: 360,
-            h: 360,
+            // A picture from Media fills the slide (cover crop, centred) and sits
+            // just above the background, so the slide's text stays on top. It
+            // used to arrive as a 360 px square with a drop shadow.
+            x: 0,
+            y: 0,
+            w: currentFormat.w,
+            h: currentFormat.h,
+            imageFit: 'cover',
+            imageAlign: 'xMidYMid',
             opacity: 100,
             rotation: 0,
-            dropShadow: true,
-            shadowBlur: 20,
-            shadowOffsetY: 6,
-            shadowColor: 'rgba(0,0,0,0.3)',
             visible: true,
             locked: false,
         };
         pushUndo();
-        setLayers(prev => [...prev, newLayer]);
+        setLayers(prev => {
+            const bgIndex = prev.findIndex(l => l.type === 'bg' || l.id === 'background');
+            const next = [...prev];
+            next.splice(bgIndex >= 0 ? bgIndex + 1 : 0, 0, newLayer);
+            return next;
+        });
         setSelectedLayerId(id);
+        setSelectedLayerIds([id]);
         setAssetDrawerOpen(false);
         showToast(`Added ${newLayer.name} to canvas`);
     };
@@ -1872,9 +1988,9 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                 ctx.textBaseline = 'top';
                 ctx.textAlign = l.textAlign || 'left';
                 const textX = l.textAlign === 'center' ? (lx + lw / 2) : l.textAlign === 'right' ? (lx + lw) : lx;
-                const lines = (l.text || '').split('\n');
+                const lines = wrapTextLayer(l);
                 lines.forEach((line, idx) => {
-                    ctx.fillText(line, textX, ly + (idx * fontSize * 1.15));
+                    ctx.fillText(line, textX, ly + (idx * fontSize * (Number(l.lineHeight) || 1.15)));
                 });
             }
 
@@ -1896,7 +2012,11 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         // can send a Times fallback to chat/review even though the canvas shows
         // the intended display font a moment later.
         if (document.fonts?.ready) await document.fonts.ready;
-        const source = canvasContainerRef.current?.querySelector('svg[data-design-artboard="true"]');
+        // The canvas hands this ref its artboard <svg> itself; querySelector only
+        // searches descendants, so it found nothing and every capture (ROKA's
+        // visual review, slide exports) came back empty.
+        const refNode = canvasContainerRef.current;
+        const source = refNode?.matches?.('svg[data-design-artboard="true"]') ? refNode : refNode?.querySelector?.('svg[data-design-artboard="true"]');
         if (!source) return null;
         const fontLoads = Array.from(source.querySelectorAll('text')).map(node => {
             const family = node.getAttribute('font-family') || 'Plus Jakarta Sans';
@@ -1932,7 +2052,9 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                 try {
                     const absolute = new URL(href, window.location.href).href;
                     image.setAttribute(attr, absolute);
-                    const response = await fetch(absolute, { mode: 'cors', credentials: 'omit' });
+                    // Our own media needs the signed media cookie (R87); other sites get none.
+                    const sameSite = new URL(absolute).origin === window.location.origin;
+                    const response = await fetch(absolute, { mode: 'cors', credentials: sameSite ? 'include' : 'omit' });
                     if (!response.ok) continue;
                     const blob = await response.blob();
                     const dataUrl = await new Promise((resolve, reject) => {
@@ -2275,6 +2397,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         }
     };
 
+    captureRef.current = captureDesignPreview;
+
     // ── R190: carousel slides ────────────────────────────────────────────
     const livePages = () => withActiveLayers(pages, activePageId, layers);
 
@@ -2292,9 +2416,30 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         setRedoStack([]);
     };
 
-    const handleSelectPage = (id) => {
+    // Several slides can be selected (Shift or Cmd/Ctrl-click) to delete them
+    // together. The open slide is always part of the selection.
+    const [selectedPageIds, setSelectedPageIds] = useState([]);
+    const handleSelectPage = (id, event = null) => {
+        if (event && (event.shiftKey || event.metaKey || event.ctrlKey)) {
+            setSelectedPageIds(prev => {
+                const base = prev.length ? prev : [activePageId];
+                if (event.shiftKey && !event.metaKey && !event.ctrlKey) {
+                    const order = livePages().map(p => p.id);
+                    const a = order.indexOf(activePageId), b = order.indexOf(id);
+                    return order.slice(Math.min(a, b), Math.max(a, b) + 1);
+                }
+                return base.includes(id) ? base.filter(x => x !== id) : [...base, id];
+            });
+            return;
+        }
+        setSelectedPageIds([]);
         if (id === activePageId) return;
         showPage(livePages(), id);
+    };
+    // Slide-level changes (deleting slides, one ROKA edit on every slide) are
+    // undone as a whole: the per-slide undo stack cannot hold them.
+    const offerSlidesUndo = (message, snapshot, snapshotActiveId) => {
+        showToast(message, { action: { label: 'Undo', onClick: () => { setSelectedPageIds([]); showPage(snapshot, snapshotActiveId); } } });
     };
     const handleAddPage = () => {
         const bg = layers.find(l => l.type === 'bg');
@@ -2305,11 +2450,24 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         const { pages: next, id } = duplicatePage(livePages(), activePageId);
         if (id) showPage(next, id); else showToast(`A design can have up to ${MAX_PAGES} slides.`);
     };
+    // Delete at once, with Undo in the toast (no confirm box).
     const handleRemovePage = () => {
-        if (pages.length <= 1) return;
-        if (!window.confirm('Delete this slide?')) return;
-        const { pages: next, id } = removePage(livePages(), activePageId);
-        showPage(next, id);
+        const current = livePages();
+        if (current.length <= 1) return;
+        const ids = new Set(selectedPageIds.length ? selectedPageIds : [activePageId]);
+        if (ids.size >= current.length) { showToast('A design keeps at least one slide. Unselect one to keep it.'); return; }
+        const next = current.filter(p => !ids.has(p.id));
+        const firstRemoved = current.findIndex(p => ids.has(p.id));
+        const openId = ids.has(activePageId) ? next[Math.min(firstRemoved, next.length - 1)].id : activePageId;
+        setSelectedPageIds([]);
+        showPage(next, openId);
+        offerSlidesUndo(ids.size === 1 ? 'Slide deleted.' : `${ids.size} slides deleted.`, current, activePageId);
+    };
+    const handleEditAllSlides = (layersById) => {
+        const current = livePages();
+        const next = current.map(p => (layersById[p.id] ? { ...p, layers: layersById[p.id] } : p));
+        showPage(next, activePageId);
+        offerSlidesUndo(`ROKA changed ${Object.keys(layersById).length} slides.`, current, activePageId);
     };
     const handleMovePage = (delta) => {
         setPages(movePage(livePages(), activePageId, delta));
@@ -2318,7 +2476,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
     // `images`: pictures offered to the AI ({ id, name, kind, thumb?, analysis? });
     // `media`: the same pictures with their full URL, so slides can place them.
     // Returns { ok, message, usedImageIds } on success (truthy), false otherwise.
-    const handleGenerateCarousel = async ({ topic, slideCount, images = [], media = [] }) => {
+    const handleGenerateCarousel = async ({ topic, slideCount, images = [], media = [], placement = 'replace' }) => {
         // A carousel is square or 4:5. Any other format switches to the
         // carousel slide size, so the set is posted the way it was designed.
         const fits = currentFormat.w > 0 && [1, 0.8].some(r => Math.abs(currentFormat.w / currentFormat.h - r) < 0.01);
@@ -2347,8 +2505,11 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
             if (!fits) setSelectedFormat('carousel');
             const current = livePages();
             const onlyBlank = current.length === 1 && current[0].layers.every(l => l.type === 'bg');
-            const next = onlyBlank ? built : [...current, ...built].slice(0, MAX_PAGES);
+            // ROKA asks first when slides already exist: replace them, or add after.
+            const append = placement === 'append' && !onlyBlank;
+            const next = append ? [...current, ...built].slice(0, MAX_PAGES) : built;
             showPage(next, built[0].id);
+            if (!onlyBlank) offerSlidesUndo(append ? `Added ${built.length} slides.` : `Replaced your ${current.length} slides.`, current, activePageId);
             if (topic && !briefText) setBriefText(topic);
             // Remember what the AI saw in each picture so it is not analysed
             // again, and keep the editor photos and video frames that were used
@@ -2424,7 +2585,23 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
         }
     };
 
-    // Export 2 sizes as downloadable PNGs
+    // The top-right download button opens a menu: this slide as PNG or JPG
+    // (from the same capture as the canvas), or every slide as a ZIP or PDF.
+    const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+    const handleExportCurrent = async (mime) => {
+        setDownloadMenuOpen(false);
+        const ext = mime === 'image/jpeg' ? 'jpg' : 'png';
+        let dataUrl = await captureDesignPreview({ maxWidth: currentFormat.w, mime, quality: 0.92 });
+        if (!dataUrl) dataUrl = renderCanvasToImage(currentFormat.w, currentFormat.h);
+        if (!dataUrl) { showToast('This slide could not be rendered. Nothing was downloaded.'); return; }
+        const link = document.createElement('a');
+        link.download = `vibed-design-${currentFormat.w}x${currentFormat.h}-${Date.now()}.${ext}`;
+        link.href = dataUrl;
+        link.click();
+        showToast(`Downloaded this slide as ${ext.toUpperCase()}.`);
+    };
+
+    // Export 2 sizes as downloadable PNGs (the Properties panel export button)
     const handleExportSizes = () => {
         const primaryDataUrl = renderCanvasToImage(currentFormat.w, currentFormat.h);
         if (primaryDataUrl) {
@@ -2488,6 +2665,15 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                 }}>
                     <CheckCircle2 size={16} color="#00E5FF" />
                     <span>{toastMessage}</span>
+                    {toastAction && (
+                        <button
+                            type="button"
+                            onClick={() => { const run = toastAction.onClick; setToastAction(null); setToastMessage(''); run?.(); }}
+                            style={{ marginLeft: 6, background: 'transparent', border: '1px solid rgba(0,229,255,0.5)', color: '#00E5FF', borderRadius: 6, padding: '3px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                            {toastAction.label}
+                        </button>
+                    )}
                 </div>
             )}
 
@@ -2525,8 +2711,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                     }}>
                         {projectName || 'Untitled design'}
                     </div>
-                    <span role="status" style={{ fontSize: 11, marginLeft: 8, whiteSpace: 'nowrap', color: saveState === 'error' ? '#FF8F8F' : '#AEB8C8' }}>
-                        {saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Not saved' : 'Saved'}
+                    <span role="status" style={{ fontSize: 11, marginLeft: 8, whiteSpace: 'nowrap', color: saveState === 'error' ? '#FF8F8F' : saveState === 'unsaved' ? '#F2C76B' : '#AEB8C8' }}>
+                        {saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Not saved, retrying' : saveState === 'unsaved' ? 'Unsaved changes' : 'Saved'}
                     </span>
                 </div>
 
@@ -2729,11 +2915,14 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                         <Film size={13} color="#00E5FF" />
                     </button>
 
+                    <div style={{ position: 'relative', flexShrink: 0 }}>
                     <button
                         type="button"
-                        onClick={handleExportSizes}
-                        title="Export sizes"
-                        aria-label="Export sizes"
+                        onClick={() => setDownloadMenuOpen(open => !open)}
+                        title="Download"
+                        aria-label="Download"
+                        aria-haspopup="menu"
+                        aria-expanded={downloadMenuOpen}
                         style={{
                             height: 32,
                             padding: '0 14px',
@@ -2753,6 +2942,25 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                     >
                         <Download size={13} />
                     </button>
+                    {downloadMenuOpen && (
+                        <div role="menu" aria-label="Download" onMouseLeave={() => setDownloadMenuOpen(false)}
+                            style={{ position: 'absolute', right: 0, top: 38, zIndex: 60, minWidth: 220, background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 10, boxShadow: '0 12px 32px rgba(15,23,42,0.18)', padding: 6 }}>
+                            {[
+                                { id: 'png', label: 'This slide · PNG', run: () => handleExportCurrent('image/png') },
+                                { id: 'jpg', label: 'This slide · JPG', run: () => handleExportCurrent('image/jpeg') },
+                                ...(pages.length > 1 ? [
+                                    { id: 'zip', label: `All ${pages.length} slides · PNG (ZIP)`, run: () => { setDownloadMenuOpen(false); handleExportSlides('zip'); } },
+                                    { id: 'pdf', label: `All ${pages.length} slides · PDF`, run: () => { setDownloadMenuOpen(false); handleExportSlides('pdf'); } },
+                                ] : []),
+                            ].map(item => (
+                                <button key={item.id} type="button" role="menuitem" onClick={item.run} disabled={!!slideExport}
+                                    style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: 6, color: '#0F172A', fontSize: 12, cursor: 'pointer' }}>
+                                    {item.label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    </div>
                 </div>
             </header>
 
@@ -2868,6 +3076,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                         onAdd={handleAddPage}
                         onDuplicate={handleDuplicatePage}
                         onRemove={handleRemovePage}
+                        selectedIds={selectedPageIds}
                         onMove={handleMovePage}
                         renderThumb={(page) => <VariationPreview layers={page.layers} format={currentFormat} />}
                         onExport={handleExportSlides}
@@ -3051,6 +3260,10 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', onCl
                             onAssistantReply={handleRokaReply}
                             initialPromptFromEditor={rokaSource === 'editor'}
                             onGenerateCarousel={handleGenerateCarousel}
+                            existingSlides={pages.length}
+                            designHasContent={withActiveLayers(pages, activePageId, layers).some(p => hasCanvasContent(p.layers))}
+                            getSlides={livePages}
+                            onEditAllSlides={handleEditAllSlides}
                         />
                     </div>
                     <div id="ds-right-panel-properties" role="tabpanel" aria-labelledby="ds-right-tab-properties" hidden={rightTab !== 'properties'} style={{ flex: 1, minHeight: 0, display: rightTab === 'properties' ? 'block' : 'none' }}>

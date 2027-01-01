@@ -16,7 +16,9 @@ import { ArrowUp, ChevronDown, Loader2 } from 'lucide-react';
 import { executeDesignCommand } from '../../agent/DesignStudioCommandRegistry.js';
 import { authFetch } from '../../utils/authFetch.js';
 import { STARTER_COMPONENTS } from '../designSystem.js';
-import { applyDesignOperations, buildComponentCatalog, isBuildRequest } from '../designOperations.js';
+import { applyDesignOperations, buildComponentCatalog, isBuildRequest, hasCanvasContent } from '../designOperations.js';
+import { withoutQuoted, asksToRemove } from '../quotedText.js';
+import { brandKitForBrief, statedFontSizes, namesColours, wantsAllSlides, asksForNewWords } from '../briefConstraints.js';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore.js';
 import { completePlatformWorkflowStep, blockPlatformWorkflowStep } from '../../agent/runs/platformWorkflowRuntime.js';
 import useTimelineStore from '../../store/useTimelineStore.js';
@@ -95,6 +97,14 @@ export default function DesignStudioAiDirector({
     // When given, "make a carousel…" in this chat builds slides with the
     // user's pictures instead of a single design.
     onGenerateCarousel = null,
+    existingSlides = 1,
+    // True when any slide already has work on it: a new carousel then asks
+    // whether to replace the slides or add after them.
+    designHasContent = false,
+    // () => live slides ([{ id, name, layers }]); (layersById) => apply an edit
+    // to every slide at once (one undo). Used for "on all 6 slides…".
+    getSlides = null,
+    onEditAllSlides = null,
     // True when the handed-over first request came from the video editor's
     // ROKA chat: only then may a carousel use still frames from video clips.
     initialPromptFromEditor = false,
@@ -180,7 +190,21 @@ export default function DesignStudioAiDirector({
         // AI in build mode. The local parser understands single commands; it
         // used to claim a long brief whenever it recognised every clause, and
         // the AI was never asked.
-        const build = isBuildRequest(textToRun);
+        // Quoted copy is content, never an instruction, and a canvas that already
+        // has work on it is edited, never rebuilt, unless the request clearly
+        // asks for a new design. Deletes are allowed only when the user asked to
+        // remove or replace something (outside quotes).
+        const canvasHasContent = hasCanvasContent(layers);
+        const build = isBuildRequest(textToRun, { canvasHasContent });
+        const routeText = withoutQuoted(textToRun);
+        const allowDelete = build || asksToRemove(textToRun);
+        // What the user stated exactly wins over the brand kit and over the
+        // critic's repair pass; an edit that asked for no new words keeps them.
+        const briefKit = brandKitForBrief(brandKit, textToRun);
+        const editLocks = build || asksForNewWords(textToRun) ? [] : ['text'];
+        const repairLocks = ['text',
+            ...(statedFontSizes(textToRun).length ? ['fontSize'] : []),
+            ...(namesColours(textToRun) ? ['fill', 'stroke'] : [])];
         const platformRun = platformRunId
             ? await useProjectOutcomeRunStore.getState().loadById(platformRunId)
             : null;
@@ -220,8 +244,14 @@ export default function DesignStudioAiDirector({
         else if (outcome?.run?.id && !platformRunId) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Planning the design change' });
 
         // A carousel request builds slides with the user's pictures.
-        if (onGenerateCarousel && isCarouselRequest(textToRun)) {
+        if (onGenerateCarousel && isCarouselRequest(textToRun) && (existingSlides <= 1 || /^(?:please\s+)?(?:create|make|build|generate|design|turn|cr[ée]e|fais|g[ée]n[èe]re)\b/i.test(routeText.trim()))) {
             await runCarousel({ text: textToRun, slideCount: slideCountFromText(textToRun), fromEditor, checkpoint });
+            return;
+        }
+
+        // "On all 6 slides…": the same change on every slide, one undo.
+        if (wantsAllSlides(textToRun) && existingSlides > 1 && typeof getSlides === 'function' && typeof onEditAllSlides === 'function') {
+            await runOnAllSlides({ text: textToRun, ctx, allowDelete, editLocks, briefKit, checkpoint });
             return;
         }
 
@@ -276,7 +306,7 @@ export default function DesignStudioAiDirector({
         try {
             const activeTimeline = useTimelineStore.getState();
             sourceNarrativeContext = getSourceNarrativeContext(activeTimeline);
-            const wantsSourceFrame = build && /thumbnail|snapshot|\bframe\b|cover(?:\s+image)?|poster|capture|photo from (?:this|the) (?:video|interview)/i.test(textToRun);
+            const wantsSourceFrame = build && /thumbnail|snapshot|\bframe\b|cover(?:\s+image)?|poster|capture|photo from (?:this|the) (?:video|interview)/i.test(routeText);
             if (wantsSourceFrame) {
                 setStatusMessage({ type: 'info', text: 'Choosing a clear frame from your edit...' });
                 const timeline = activeTimeline;
@@ -364,7 +394,7 @@ export default function DesignStudioAiDirector({
                     layers: Array.isArray(layers) ? layers : [],
                     selectedLayerId: selectedLayerIds[0] || null,
                     format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
-                    brandKit,
+                    brandKit: briefKit,
                     catalog: buildComponentCatalog(components),
                     media: modelMedia.map(m => ({ id: m.id, name: m.name })),
                     sourceFrameContext,
@@ -376,7 +406,7 @@ export default function DesignStudioAiDirector({
             if (res.status === 402) { fail(data?.message || 'You have used your AI operations for this month.'); return; }
             if (!res.ok || !data?.success) { fail(data?.error || 'The AI could not design that. Try describing it differently.'); return; }
 
-            let result = applyDesignOperations(layers, data.operations, { components, media, format, mode: build ? 'build' : 'edit' });
+            let result = applyDesignOperations(layers, data.operations, { components, media, format, mode: build ? 'build' : 'edit', allowDelete, lockedKeys: editLocks, keepFontSizes: statedFontSizes(textToRun).length > 0 });
             if (result.applied === 0) {
                 // R30: never "done" over an unchanged canvas.
                 fail(`Nothing was changed. ${result.skipped.length ? `The AI proposed ${result.skipped.slice(0, 3).join(', ')}, which could not be applied.` : 'The AI did not propose a usable change.'}`);
@@ -417,7 +447,7 @@ export default function DesignStudioAiDirector({
                     try {
                         const reviewResponse = await requestWithDeadline('/api/ai/design-review', {
                             method: 'POST',
-                            body: JSON.stringify({ preview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, layers: result.layers }),
+                            body: JSON.stringify({ preview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, brandKit: briefKit, layers: result.layers }),
                         }, 8_000);
                         const review = await reviewResponse.json().catch(() => null);
                         if (reviewResponse.ok && review?.success) {
@@ -426,7 +456,7 @@ export default function DesignStudioAiDirector({
                             if (review.findings?.length) reviewSummary += ` ${review.findings[0].fix}`;
                             if (review.findings?.length && review.score < 82) {
                                 setStatusMessage({ type: 'info', text: 'Refining the composition from the visual critique...' });
-                                const repairPrompt = `Refine this existing composition using the visual critic's concrete findings. Preserve the user's intent and the selected source image. Change only what is needed to improve quality. Critic findings: ${JSON.stringify(review.findings)}. Overall critique: ${review.summary || ''}`;
+                                const repairPrompt = `Refine this existing composition using the visual critic's concrete findings. Preserve the user's intent and the selected source image. Change only what is needed to improve quality. Never change the words, and keep every size and colour the user's request states: ${JSON.stringify(textToRun.slice(0, 600))}. Critic findings: ${JSON.stringify(review.findings)}. Overall critique: ${review.summary || ''}`;
                                 const repairResponse = await requestWithDeadline('/api/ai/design-copilot', {
                                     method: 'POST',
                                     body: JSON.stringify({
@@ -434,7 +464,7 @@ export default function DesignStudioAiDirector({
                                         mode: 'edit',
                                         layers: result.layers,
                                         format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
-                                        brandKit,
+                                        brandKit: briefKit,
                                         catalog: buildComponentCatalog(components),
                                         media: modelMedia.map(m => ({ id: m.id, name: m.name })),
                                         sourceFrameContext,
@@ -443,7 +473,7 @@ export default function DesignStudioAiDirector({
                                 }, 18_000);
                                 const repairData = await repairResponse.json().catch(() => null);
                                 if (repairResponse.ok && repairData?.success) {
-                                    const refined = applyDesignOperations(result.layers, repairData.operations, { components, media, format, mode: 'edit' });
+                                    const refined = applyDesignOperations(result.layers, repairData.operations, { components, media, format, mode: 'edit', allowDelete, lockedKeys: repairLocks });
                                     if (refined.applied > 0) {
                                         result = { ...refined, applied: result.applied + refined.applied, skipped: [...result.skipped, ...refined.skipped] };
                                         if (typeof setLayers === 'function') setLayers(result.layers);
@@ -453,7 +483,7 @@ export default function DesignStudioAiDirector({
                                             try {
                                                 const finalResponse = await requestWithDeadline('/api/ai/design-review', {
                                                     method: 'POST',
-                                                    body: JSON.stringify({ preview: refinedPreview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, layers: result.layers }),
+                                                    body: JSON.stringify({ preview: refinedPreview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, brandKit: briefKit, layers: result.layers }),
                                                 }, 8_000);
                                                 const finalResult = await finalResponse.json().catch(() => null);
                                                 if (finalResponse.ok && finalResult?.success) finalReview = finalResult;
@@ -485,7 +515,7 @@ export default function DesignStudioAiDirector({
             }
             if (typeof setLayers === 'function') setLayers(result.layers);
             if (typeof setSelectedLayerIds === 'function' && result.selectIds.length) setSelectedLayerIds(result.selectIds.slice(0, 40));
-            const note = result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : '';
+            const note = `${result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : ''}${result.warnings?.length ? ` Kept your size: ${result.warnings.slice(0, 2).join('; ')}.` : ''}`;
             const replyMessage = `${data.message || 'Updated the design.'}${note}${qualityNote} One undo reverts it.`;
             if (platformRunId && result.applied <= 0) {
                 fail('The design step did not produce any visible changes, so I paused the larger task instead of claiming it was complete.');
@@ -539,13 +569,100 @@ export default function DesignStudioAiDirector({
      * are fewer pictures than slides that need one, ask first (unless
      * `proceed`), offering Upload, fewer slides, or continue.
      */
-    const runCarousel = async ({ text, slideCount, fromEditor = false, checkpoint = async () => {}, proceed = false }) => {
+    // The same request on every slide. Each slide is edited from ITS OWN layers
+    // (the local parser first, then the AI, one call per slide), and the page
+    // applies every slide at once as one undo. It used to edit the open slide
+    // only, whatever the request said.
+    const runOnAllSlides = async ({ text, ctx, allowDelete, editLocks, briefKit, checkpoint }) => {
+        const slides = getSlides() || [];
+        const components = [...(Array.isArray(customComponents) ? customComponents : []), ...STARTER_COMPONENTS];
+        const media = (Array.isArray(mediaAssets) ? mediaAssets : []).filter(m => m?.url);
+        setIsExecuting(true);
+        const changed = {};
+        const problems = [];
+        try {
+            for (let i = 0; i < slides.length; i++) {
+                const slide = slides[i];
+                setStatusMessage({ type: 'info', text: `Slide ${i + 1} of ${slides.length}...` });
+                // Tier 1: the local parser, against this slide's layers.
+                let slideLayers = slide.layers;
+                const localCtx = {
+                    ...ctx,
+                    get layers() { return slideLayers; },
+                    setLayers: (next) => { slideLayers = typeof next === 'function' ? next(slideLayers) : next; },
+                    selectedLayerIds: [],
+                    selectedLayerId: null,
+                    setSelectedLayerIds: () => {},
+                };
+                let local = null;
+                try { local = await executeDesignCommand(text, localCtx); } catch { local = null; }
+                const localOk = local?.success && Array.isArray(local.results) && local.results.length > 0
+                    && !local.results.some(r => !r.success || /unrecognized/i.test(r.message || ''));
+                if (localOk && slideLayers !== slide.layers) { changed[slide.id] = slideLayers; continue; }
+                // Tier 2: the AI, editing this slide only.
+                const res = await requestWithDeadline('/api/ai/design-copilot', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        prompt: `${text}\n(This is slide ${i + 1} of ${slides.length}; apply the request to this slide.)`,
+                        mode: 'edit',
+                        layers: slide.layers,
+                        selectedLayerId: null,
+                        format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
+                        brandKit: briefKit,
+                        catalog: buildComponentCatalog(components),
+                        media: media.slice(0, 20).map(m => ({ id: m.id, name: m.name })),
+                    }),
+                }, 24_000).catch(error => ({ ok: false, status: 0, json: async () => ({ error: error.message }) }));
+                const data = await res.json().catch(() => null);
+                if (res.status === 402) { problems.push(`slide ${i + 1}: ${data?.message || 'no AI operations left this month'}`); break; }
+                if (!res.ok || !data?.success) { problems.push(`slide ${i + 1}: the AI could not be reached`); continue; }
+                const result = applyDesignOperations(slide.layers, data.operations, { components, media, format, mode: 'edit', allowDelete, lockedKeys: editLocks, keepFontSizes: statedFontSizes(text).length > 0 });
+                if (result.applied > 0) changed[slide.id] = result.layers;
+                else problems.push(`slide ${i + 1}: nothing to change`);
+            }
+        } finally {
+            setIsExecuting(false);
+        }
+        const count = Object.keys(changed).length;
+        if (count === 0) {
+            const message = `Nothing was changed on any slide.${problems.length ? ` ${problems.slice(0, 3).join('; ')}.` : ''}`;
+            say(message, { success: false });
+            setStatusMessage({ type: 'error', text: message });
+            await checkpoint({ status: 'blocked', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null, retrySafe: true, stopReason: message, result: { success: false, verified: false, domain: 'design_studio', message } });
+            return;
+        }
+        onEditAllSlides(changed);
+        const message = `Changed ${count} of ${slides.length} slides.${problems.length ? ` Not changed: ${problems.slice(0, 3).join('; ')}.` : ''} One undo reverts all of them.`;
+        say(message, { success: true });
+        setStatusMessage({ type: 'success', text: message });
+        setTimeout(() => setStatusMessage(null), 5000);
+        await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null, result: { success: true, verified: true, domain: 'design_studio', message } });
+    };
+
+    const runCarousel = async ({ text, slideCount, fromEditor = false, checkpoint = async () => {}, proceed = false, placement = null }) => {
+        // A design that already has slides: replace them, or add after them? Ask
+        // unless the request says. It used to always add after them.
+        let where = placement;
+        if (!where && designHasContent) {
+            const routed = withoutQuoted(text).toLowerCase();
+            if (/\b(?:replace|instead|start over|from scratch|remplace|a la place|recommence)\b/.test(routed)) where = 'replace';
+            else if (/\b(?:add|append|after|more slides|extra slides|ajoute|apres|en plus)\b/.test(routed)) where = 'append';
+        }
+        if (!where && designHasContent) {
+            pendingCarouselRef.current = { text, slideCount, fromEditor, checkpoint, proceed, choice: 'placement' };
+            setCarouselChoiceOpen(true);
+            say(`This design already has ${existingSlides} slide${existingSlides === 1 ? '' : 's'}. Replace them with the new carousel, or add the new slides after them?`,
+                { actions: [{ id: 'replace', label: 'Replace my slides' }, { id: 'append', label: 'Add after them' }] });
+            setStatusMessage(null);
+            await checkpoint({ status: 'blocked', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null, retrySafe: false, stopReason: 'ROKA is asking whether to replace the slides.' });
+            return;
+        }
         const timelineAssets = useTimelineStore.getState().assets || [];
         const pictures = listCarouselPictures({ studioMedia: mediaAssets, timelineAssets });
         const frameCount = fromEditor ? framesAvailable(timelineAssets) : 0;
         const plan = planCarouselImages({ slideCount, have: Math.min(MAX_CAROUSEL_IMAGES, pictures.length + frameCount), wanted: wantsImages(text) });
         if (plan.ask && !proceed) {
-            pendingCarouselRef.current = { text, slideCount, fromEditor, checkpoint, plan };
+            pendingCarouselRef.current = { text, slideCount, fromEditor, checkpoint, plan, placement: where };
             setCarouselChoiceOpen(true);
             say(missingImagesMessage(plan, { slideCount }), { actions: missingImagesActions(plan) });
             setStatusMessage(null);
@@ -578,7 +695,7 @@ export default function DesignStudioAiDirector({
                 media.push({ id: picture.id, name: picture.name, kind: picture.kind, url, analysis: picture.analysis, sourceTime: picture.sourceTime });
                 images.push({ id: picture.id, name: picture.name, kind: picture.kind, analysis: picture.analysis || undefined, thumb: thumb || undefined });
             }
-            const result = await onGenerateCarousel({ topic: text, slideCount, images, media });
+            const result = await onGenerateCarousel({ topic: text, slideCount, images, media, placement: where || 'replace' });
             if (!result) {
                 const message = 'The carousel could not be built. Nothing was changed. Try again.';
                 say(message, { success: false });
@@ -606,6 +723,11 @@ export default function DesignStudioAiDirector({
     const handleCarouselChoice = (choice) => {
         const pending = pendingCarouselRef.current;
         if (!pending || isExecuting) return;
+        if (choice === 'replace' || choice === 'append') {
+            setHistory(prev => [...prev, { role: 'user', text: choice === 'replace' ? 'Replace my slides' : 'Add after them' }]);
+            void runCarousel({ ...pending, placement: choice });
+            return;
+        }
         if (choice === 'upload') { uploadInputRef.current?.click(); return; }
         const slideCount = choice === 'fewer' && pending.plan?.fewerSlides ? pending.plan.fewerSlides : pending.slideCount;
         setHistory(prev => [...prev, { role: 'user', text: choice === 'fewer' ? `Make ${slideCount} slides` : 'Continue anyway' }]);

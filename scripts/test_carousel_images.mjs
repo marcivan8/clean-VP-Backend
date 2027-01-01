@@ -122,7 +122,7 @@ check('server: route still behind the AI-operation gate', /router\.post\('\/desi
 
 // 6. Wiring
 const director = read('client/src/design-studio/components/DesignStudioAiDirector.jsx');
-check('chat: a carousel request goes to the carousel builder', /if \(onGenerateCarousel && isCarouselRequest\(textToRun\)\)/.test(director));
+check('chat: a carousel request goes to the carousel builder', /if \(onGenerateCarousel && isCarouselRequest\(textToRun\)(?: && [^{]+)?\) \{/.test(director));
 check('chat: video frames only for a request from the editor', /const frameCount = fromEditor \? framesAvailable\(timelineAssets\) : 0;/.test(director) && /fromEditor && frameCount > 0/.test(director));
 check('chat: the editor flag applies to the handed-over request only', /handleExecute\(prompt, null, \{ fromEditor: initialPromptFromEditor \}\)/.test(director));
 check('chat: short of pictures it asks and builds nothing', /if \(plan\.ask && !proceed\) \{[\s\S]{0,400}missingImagesMessage[\s\S]{0,700}return;/.test(director));

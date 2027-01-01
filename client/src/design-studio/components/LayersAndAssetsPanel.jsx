@@ -21,6 +21,8 @@ import {
     CopyPlus, ArrowUp, ArrowDown
 } from 'lucide-react';
 import { STARTER_COMPONENTS } from '../designSystem.js';
+import { wrapTextLayer } from '../textWrap.js';
+import { displayName } from '../textStyle.js';
 
 const layerActionStyle = (disabled) => ({
     width: 26,
@@ -54,7 +56,7 @@ function ComponentPreview({ component }) {
                     }
                     if (layer.type === 'text') {
                         const textX = x + (layer.textAlign === 'center' ? w / 2 : layer.textAlign === 'right' ? w : 0);
-                        return <text key={layer.id} x={textX} y={y + Number(layer.fontSize || 12)} fill={layer.fill || '#F7F9FC'} fontFamily={layer.fontFamily || 'Geist'} fontSize={layer.fontSize || 12} fontWeight={layer.fontWeight || 500} textAnchor={layer.textAlign === 'center' ? 'middle' : layer.textAlign === 'right' ? 'end' : 'start'}>{String(layer.text || '').split('\n').map((line, index) => <tspan key={index} x={textX} dy={index ? Number(layer.fontSize || 12) * (layer.lineHeight || 1.15) : 0}>{line}</tspan>)}</text>;
+                        return <text key={layer.id} x={textX} y={y + Number(layer.fontSize || 12)} fill={layer.fill || '#F7F9FC'} fontFamily={layer.fontFamily || 'Geist'} fontSize={layer.fontSize || 12} fontWeight={layer.fontWeight || 500} textAnchor={layer.textAlign === 'center' ? 'middle' : layer.textAlign === 'right' ? 'end' : 'start'}>{wrapTextLayer(layer).map((line, index) => <tspan key={index} x={textX} dy={index ? Number(layer.fontSize || 12) * (layer.lineHeight || 1.15) : 0}>{line}</tspan>)}</text>;
                     }
                     if (layer.type === 'line') {
                         return <line key={layer.id} x1={x} y1={y + h / 2} x2={x + w} y2={y + h / 2} stroke={layer.stroke || '#F7F9FC'} strokeWidth={layer.strokeWidth || 1} />;
@@ -156,7 +158,7 @@ export default function LayersAndAssetsPanel({
     };
 
     const filteredLayers = layers.filter(l =>
-        !searchQuery || (l.name || l.id).toLowerCase().includes(searchQuery.toLowerCase())
+        !searchQuery || `${displayName(l)} ${l.name || ''} ${l.id}`.toLowerCase().includes(searchQuery.toLowerCase())
     );
 
     const TABS = [
@@ -423,7 +425,7 @@ export default function LayersAndAssetsPanel({
                                                     fontWeight: isSelected ? 600 : 400,
                                                     color: isSelected ? '#0B7C91' : '#1E293B',
                                                 }}>
-                                                    {layer.name || layer.id}
+                                                    {displayName(layer)}
                                                 </span>
                                             </div>
 

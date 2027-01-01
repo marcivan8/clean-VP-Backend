@@ -12,8 +12,10 @@
  * - Full alignment, ordering, rotation, shadow, stroke, corner radius, and font controls.
  * - Atomic by default: every command is reversible via undo checkpoints.
  *
- * Pure, zero-dependency. Strictly zero emojis.
+ * Pure (its one import is pure too). Strictly zero emojis.
  */
+
+import { maskQuoted, restoreQuoted, withoutQuoted } from '../design-studio/quotedText.js';
 
 // ── Semantic Ontologies & Dictionaries ────────────────────────────────────────
 
@@ -1858,9 +1860,13 @@ export function scoreDesignCommand(cmd, text) {
 export function resolveDesignCommand(clauseText) {
     let bestCmd = null;
     let highestScore = 0;
+    // Quoted copy is content: it must not choose the command ("set the text to
+    // 'Thumbnails, posts…'" used to start the thumbnail tool). Params below
+    // still read the original, so the copy itself is kept.
+    const routeText = withoutQuoted(clauseText);
 
     for (const cmd of DESIGN_COMMANDS) {
-        const sc = scoreDesignCommand(cmd, clauseText);
+        const sc = scoreDesignCommand(cmd, routeText);
         if (sc > highestScore) {
             highestScore = sc;
             bestCmd = cmd;
@@ -1905,7 +1911,10 @@ export async function executeDesignCommand(promptText, ctx) {
         }
     }
 
-    const clauses = splitCompoundPrompt(promptText);
+    // Split on the quote-masked text so a comma or "and" INSIDE quoted copy
+    // never cuts it into separate commands, then put the copy back.
+    const { masked, spans } = maskQuoted(promptText);
+    const clauses = splitCompoundPrompt(masked).map(c => restoreQuoted(c, spans));
     if (clauses.length === 0) {
         clauses.push(promptText.trim());
     }
@@ -1926,8 +1935,8 @@ export async function executeDesignCommand(promptText, ctx) {
                 allSucceeded = false;
             }
         } else {
-            // Heuristic fallbacks for clauses
-            const s = clause.toLowerCase();
+            // Heuristic fallbacks for clauses (never on quoted copy)
+            const s = withoutQuoted(clause).toLowerCase();
             if (s.includes('left') || s.includes('right') || s.includes('up') || s.includes('down')) {
                 const nudgeCmd = DESIGN_COMMANDS.find(c => c.id === 'ds_nudge_layer');
                 const p = extractDesignParams(nudgeCmd, clause);
