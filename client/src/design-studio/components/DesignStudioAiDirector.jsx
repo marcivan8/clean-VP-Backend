@@ -19,7 +19,7 @@ import { STARTER_COMPONENTS } from '../designSystem.js';
 import { applyDesignOperations, buildComponentCatalog, isBuildRequest, hasCanvasContent } from '../designOperations.js';
 import { withoutQuoted, asksToRemove } from '../quotedText.js';
 import { brandKitForBrief, statedFontSizes, namesColours, wantsAllSlides, asksForNewWords, isShortCommand, asksForVideoFrame, asksToMove } from '../briefConstraints.js';
-import { buildChecklist } from '../designChecklist.js';
+import { buildChecklist, mergeModelItems } from '../designChecklist.js';
 import { checkDesign, setExact, describeGaps, verificationRecord } from '../designChecks.js';
 import { loadFontsForLayers } from '../textWrap.js';
 import { runDesignLoop, LOOP_LIMITS, LoopStopped, repairableStandard } from '../designLoop.js';
@@ -439,19 +439,43 @@ export default function DesignStudioAiDirector({
             // R196: the checklist is written before any layer changes, and it
             // decides what ROKA may call done.
             const beforeLayers = Array.isArray(layers) ? layers.map(l => ({ ...l })) : [];
-            const checklist = buildChecklist(textToRun, { layers: beforeLayers, selectedLayerIds, build, allowDelete, media: mediaAssets, format });
+            let checklist = buildChecklist(textToRun, { layers: beforeLayers, selectedLayerIds, build, allowDelete, media: mediaAssets, format });
+            // R196 step 3: one short model call adds what code cannot read
+            // ("make the guest smaller than the host"). If it fails, ROKA goes on
+            // with what code read.
+            let checklistCalls = 0;
+            try {
+                setStatusMessage({ type: 'info', text: 'Reading your request' });
+                checklistCalls++;
+                const res = await call('/api/ai/design-checklist', {
+                    prompt: textToRun,
+                    items: checklist.items.filter(i => !i.auto).map(i => ({ kind: i.kind, quote: i.quote })),
+                    layers: beforeLayers.map(l => ({ id: l.id, type: l.type, name: l.name, text: l.text })),
+                }, 15_000);
+                const body = await res.json().catch(() => null);
+                if (res.status === 402) { fail(body?.message || 'You have used your AI operations for this month.'); return; }
+                if (res.ok && body?.success) checklist = mergeModelItems(checklist, body.items, textToRun);
+            } catch (checklistError) {
+                if (stopper.signal.aborted) {
+                    const text = 'Stopped. Nothing was changed.';
+                    setHistory(prev => [...prev, { role: 'assistant', text, success: false }]);
+                    return;
+                }
+                console.warn('[DesignStudioAiDirector] checklist from the model unavailable:', checklistError?.message || checklistError);
+            }
             const askedCount = checklist.items.filter(i => !i.auto).length;
             setStatusMessage({ type: 'info', text: askedCount ? `Reading your request: ${askedCount} thing${askedCount === 1 ? '' : 's'} to do` : 'Building the design' });
             // Check the facts, write any stated value that is wrong straight onto
             // its layer (no model call), and check again.
-            const checkFacts = async (candidate) => {
+            const checkFacts = async (candidate, { looks = null } = {}) => {
                 try { await loadFontsForLayers(candidate); } catch { /* measured with the fallback font */ }
-                let checked = checkDesign(candidate, checklist, { format, before: beforeLayers });
+                let checked = checkDesign(candidate, checklist, { format, before: beforeLayers, looks });
                 let out = candidate;
-                if (checked.mustFailed.length) {
+                if (checked.mustFailed.some(i => i.kind !== 'look')) {
                     const exact = setExact(candidate, checklist, checked, { before: beforeLayers });
                     if (exact.fixed.length) {
                         out = exact.layers;
+                        // Written values change the picture: the critic's answers no longer apply.
                         checked = checkDesign(out, checklist, { format, before: beforeLayers });
                     }
                 }
@@ -519,9 +543,12 @@ export default function DesignStudioAiDirector({
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 const preview = await capturePreview({ maxWidth: 1024, mime: 'image/jpeg', quality: 0.82 });
                 if (!preview) return null;
-                const res = await call('/api/ai/design-review', { preview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, brandKit: briefKit, layers: candidate }, 30_000);
+                const lookItems = checklist.items.filter(i => i.kind === 'look').map(i => ({ id: i.id, wish: i.expect.wish }));
+                const res = await call('/api/ai/design-review', { preview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, brandKit: briefKit, layers: candidate, lookItems }, 30_000);
                 const body = await res.json().catch(() => null);
-                return res.ok && body?.success ? { ok: true, score: body.score, findings: Array.isArray(body.findings) ? body.findings : [] } : { ok: false };
+                return res.ok && body?.success
+                    ? { ok: true, score: body.score, findings: Array.isArray(body.findings) ? body.findings : [], looks: Array.isArray(body.looks) ? body.looks : [] }
+                    : { ok: false };
             };
             // Layers that were already on the slide keep their place during a
             // repair when the request was not about placement.
@@ -553,7 +580,7 @@ export default function DesignStudioAiDirector({
                     show: showOnCanvas,
                     progress: (text) => setStatusMessage({ type: 'info', text }),
                     signal: stopper.signal,
-                    limits: { calls: Math.max(4, LOOP_LIMITS.calls - frameCalls) },
+                    limits: { calls: Math.max(4, LOOP_LIMITS.calls - frameCalls - checklistCalls) },
                 });
             } catch (loopError) {
                 if (loopError instanceof LoopStopped) {
@@ -582,6 +609,8 @@ export default function DesignStudioAiDirector({
                 ? `Stopped. I kept the best version so far${askedCount ? `: ${askedPassed} of ${askedCount} done` : ''}.`
                 : failedCount
                     ? `Done except ${failedCount === 1 ? 'one' : failedCount}: ${gaps.join('; ')}.`
+                    : checked.pending?.length
+                        ? `Done, but I could not check ${checked.pending.length === 1 ? 'one thing' : `${checked.pending.length} things`} you asked for: ${checked.pending.slice(0, 2).map(i => i.expect?.wish || i.quote).join('; ')}.`
                     : askedCount ? `Done. All ${askedCount} thing${askedCount === 1 ? '' : 's'} you asked for ${askedCount === 1 ? 'is' : 'are'} in place.`
                         : (data?.message || 'Updated the design.');
             const looks = repairableStandard(checked).slice(0, 2).map(x => x.detail);

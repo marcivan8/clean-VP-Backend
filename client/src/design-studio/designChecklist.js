@@ -229,4 +229,43 @@ export function buildChecklist(text, { layers = [], selectedLayerIds = [], build
     return { scope: 'slide', items: items.filter(item => item.auto || haystack.includes(normaliseWords(item.quote).toLowerCase())) };
 }
 
-export default { buildChecklist, showsWords, KNOWN_FONTS };
+/**
+ * Step 3: add the model's items (wishes with no exact value, unquoted exact
+ * words) to the code checklist. The same rules apply again here: the quote
+ * must be in the request, exact values must be exact, and nothing code
+ * already read is added twice.
+ */
+export function mergeModelItems(checklist, modelItems, text) {
+    const request = normaliseWords(String(text || '')).toLowerCase();
+    const items = [...(checklist?.items || [])];
+    const haveText = new Set(items.filter(i => i.kind === 'text').map(i => normaliseWords(i.target.text).toLowerCase()));
+    const haveWish = new Set();
+    let n = items.length;
+    for (const raw of Array.isArray(modelItems) ? modelItems : []) {
+        const quote = normaliseWords(raw?.quote);
+        if (quote.length < 3 || !request.includes(quote.toLowerCase())) continue;
+        if (raw.kind === 'look') {
+            const wish = normaliseWords(raw.wish || quote).slice(0, 240);
+            const key = wish.toLowerCase();
+            if (!wish || haveWish.has(key)) continue;
+            haveWish.add(key);
+            items.push({ id: `l${++n}`, kind: 'look', must: true, target: {}, expect: { wish }, quote, source: 'model' });
+        } else if (raw.kind === 'text') {
+            const words = normaliseWords(raw.text);
+            const key = words.toLowerCase();
+            if (!words || haveText.has(key) || !request.includes(key)) continue;
+            haveText.add(key);
+            const e = raw.expect || {};
+            const expect = {};
+            const font = KNOWN_FONTS.find(f => f.toLowerCase() === String(e.fontFamily || '').toLowerCase());
+            if (font) expect.fontFamily = font;
+            if (Number.isFinite(Number(e.fontSize))) expect.fontSize = Number(e.fontSize);
+            if (expandHex(e.fill)) expect.fill = expandHex(e.fill);
+            for (const k of ['x', 'y']) if (Number.isFinite(Number(e[k]))) expect[k] = Number(e[k]);
+            items.push({ id: `t${++n}`, kind: 'text', must: true, target: { text: words }, expect, quote, source: 'model' });
+        }
+    }
+    return { ...checklist, items };
+}
+
+export default { buildChecklist, mergeModelItems, showsWords, KNOWN_FONTS };

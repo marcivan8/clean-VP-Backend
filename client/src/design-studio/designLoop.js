@@ -74,7 +74,11 @@ export function isBetter(best, cand) {
     const before = failedIds(best.checked);
     const regressed = (cand.checked?.mustFailed || []).some(i => !before.has(i.id));
     if (regressed) return { better: false, regressed: true };
-    const a = best.checked.mustFailed.length, b = cand.checked.mustFailed.length;
+    // A look item the critic has not seen on the new version yet still counts
+    // as failing when it failed before: a repair is not "better" just because
+    // nobody has looked at it.
+    const stillOpen = (cand.checked?.pending || []).filter(i => before.has(i.id)).length;
+    const a = best.checked.mustFailed.length, b = cand.checked.mustFailed.length + stillOpen;
     if (b < a) return { better: true };
     if (b > a) return { better: false };
     if (!cand.review || !best.review) {
@@ -101,6 +105,7 @@ function nextFixLabel(failures, standard, findings) {
         if (item.kind === 'shape') return `the ${item.expect?.type === 'ellipse' ? 'circles' : `${item.expect?.type}s`}`;
         if (item.kind === 'keep') return `"${item.label || 'a layer'}"`;
         if (item.kind === 'media') return 'the picture';
+        if (item.kind === 'look') return String(item.expect?.wish || 'the look').replace(/\.$/, '').slice(0, 60).replace(/^./, c => c.toLowerCase());
     }
     if (standard[0]) return { fits: 'text that does not fit', inside: 'text at the edge', overlap: 'overlapping text', contrast: 'the contrast', size: 'text that is too small', words: 'placeholder text' }[standard[0].check] || 'the layout';
     if (findings[0]) return `the ${findings[0].area || 'design'}`;
@@ -110,8 +115,10 @@ function nextFixLabel(failures, standard, findings) {
 /**
  * @param {object} deps
  *   act():            → { layers, ... }                  one model call (the build/edit)
- *   check(layers):    → { layers, checked }              code checks + setExact, no call
- *   review(layers):   → { ok, score, findings } | null   one call; null = no preview (no call)
+ *   check(layers, { looks }): → { layers, checked }     code checks + setExact, no call; `looks`
+ *                     are the critic's answers to the look items for these layers
+ *   review(layers):   → { ok, score, findings, looks: [{id, pass, reason}] } | null
+ *                     one call; null = no preview (no call)
  *   repair(layers, task): → { layers, applied } | null   one call
  *   show(layers), progress(text), signal, now, limits
  * @returns {Promise<object>} { layers, checked, review, reviewed, reviewUnavailable,
@@ -145,7 +152,7 @@ export async function runDesignLoop({ act, check, review, repair, show = () => {
             let out = null;
             try { out = await review(layers); } catch (error) { if (stoppedNow()) throw new LoopStopped(); out = { ok: false, error }; }
             if (out === null) { calls--; reviewUnavailable = true; return null; } // no preview: nothing was sent
-            if (out?.ok) return out;
+            if (out?.ok) return { ...out, looks: Object.fromEntries((out.looks || []).map(l => [l.id, l])) };
         }
         reviewUnavailable = true;
         return null;
@@ -162,6 +169,7 @@ export async function runDesignLoop({ act, check, review, repair, show = () => {
             if (!best.review && !reviewUnavailable && best.checked.mustFailed.length === 0) {
                 progress('Checking the result');
                 best.review = await look(best.layers);
+                if (best.review) best.checked = (await check(best.layers, { looks: best.review.looks })).checked;
             }
             const failures = repairableFailures(best.checked);
             const standard = repairableStandard(best.checked);
@@ -189,7 +197,10 @@ export async function runDesignLoop({ act, check, review, repair, show = () => {
                 if (!verdict.regressed && verdict.needsLook && cand.checked.mustFailed.length === 0 && best.review) {
                     show(cand.layers);
                     cand.review = await look(cand.layers);
-                    if (cand.review) verdict = isBetter(best, cand);
+                    if (cand.review) {
+                        cand.checked = (await check(cand.layers, { looks: cand.review.looks })).checked;
+                        verdict = isBetter(best, cand);
+                    }
                 }
                 if (verdict.better) { best = cand; kept = true; }
             }

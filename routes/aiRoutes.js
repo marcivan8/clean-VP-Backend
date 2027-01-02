@@ -10,6 +10,7 @@ const {
     reorderClipsHandler,
     detectRepeatedTakesHandler,
     designCopilotHandler,
+    designChecklistHandler,
     designSourceFrameHandler,
     designReviewHandler,
     designVariationsHandler,
@@ -31,6 +32,7 @@ router.post('/smart-cleanup',      authenticateUser, aiGate, smartCleanupHandler
 router.post('/reorder-clips',      authenticateUser, aiGate, reorderClipsHandler);
 router.post('/detect-repeated-takes', authenticateUser, aiGate, detectRepeatedTakesHandler);
 router.post('/design-copilot',     authenticateUser, designStudioGate, aiGate, designCopilotHandler);
+router.post('/design-checklist',   authenticateUser, designStudioGate, aiGate, designChecklistHandler); // R196 step 3
 router.post('/design-source-frame', authenticateUser, designStudioGate, aiGate, designSourceFrameHandler);
 router.post('/design-review',        authenticateUser, designStudioGate, aiGate, designReviewHandler);
 router.post('/design-variations',  authenticateUser, designStudioGate, aiGate, designVariationsHandler); // R170

@@ -1,7 +1,8 @@
 // R196 — ROKA's checklist loop. Step 1: honest checks.
 // Run: node scripts/test_design_loop.mjs
 import { readFileSync } from 'node:fs';
-import { buildChecklist } from '../client/src/design-studio/designChecklist.js';
+import { buildChecklist, mergeModelItems } from '../client/src/design-studio/designChecklist.js';
+import { createRequire } from 'node:module';
 import { checkDesign, setExact, describeGaps, verificationRecord, standardChecks } from '../client/src/design-studio/designChecks.js';
 import { createGoal } from '../client/src/agent/runs/goalContract.js';
 import { runDesignLoop, locksFor, isBetter, LoopStopped } from '../client/src/design-studio/designLoop.js';
@@ -227,6 +228,58 @@ ok(/left\(run_id, 7\) <> 'design_'/.test(mig) && /create or replace function pub
 const ctrl2 = read('controllers/aiAgentController.js');
 ok(/layerIds\.has\(item\.layerId\)/.test(ctrl2) && /id: String\(layer\?\.id/.test(ctrl2), 'the critic gets layer ids and returns them');
 ok(/do not update or delete them/.test(ctrl2) && /in a different way than before/.test(ctrl2), 'the repair says what is locked and what to rebuild');
+
+console.log('\n§12 step 3: wishes with no exact value');
+const guestBrief = 'Thumbnail with both speakers. Make the guest smaller than the host. Title: On en parle';
+const modelSays = [
+    { kind: 'look', wish: 'The guest appears smaller than the host', quote: 'Make the guest smaller than the host' },
+    { kind: 'look', wish: 'Add a red border', quote: 'with a red border' },             // not in the request: dropped
+    { kind: 'text', text: 'On en parle', expect: { fontFamily: 'anton', fill: 'red' }, quote: 'Title: On en parle' },
+    { kind: 'text', text: 'Invented headline', quote: 'Title: On en parle' },          // words not in the request: dropped
+];
+const merged = mergeModelItems(buildChecklist(guestBrief, { build: true, format: F }), modelSays, guestBrief);
+const lookItem = merged.items.find(i => i.kind === 'look');
+ok(lookItem && lookItem.expect.wish === 'The guest appears smaller than the host' && merged.items.filter(i => i.kind === 'look').length === 1, '"make the guest smaller than the host" becomes an item; an invented one is dropped');
+const onEn = merged.items.find(i => i.kind === 'text' && i.target.text === 'On en parle');
+ok(onEn && onEn.expect.fontFamily === 'Anton' && onEn.expect.fill === undefined && !merged.items.some(i => i.target?.text === 'Invented headline'), 'unquoted exact words kept with exact values only; invented words dropped');
+ok(mergeModelItems({ items: [{ id: 't1', kind: 'text', target: { text: 'On en parle' }, expect: {}, quote: 'x' }] }, modelSays, guestBrief).items.filter(i => i.kind === 'text').length === 1, 'nothing code already read is added twice');
+const lookOnly = { scope: 'slide', items: [lookItem] };
+const pendingCheck = checkDesign([bg], lookOnly, { format: F });
+ok(pendingCheck.mustFailed.length === 0 && pendingCheck.pending.length === 1 && verificationRecord(pendingCheck).status === 'partly_checked', 'a look item is pending (not passed) until the critic has seen the design');
+const answered = checkDesign([bg], lookOnly, { format: F, looks: { [lookItem.id]: { pass: false, reason: 'the guest is as large as the host' } } });
+ok(answered.mustFailed.length === 1 && /as large as the host/.test(describeGaps(answered)[0]), 'a "no" from the critic is a failed item, with its reason');
+
+// The loop: the critic says no, the repair shrinks the guest, the critic says yes.
+const guest0 = { id: 'guest', type: 'image', src: 'g.jpg', x: 540, y: 300, w: 500, h: 500 };
+let guestReviews = 0;
+const lookLoop = await runDesignLoop({
+    act: async () => ({ layers: [bg, guest0], applied: 2 }),
+    check: async (ls, { looks } = {}) => ({ layers: ls, checked: checkDesign(ls, lookOnly, { format: F, looks }) }),
+    review: async (ls) => { guestReviews++; const small = ls.find(l => l.id === 'guest').w < 400; return { ok: true, score: 85, findings: [], looks: [{ id: lookItem.id, pass: small, reason: small ? 'the guest is smaller' : 'the guest is as large as the host' }] }; },
+    repair: async (ls, task) => ({ layers: ls.map(l => l.id === 'guest' ? { ...l, w: 300, h: 300 } : l), applied: task.failures.some(f => f.kind === 'look') ? 1 : 0 }),
+    now: clock(),
+});
+ok(lookLoop.checked.mustFailed.length === 0 && lookLoop.layers.find(l => l.id === 'guest').w === 300 && guestReviews === 2, 'the wish is repaired and confirmed by a second look');
+ok(isBetter({ checked: { mustFailed: [{ id: 'l1' }], pending: [], standard: [], items: [] } }, { checked: { mustFailed: [], pending: [{ id: 'l1' }], standard: [], items: [] } }).better === false, 'an unchecked wish that failed before still counts as failing');
+
+console.log('\n§13 step 3 wiring');
+const dir3 = read('client/src/design-studio/components/DesignStudioAiDirector.jsx');
+const ctrl3 = read('controllers/aiAgentController.js');
+ok(/call\('\/api\/ai\/design-checklist'/.test(dir3) && dir3.indexOf("'/api/ai/design-checklist'") < dir3.indexOf('const act = async'), 'the model checklist is written before the design changes');
+ok(/mergeModelItems\(checklist, body\.items, textToRun\)/.test(dir3), 'its items go through the same rules on the client');
+ok(/lookItems/.test(dir3) && /looks: Array\.isArray\(body\.looks\)/.test(dir3), 'the review answers the look items');
+ok(/Done, but I could not check/.test(dir3), 'an unchecked wish is never reported as done');
+ok(/router\.post\('\/design-checklist',\s+authenticateUser, designStudioGate, aiGate, designChecklistHandler\)/.test(read('routes/aiRoutes.js')), '/design-checklist behind the same Pro gate');
+ok(/"looks":\[\{"id":"the item id","pass":true or false/.test(ctrl3) && /lookIds\.has\(String\(l\?\.id\)\)/.test(ctrl3), 'the critic answers yes or no per wish, only for the ids asked');
+process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'http://localhost';
+process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test';
+process.env.SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || 'test';
+let clean = null;
+try { clean = createRequire(import.meta.url)('../controllers/aiAgentController.js').cleanChecklistItems; } catch (e) { console.log('  (controller not loadable here: ' + e.message.split('\n')[0] + ')'); }
+if (clean) {
+    const cleaned = clean(modelSays, guestBrief);
+    ok(cleaned.length === 2 && cleaned.every(i => guestBrief.toLowerCase().includes(i.quote.toLowerCase())) && !cleaned.some(i => i.text === 'Invented headline'), 'the server drops items whose quote or words are not in the request');
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

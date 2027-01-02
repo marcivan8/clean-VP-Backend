@@ -57,8 +57,14 @@ function describeActual(k, layer) {
     return String(layer[k] ?? 'unset');
 }
 
-function checkItem(item, layers, { format, before }) {
+function checkItem(item, layers, { format, before, looks }) {
     const kind = item.kind;
+    if (kind === 'look') {
+        // Judged by the vision critic; until it has seen this version the item is pending.
+        const answer = looks && looks[item.id];
+        if (!answer) return { pass: null, pending: true, reason: 'not checked yet' };
+        return answer.pass ? { pass: true, reason: answer.reason || '' } : { pass: false, reason: answer.reason || 'not visible in the design' };
+    }
     if (kind === 'text') {
         const [layer] = textTargets(layers, item);
         if (!layer) return { pass: false, reason: `the words "${item.target.text}" are not on the slide` };
@@ -187,13 +193,14 @@ export function standardChecks(layers, { format, statedWords = [] } = {}) {
 /**
  * @returns {{ items: object[], standard: object[], mustFailed: object[], passed: number, total: number }}
  */
-export function checkDesign(layers, checklist, { format = null, before = [] } = {}) {
+export function checkDesign(layers, checklist, { format = null, before = [], looks = null } = {}) {
     const list = Array.isArray(layers) ? layers : [];
-    const items = (checklist?.items || []).map(item => ({ ...item, ...checkItem(item, list, { format, before }) }));
+    const items = (checklist?.items || []).map(item => ({ ...item, ...checkItem(item, list, { format, before, looks }) }));
     const statedWords = (checklist?.items || []).filter(i => i.kind === 'text').map(i => i.target.text);
     const standard = standardChecks(list, { format, statedWords });
-    const mustFailed = items.filter(i => i.must && !i.pass);
-    return { items, standard, mustFailed, passed: items.filter(i => i.pass).length, total: items.length };
+    const mustFailed = items.filter(i => i.must && i.pass === false);
+    const pending = items.filter(i => i.pending);
+    return { items, standard, mustFailed, pending, passed: items.filter(i => i.pass === true).length, total: items.length };
 }
 
 /**
@@ -241,6 +248,7 @@ export function setExact(layers, checklist, results, { before = [] } = {}) {
 export function describeGaps(results, max = 3) {
     const lines = (results?.mustFailed || []).slice(0, max).map(item => {
         if (item.kind === 'keep' || item.kind === 'media' || item.kind === 'format') return item.reason;
+        if (item.kind === 'look') return `${item.expect?.wish || item.quote}${item.reason ? ` (${item.reason.replace(/\.$/, '')})` : ''}`;
         if (item.kind === 'text' || item.kind === 'effect') {
             return String(item.reason || '').startsWith('the words') || String(item.reason || '').startsWith('no ') || String(item.reason || '').startsWith('the ')
                 ? item.reason : `"${item.target.text}": ${item.reason}`;
@@ -253,10 +261,10 @@ export function describeGaps(results, max = 3) {
 
 /** The verification saved with the run: the real result of each check, no pictures. */
 export function verificationRecord(results, extra = {}) {
-    const items = (results?.items || []).slice(0, 120).map(i => ({ id: i.id, kind: i.kind, pass: !!i.pass, quote: String(i.quote || '').slice(0, 160), ...(i.pass ? {} : { reason: String(i.reason || '').slice(0, 200) }) }));
+    const items = (results?.items || []).slice(0, 120).map(i => ({ id: i.id, kind: i.kind, pass: i.pending ? null : !!i.pass, quote: String(i.quote || '').slice(0, 160), ...(i.pass === true ? {} : { reason: String(i.reason || '').slice(0, 200) }) }));
     const standard = (results?.standard || []).slice(0, 40).map(s => ({ check: s.check, layerId: s.layerId, detail: String(s.detail || '').slice(0, 160) }));
     return {
-        status: results?.mustFailed?.length ? 'failed' : 'passed',
+        status: results?.mustFailed?.length ? 'failed' : results?.pending?.length ? 'partly_checked' : 'passed',
         completed: true,
         domains: ['design_studio'],
         plannedCount: results?.total || 0,
