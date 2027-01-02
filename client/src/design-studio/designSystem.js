@@ -9,6 +9,8 @@
  */
 
 import { LUCIDE_ICON_COMPONENTS } from './lucideIconLibrary.js';
+import { LINE_ILLUSTRATION_COMPONENTS } from './lineIllustrationLibrary.js';
+import { SOCIAL_BUTTON_COMPONENTS } from './socialButtonLibrary.js';
 
 // ── Theme Variables & Design Tokens ──────────────────────────────────────────
 
@@ -569,6 +571,11 @@ STARTER_COMPONENTS.push(
 
 // Lucide icons are kept in the same searchable, editable native-layer catalog.
 STARTER_COMPONENTS.push(...LUCIDE_ICON_COMPONENTS);
+
+// Neutral, recolourable libraries: line illustrations (in the Illustrations
+// folder) and plain social buttons (in the Buttons folder). "Folder · Group"
+// categories are shown as groups inside their folder in the Components panel.
+STARTER_COMPONENTS.push(...LINE_ILLUSTRATION_COMPONENTS, ...SOCIAL_BUTTON_COMPONENTS);
 
 // Landing page patterns, rebuilt from the page's own visual language as
 // editable canvas layers. Photographic layers point at the same local assets
