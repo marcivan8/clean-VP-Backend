@@ -58,3 +58,36 @@ export function asksForNewWords(text) {
     const s = fold(raw);
     return /\b(?:say|says|saying|read|reads|write|wording|copy|rewrite|rephrase|reword|translate|translation|shorten the (?:text|headline|title)|typo|spelling|spell|text to|headline to|title to|subtitle to|body to|words?|ecris|ecrire|texte|traduis|reformule|corrige)\b/.test(s);
 }
+
+/**
+ * R194: the local keyword parser ("circle", "pill", "size 56") is a shortcut
+ * for ONE short command. Inside a long brief it used to fire on a single
+ * keyword ("white circle" in a 16-item brief: only a circle was added; "size
+ * 56" resized the selected headline) and the rest of the brief was dropped.
+ * It now runs only when the whole message (quoted copy aside) is one short
+ * command: at most 8 words, one sentence, no list.
+ */
+export const SHORT_COMMAND_MAX_WORDS = 8;
+export function isShortCommand(text) {
+    const bare = withoutQuoted(String(text || '')).trim();
+    if (!bare) return false;
+    if (/[\n;,:•]/.test(bare)) return false;
+    if (/[.!?]\s+\S/.test(bare)) return false;
+    if (/^\s*(?:[-*]|\d+[.)])\s/.test(bare)) return false;
+    return bare.split(/\s+/).filter(Boolean).length <= SHORT_COMMAND_MAX_WORDS;
+}
+
+/**
+ * R194: ROKA searches the edit's video for a frame only when asked for one
+ * ("use a frame from my video", "a still from the interview"). It used to
+ * start on any brief mentioning a thumbnail, a cover, a poster or a frame,
+ * and a slow or failed search stopped the whole design.
+ */
+export function asksForVideoFrame(text) {
+    const bare = withoutQuoted(String(text || '')).toLowerCase();
+    const picture = /\b(?:frame|still|screenshot|screen ?grab|snapshot|capture|shot|image|photo|picture|moment|image|photo|capture d'écran)s?\b/;
+    const source = /\b(?:video|vid[ée]o|edit|montage|clip|interview|footage|recording|timeline|rush(?:es)?)\b/;
+    if (!picture.test(bare) || !source.test(bare)) return false;
+    return /\b(?:from|of|in|out of|de|du|dans)\s+(?:my|the|this|our|ma|mon|la|le|cette|ce|notre)?\s*(?:video|vid[ée]o|edit|montage|clip|interview|footage|recording|timeline|rush(?:es)?)\b/.test(bare)
+        || /\b(?:grab|pick|take|use|choose|pull|extract|prends?|utilise|choisis)\b[^.]{0,30}\b(?:frame|still|screenshot|snapshot|capture)\b/.test(bare);
+}

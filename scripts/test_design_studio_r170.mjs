@@ -13,7 +13,7 @@ const O = await import('../client/src/design-studio/designOperations.js');
 console.log('\n§1 a design is its own project, and can never overwrite a video project');
 const dp = code(read('../client/src/lib/designProjects.js'));
 ok(/\.eq\('id', projectId\)\.eq\('timeline_state->>kind', DESIGN_KIND\)/.test(dp), 'saveDesign only matches rows that are already designs (the database is the guard)');
-ok(/data\.length === 0\)[\s\S]{0,120}return false/.test(dp), 'a save that matched no row is reported as not saved (R38)');
+ok(/data\.length === 0\)[\s\S]{0,120}return \{ ok: false \}/.test(dp), 'a save that matched no row is reported as not saved (R38)');
 ok(/notDesign: true/.test(dp), 'opening a video project in the studio is refused');
 const page = code(read('../client/src/pages/DesignStudioPage.jsx'));
 // updateProject is allowed only to hand a ROKA design back to the video project,
@@ -88,7 +88,7 @@ ok(many.layers.length === 60, 'at most 60 operations are applied per answer');
 const dir = code(read('../client/src/design-studio/components/DesignStudioAiDirector.jsx'));
 // The outcome-run bookkeeping now sits between the two (444510f1); what
 // matters is that the local parser only runs when it is NOT a build.
-ok(/const build = isBuildRequest\(textToRun, \{ canvasHasContent \}\);[\s\S]{0,4000}?if \(!build\)/.test(dir), 'a full brief skips the local parser');
+ok(/const build = isBuildRequest\(textToRun, \{ canvasHasContent \}\);[\s\S]{0,4000}?if \(!build && isShortCommand\(textToRun\)\)/.test(dir), 'a full brief skips the local parser');
 ok(/applyDesignOperations\(layers, data\.operations/.test(dir) && /result\.applied === 0/.test(dir), 'the AI\'s answer goes through the gate, and "nothing changed" is said');
 ok(/catalog: buildComponentCatalog\(components\)/.test(dir) && /media: modelMedia\.map\(m => \(\{ id: m\.id, name: m\.name \}\)\)/.test(dir) && /format: \{ w: format\?\.w/.test(dir), 'the AI gets the library, the media ids and the real format size');
 ok(/if \(result\.applied > 0 && typeof capturePreview === 'function'\)/.test(dir), 'every successful AI build or edit reviews the rendered artboard');

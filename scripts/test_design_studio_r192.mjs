@@ -104,7 +104,8 @@ const canvas = src('client/src/design-studio/components/InteractiveVectorCanvas.
 const props = src('client/src/design-studio/components/PropertiesInspector.jsx');
 const director = src('client/src/design-studio/components/DesignStudioAiDirector.jsx');
 const projects = src('client/src/lib/designProjects.js');
-ok(/pickOpeningCopy\(local, loaded\.design\)/.test(page) && /if \(opening\.pending\)[\s\S]{0,200}else \{[\s\S]{0,120}localStorage\.setItem/.test(page), 'the loader keeps a newer browser copy instead of overwriting it');
+// R194: the choice moved to chooseOpeningCopy (server revision, IndexedDB); see test_design_studio_r194.mjs.
+ok(/chooseOpeningCopy\(draft, loaded\.design, loaded\.revision\)/.test(page), 'the loader keeps unsaved browser changes instead of overwriting them');
 ok(/createSaveQueue\(/.test(page) && /'beforeunload'/.test(page) && /'pagehide'/.test(page), 'the editor saves through the queue and guards leaving');
 ok(/'Unsaved changes'/.test(page) && /'Not saved, retrying'/.test(page), 'the header names every state');
 ok(/payload\.updatedAt/.test(projects), 'the account copy carries the local copy time');

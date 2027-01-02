@@ -34,10 +34,12 @@ import { Logo } from '../components/Logo.jsx';
 import RokaMark from '../components/Assistant/RokaMark.jsx';
 import { useUserPlan } from '../hooks/useUserPlan.js';
 import ProFeatureLock from '../components/ProFeatureLock.jsx';
-import { createDesignProject, loadDesign, saveDesign, isCloudId } from '../lib/designProjects.js';
+import { createDesignProject, loadDesign, saveDesign, saveDesignVersion, listDesignVersions, loadDesignVersion, designContentCount, isCloudId } from '../lib/designProjects.js';
+import { readDraft, writeDraft, deleteDraft, chooseOpeningCopy, migrateLegacyCopies } from '../design-studio/designLocalStore.js';
 import { wrapTextLayer, textLayerHeight, TEXT_FLOW_KEYS } from '../design-studio/textWrap.js';
 import { nameFromText, isGenericTextName } from '../design-studio/textStyle.js';
-import { createSaveQueue, contentSignature, pickOpeningCopy } from '../design-studio/designSaveQueue.js';
+import { dataUrlToBlob, blobFromUrl } from '../design-studio/dataUrl.js';
+import { createSaveQueue, contentSignature } from '../design-studio/designSaveQueue.js';
 import { updateProject } from '../lib/projectsApi.js';
 import { listProjects } from '../lib/projectsApi.js';
 import useAIStore from '../store/useAIStore.js';
@@ -187,19 +189,22 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
         const done = (next) => { if (!cancelled) setState(next); };
         (async () => {
           try {
+            // R194: old localStorage copies move to IndexedDB first (they filled
+            // the site's storage and made every later write fail).
+            try { await migrateLegacyCopies(); } catch (migrateError) { console.warn('[DesignStudio] local copies not moved:', migrateError?.message || migrateError); }
             if (!projectId) { done({ status: 'new' }); return; }
             if (!isCloudId(projectId)) {
                 // Made before designs were saved in the account: move it there.
-                let local = null, name = 'Design project';
+                let name = 'Design project';
+                const local = (await readDraft(projectId))?.design || null;
                 try {
-                    local = JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null');
                     const index = JSON.parse(localStorage.getItem('vp_design_projects') || '[]');
                     name = index.find(p => p.id === projectId)?.name || name;
-                } catch { /* unreadable cache: start the move from nothing */ }
+                } catch { /* unreadable index: keep the default name */ }
                 const created = await createDesignProject(name, local || {});
                 if (created.error) { done({ status: 'error', message: created.error }); return; }
+                await deleteDraft(projectId);
                 try {
-                    if (local) localStorage.setItem(`vp_design_studio_${created.id}`, JSON.stringify(local));
                     const index = JSON.parse(localStorage.getItem('vp_design_projects') || '[]');
                     localStorage.setItem('vp_design_projects', JSON.stringify(index.filter(p => p.id !== projectId)));
                 } catch { /* the account copy exists either way */ }
@@ -208,20 +213,25 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
             }
             const loaded = await loadDesign(projectId);
             if (loaded.error) { done({ status: 'error', message: loaded.error, notDesign: loaded.notDesign }); return; }
-            // The editor reads its first state from this cache key. A browser copy
-            // NEWER than the account's is a change whose upload never landed
-            // (the page closed while saving): keep it and upload it, rather than
-            // overwrite it with the older account copy, which lost work.
-            let local = null;
-            try { local = JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null'); }
-            catch { local = null; }
-            const opening = pickOpeningCopy(local, loaded.design);
+            // The ACCOUNT copy is the reference. The browser copy opens only when
+            // it holds unsaved changes made on the very revision the account still
+            // has (the page closed before its upload landed). A dirty copy made on
+            // an older revision is kept as a version instead, never dropped.
+            const draft = await readDraft(projectId);
+            const opening = chooseOpeningCopy(draft, loaded.design, loaded.revision);
             if (opening.pending) console.warn('[DesignStudio] this browser holds changes the account never received; keeping them and saving now');
-            else {
-                try { localStorage.setItem(`vp_design_studio_${projectId}`, JSON.stringify(loaded.design)); }
-                catch { /* quota: the editor then starts from defaults and the account copy is kept */ }
+            if (opening.stale && JSON.stringify(opening.stale) !== JSON.stringify(loaded.design)) {
+                await saveDesignVersion(projectId, opening.stale, 'browser-copy');
+                console.warn('[DesignStudio] an older unsaved browser copy was kept as a version');
             }
-            done({ status: 'ready', name: loaded.name, pendingLocal: opening.pending });
+            if (!opening.pending && draft) await deleteDraft(projectId);
+            done({
+                status: 'ready',
+                name: loaded.name,
+                design: opening.design || {},
+                revision: loaded.revision,
+                pendingLocal: opening.pending,
+            });
           } catch (error) {
             console.error('[DesignStudio] project open failed:', error?.message || error);
             done({ status: 'error', message: 'Design Studio could not open this project. Check your connection and try again.' });
@@ -233,7 +243,7 @@ function DesignProjectGate({ overlay = false, onClose = null }) {
     if (state.status === 'new') return rokaPrompt
         ? <NewDesignDialog initialPrompt={rokaPrompt} rokaRunId={rokaRunId} rokaStepId={rokaStepId} rokaProjectId={rokaProjectId} rokaSource={rokaSource} routeState={location.state} onCancel={onClose} />
         : <DesignStudioHome onClose={onClose} />;
-    if (state.status === 'ready') return <DesignStudioEditor key={projectId} projectId={projectId} projectName={state.name} sourceProjectId={rokaProjectId} pendingLocal={!!state.pendingLocal} onClose={onClose} />;
+    if (state.status === 'ready') return <DesignStudioEditor key={projectId} projectId={projectId} projectName={state.name} sourceProjectId={rokaProjectId} initialDesign={state.design} initialRevision={state.revision} pendingLocal={!!state.pendingLocal} onClose={onClose} />;
     if (state.status === 'error') {
         return (
             <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', color: 'var(--fg)', padding: 16 }}>
@@ -338,12 +348,16 @@ function NewDesignDialog({ initialPrompt = '', initialFormat = 'thumbnail', roka
     );
 }
 
-function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pendingLocal = false, onClose = null }) {
+function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', initialDesign = null, initialRevision = null, pendingLocal = false, onClose = null }) {
+    // R194: the design as loaded, handed over in memory. It used to be read
+    // back from localStorage, so a copy the full storage refused to write
+    // opened as an empty design (and was then saved over the account copy).
+    const opened = initialDesign && typeof initialDesign === 'object' ? initialDesign : {};
     const handleDesignResult = async ({ message, preview }) => {
         let previewUrl = null;
         try {
             if (preview) {
-                const blob = await (await fetch(preview)).blob();
+                const blob = await blobFromUrl(preview);
                 const body = new FormData();
                 body.append('image', blob, `design-preview-${Date.now()}.png`);
                 const response = await authFetch('/api/assets/image', { method: 'POST', body });
@@ -394,17 +408,14 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
     // Format & Brief
     const [selectedFormat, setSelectedFormat] = useState(() => {
         try {
-            const saved = localStorage.getItem(`vp_design_studio_${projectId}`);
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                if (parsed.selectedFormat) return parsed.selectedFormat;
-            }
+            const parsed = opened;
+            if (parsed.selectedFormat) return parsed.selectedFormat;
         } catch { }
         return 'thumbnail';
     });
     const [customFormat] = useState(() => {
         try {
-            const parsed = JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null');
+            const parsed = opened;
             const format = parsed?.customFormat;
             if (parsed?.selectedFormat === 'custom' && Number(format?.w) >= 256 && Number(format?.h) >= 256) return format;
         } catch { /* start with a standard canvas when no custom size is cached */ }
@@ -416,11 +427,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
 
     const [briefText, setBriefText] = useState(() => {
         try {
-            const saved = localStorage.getItem(`vp_design_studio_${projectId}`);
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                if (parsed.briefText) return parsed.briefText;
-            }
+            const parsed = opened;
+            if (parsed.briefText) return parsed.briefText;
         } catch { }
         return '';
     });
@@ -458,11 +466,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
     const [brandKitModalOpen, setBrandKitModalOpen] = useState(false);
     const [brandKit, setBrandKit] = useState(() => {
         try {
-            const saved = localStorage.getItem(`vp_design_studio_${projectId}`);
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                if (parsed.brandKit) return parsed.brandKit;
-            }
+            const parsed = opened;
+            if (parsed.brandKit) return parsed.brandKit;
         } catch { }
         if (editorBrandKit) return editorBrandKit;
         return {
@@ -493,7 +498,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
     const [layers, setLayers] = useState(() => {
         const blank = [{ id: 'background', name: 'Background', type: 'bg', fill: '#0F172A', visible: true, locked: false }];
         try {
-            const parsed = JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null');
+            const parsed = opened;
             if (Array.isArray(parsed?.layers) && parsed.layers.length > 0) return parsed.layers;
         } catch { /* unreadable cache: start blank */ }
         return blank;
@@ -507,13 +512,13 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
     // the active slide's entry is refreshed from `layers` whenever it is read.
     const [pages, setPages] = useState(() => {
         try {
-            const parsed = JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null');
+            const parsed = opened;
             return normalisePages(parsed?.pages, layers);
         } catch { return normalisePages(null, layers); }
     });
     const [activePageId, setActivePageId] = useState(() => {
         try {
-            const parsed = JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null');
+            const parsed = opened;
             if (parsed?.activePageId && pages.some(p => p.id === parsed.activePageId)) return parsed.activePageId;
         } catch { /* fall through */ }
         return pages[0].id;
@@ -527,11 +532,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
     const [leftRailTab, setLeftRailTab] = useState(() => (layers.every(l => l.type === 'bg') ? 'components' : 'layers'));
     const [customComponents, setCustomComponents] = useState(() => {
         try {
-            const saved = localStorage.getItem(`vp_design_studio_${projectId}`);
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                if (Array.isArray(parsed.customComponents)) return parsed.customComponents;
-            }
+            const parsed = opened;
+            if (Array.isArray(parsed.customComponents)) return parsed.customComponents;
             const fallback = localStorage.getItem('vp_custom_components');
             return fallback ? JSON.parse(fallback) : [];
         } catch {
@@ -540,8 +542,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
     });
     const [studioMediaAssets, setStudioMediaAssets] = useState(() => {
         try {
-            const saved = localStorage.getItem(`vp_design_studio_${projectId}`);
-            const parsed = saved ? JSON.parse(saved) : null;
+            const parsed = opened;
             return Array.isArray(parsed?.mediaAssets) ? parsed.mediaAssets : [];
         } catch {
             return [];
@@ -575,7 +576,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
             try {
                 const shot = await (captureRef.current || (() => null))({ maxWidth: 480, mime: 'image/jpeg', quality: 0.78 });
                 if (!shot) return;
-                const blob = await (await fetch(shot)).blob();
+                const blob = dataUrlToBlob(shot);
                 const body = new FormData();
                 body.append('thumbnail', blob, 'thumbnail.jpg');
                 const res = await authFetch(`/api/projects/${projectId}/thumbnail`, { method: 'POST', body });
@@ -586,24 +587,66 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
         }, wait);
     };
     useEffect(() => () => clearTimeout(thumbTimerRef.current), []);
+    // R194: the browser copy is a crash backup in IndexedDB, tagged with the
+    // account revision it was made on (never localStorage, which filled up and
+    // then refused every write while the header said "Saved").
+    const revisionRef = useRef(initialRevision);
+    const lastSavedDesignRef = useRef(opened);
+    const lastVersionAtRef = useRef(0);
+    const sessionHadContentRef = useRef(false);
+    const [saveBlocked, setSaveBlocked] = useState(false);
     const writeLocalCopy = (payload) => {
-        try { localStorage.setItem(`vp_design_studio_${projectId}`, JSON.stringify(payload)); }
-        catch { /* quota: the account copy is the real save */ }
+        writeDraft(projectId, { design: payload, baseRevision: revisionRef.current, dirty: true })
+            .then(ok => { if (!ok) console.warn('[DesignStudio] browser backup not written; the account save still runs'); });
     };
+    const saveToAccount = async (p) => {
+        const count = designContentCount(p);
+        if (count > 0) sessionHadContentRef.current = true;
+        // Never save an empty design over one that had content unless this
+        // session actually held that content (the user deleted it). An editor
+        // that opened empty over a full account copy is a load failure, and
+        // saving it is exactly how the account copy was wiped.
+        if (count === 0 && designContentCount(opened) > 0 && !sessionHadContentRef.current) {
+            console.error('[DesignStudio] refusing to save an empty design over the account copy (the design did not open correctly)');
+            setSaveBlocked(true);
+            return false;
+        }
+        // Keep the account's copy as a version before overwriting it: on the
+        // first save of the session, every 10 minutes, and before a save that
+        // removes most of the design.
+        const previous = lastSavedDesignRef.current;
+        const previousCount = designContentCount(previous);
+        const shrink = previousCount >= 4 && count < previousCount / 2;
+        const due = !lastVersionAtRef.current || Date.now() - lastVersionAtRef.current > 10 * 60 * 1000;
+        if (previous && previousCount > 0 && (due || shrink)) {
+            await saveDesignVersion(projectId, previous, shrink ? 'before-shrink' : 'autosave');
+            lastVersionAtRef.current = Date.now();
+        }
+        const result = await saveDesign(projectId, p, undefined, { expectedRevision: revisionRef.current });
+        if (!result.ok) return false;
+        revisionRef.current = result.revision || revisionRef.current;
+        lastSavedDesignRef.current = p;
+        if (result.conflict) lastVersionAtRef.current = Date.now();
+        // The account now holds this: the backup is only needed for newer changes.
+        if (latestPayloadRef.current && latestPayloadRef.current !== p && contentSignature(latestPayloadRef.current) !== contentSignature(p)) {
+            writeLocalCopy(latestPayloadRef.current);
+        } else {
+            deleteDraft(projectId);
+        }
+        scheduleThumbnailRef.current?.();
+        return true;
+    };
+    const saveToAccountRef = useRef(saveToAccount);
+    saveToAccountRef.current = saveToAccount;
     useEffect(() => {
         const payload = { layers, pages: withActiveLayers(pages, activePageId, layers), activePageId, selectedFormat, customFormat, brandKit, briefText, customComponents, mediaAssets: studioMediaAssets };
+        if (designContentCount(payload) > 0) sessionHadContentRef.current = true;
         if (!saveQueueRef.current) {
             // The design as opened is what the account holds, unless the browser
-            // kept a newer copy the account never received: then upload it now.
-            let cachedAt = Date.now();
-            try { cachedAt = Number(JSON.parse(localStorage.getItem(`vp_design_studio_${projectId}`) || 'null')?.updatedAt) || cachedAt; } catch { /* keep now */ }
-            const stamped = { ...payload, updatedAt: cachedAt };
+            // kept unsaved changes made on this same revision: then upload them now.
+            const stamped = { ...payload, updatedAt: Number(opened?.updatedAt) || Date.now() };
             saveQueueRef.current = createSaveQueue({
-                save: async (p) => {
-                    const ok = await saveDesign(projectId, p);
-                    if (ok) scheduleThumbnailRef.current?.();
-                    return ok;
-                },
+                save: (p) => saveToAccountRef.current(p),
                 onState: setSaveState,
                 initialSignature: pendingLocal ? null : contentSignature(payload),
             });
@@ -2110,14 +2153,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
             const preview = await captureDesignPreview();
             if (cancelled || !preview) return;
             useAIStore.getState().updateLog(resultLog.id, { data: { designPreviewUrl: preview } });
-            try {
-                const list = JSON.parse(localStorage.getItem('vp_design_projects') || '[]');
-                if (Array.isArray(list)) localStorage.setItem('vp_design_projects', JSON.stringify(list.map(item => item.id === projectId
-                    ? { ...item, thumbnail_url: preview, updated_at: new Date().toISOString() }
-                    : item)));
-            } catch (error) {
-                console.warn('[DesignStudioPage] live design preview cache update failed:', error.message);
-            }
+            // R194: no picture goes into localStorage (a full-size PNG per design
+            // filled it); the gallery preview is uploaded after each save.
         }, 500);
         return () => { cancelled = true; clearTimeout(timer); };
     }, [layers, projectId, currentFormat.w, currentFormat.h]);
@@ -2128,7 +2165,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
         if (!dataUrl) return false;
 
         const assetId = `design-asset-${Date.now()}`;
-        const imageBlob = await (await fetch(dataUrl)).blob();
+        const imageBlob = dataUrlToBlob(dataUrl);
         const uploadBody = new FormData();
         uploadBody.append('image', imageBlob, `design-${assetId}.png`);
         const uploadResponse = await authFetch('/api/assets/image', { method: 'POST', body: uploadBody });
@@ -2200,7 +2237,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
                 source_project_id: targetProjectId || null,
                 aspect_ratio: currentFormat.id === 'portrait' ? '9:16' : '16:9',
                 updated_at: new Date().toISOString(),
-                thumbnail_url: dataUrl,
+                thumbnail_url: uploaded?.mediaUrl || null,
             };
             const updated = [designItem, ...list.filter(p => p.id !== designItem.id)];
             localStorage.setItem('vp_design_projects', JSON.stringify(updated.slice(0, 30)));
@@ -2414,6 +2451,31 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
         // restore slide 2's layers onto it.
         setUndoStack([]);
         setRedoStack([]);
+    };
+
+    // R194: previous versions (kept in the account, see saveToAccount).
+    const [versionsOpen, setVersionsOpen] = useState(false);
+    const [versions, setVersions] = useState(null); // null = loading
+    const openVersions = async () => {
+        setVersionsOpen(open => !open);
+        setVersions(null);
+        setVersions(await listDesignVersions(projectId));
+    };
+    const restoreVersion = async (version) => {
+        const design = await loadDesignVersion(projectId, version.id);
+        if (!design) { showToast('That version could not be opened.'); return; }
+        // The screen as it is now becomes a version first, so restoring is undoable.
+        const current = { layers, pages: livePages(), activePageId, selectedFormat, customFormat, brandKit, briefText, customComponents, mediaAssets: studioMediaAssets };
+        await saveDesignVersion(projectId, current, 'before-restore');
+        const list = normalisePages(design.pages, Array.isArray(design.layers) && design.layers.length ? design.layers : layers);
+        showPage(list, design.activePageId && list.some(p => p.id === design.activePageId) ? design.activePageId : list[0].id);
+        if (design.selectedFormat) setSelectedFormat(design.selectedFormat);
+        if (design.brandKit) setBrandKit(design.brandKit);
+        if (typeof design.briefText === 'string') setBriefText(design.briefText);
+        if (Array.isArray(design.customComponents)) setCustomComponents(design.customComponents);
+        if (Array.isArray(design.mediaAssets)) setStudioMediaAssets(design.mediaAssets);
+        setVersionsOpen(false);
+        showToast('Version restored. Your previous screen was kept as a version.');
     };
 
     // Several slides can be selected (Shift or Cmd/Ctrl-click) to delete them
@@ -2711,9 +2773,28 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', pend
                     }}>
                         {projectName || 'Untitled design'}
                     </div>
-                    <span role="status" style={{ fontSize: 11, marginLeft: 8, whiteSpace: 'nowrap', color: saveState === 'error' ? '#FF8F8F' : saveState === 'unsaved' ? '#F2C76B' : '#AEB8C8' }}>
-                        {saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Not saved, retrying' : saveState === 'unsaved' ? 'Unsaved changes' : 'Saved'}
+                    <span role="status" style={{ fontSize: 11, marginLeft: 8, whiteSpace: 'nowrap', color: saveBlocked || saveState === 'error' ? '#FF8F8F' : saveState === 'unsaved' ? '#F2C76B' : '#AEB8C8' }}>
+                        {saveBlocked ? 'Not saved: reload the page' : saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Not saved, retrying' : saveState === 'unsaved' ? 'Unsaved changes' : 'Saved'}
                     </span>
+                    <div style={{ position: 'relative' }}>
+                        <button type="button" onClick={openVersions} aria-expanded={versionsOpen} title="Earlier versions of this design"
+                            style={{ fontSize: 11, color: '#AEB8C8', background: 'transparent', border: '1px solid #303747', borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}>
+                            Versions
+                        </button>
+                        {versionsOpen && (
+                            <div role="dialog" aria-label="Earlier versions" style={{ position: 'absolute', top: '100%', left: 0, marginTop: 6, zIndex: 60, width: 260, maxHeight: 320, overflowY: 'auto', background: '#151A24', border: '1px solid #303747', borderRadius: 10, padding: 8, boxShadow: '0 12px 32px rgba(0,0,0,.45)', whiteSpace: 'normal' }}>
+                                {versions === null && <p style={{ margin: 6, fontSize: 11, color: '#AEB8C8' }}>Loading…</p>}
+                                {versions && versions.length === 0 && <p style={{ margin: 6, fontSize: 11, color: '#AEB8C8' }}>No earlier versions yet. One is kept each time this design is saved over, at most every 10 minutes.</p>}
+                                {versions && versions.map(version => (
+                                    <button key={version.id} type="button" onClick={() => restoreVersion(version)}
+                                        style={{ display: 'flex', width: '100%', justifyContent: 'space-between', gap: 8, padding: '7px 8px', border: 0, borderRadius: 6, background: 'transparent', color: '#E6EAF2', fontSize: 11.5, cursor: 'pointer', textAlign: 'left' }}>
+                                        <span>{new Date(version.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                                        <span style={{ color: '#8A94A6' }}>{version.slide_count > 1 ? `${version.slide_count} slides · ` : ''}{version.layer_count} layers</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
                 </div>
 
                 {/* Center: Format Dropdown */}

@@ -50,6 +50,57 @@ export function wrapLines(text, maxWidth, measure) {
 let sharedContext = null;
 const measureCache = new Map();
 
+// R194: a design opened before its fonts load was measured with the fallback
+// font, and the wrong widths were cached: "DESIGN IT." broke onto two lines
+// until the text was retyped. Widths are cached only once the font is ready,
+// the cache is cleared whenever a font finishes loading, and listeners (the
+// canvas) redraw then.
+const fontListeners = new Set();
+let fontVersion = 0;
+const fontSet = () => (typeof document !== 'undefined' && document.fonts ? document.fonts : null);
+function fontIsReady(font) {
+    const fonts = fontSet();
+    if (!fonts || typeof fonts.check !== 'function') return true;
+    try { return fonts.check(font); } catch { return true; }
+}
+function fontsChanged() {
+    measureCache.clear();
+    fontVersion += 1;
+    fontListeners.forEach(fn => { try { fn(fontVersion); } catch { /* a listener failing must not stop the others */ } });
+}
+if (fontSet()?.addEventListener) fontSet().addEventListener('loadingdone', fontsChanged);
+
+/** Drop every cached width (tests, or after fonts change). */
+export function clearMeasureCache() { measureCache.clear(); }
+export const measureCacheSize = () => measureCache.size;
+export const getFontVersion = () => fontVersion;
+/** Called with a new version number each time fonts finish loading. */
+export function subscribeFonts(fn) { fontListeners.add(fn); return () => fontListeners.delete(fn); }
+
+/** The font shorthands text layers use, one per family/weight. */
+export function fontsForLayers(layers = []) {
+    const out = new Set();
+    for (const layer of layers) {
+        if (!layer || layer.type !== 'text') continue;
+        out.add(`${layer.fontWeight || 700} 40px "${layer.fontFamily || 'Plus Jakarta Sans'}"`);
+    }
+    return [...out];
+}
+
+/**
+ * Load every font these layers use, then clear the measure cache and tell
+ * listeners. Resolves with true once done (false when nothing needed loading).
+ */
+export async function loadFontsForLayers(layers = []) {
+    const fonts = fontSet();
+    if (!fonts || typeof fonts.load !== 'function') return false;
+    const missing = fontsForLayers(layers).filter(f => !fontIsReady(f));
+    if (missing.length === 0) return false;
+    await Promise.all(missing.map(f => fonts.load(f).catch(() => null)));
+    fontsChanged();
+    return true;
+}
+
 /** A width function for one text layer's font. */
 export function measurerFor(layer = {}) {
     const size = Math.max(1, Number(layer.fontSize) || 32);
@@ -71,8 +122,13 @@ export function measurerFor(layer = {}) {
         if (width === undefined) {
             sharedContext.font = font;
             width = sharedContext.measureText(text).width;
-            if (measureCache.size > 4000) measureCache.clear();
-            measureCache.set(key, width);
+            // A width measured with the fallback font (the real one still
+            // loading) is wrong for this text forever: only remember widths
+            // measured with the font actually available.
+            if (fontIsReady(font)) {
+                if (measureCache.size > 4000) measureCache.clear();
+                measureCache.set(key, width);
+            }
         }
         return width + extra;
     };

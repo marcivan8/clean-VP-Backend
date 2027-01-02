@@ -19,7 +19,7 @@ import {
     getBoundsOfPoints
 } from '../vectorMath.js';
 import { distributeSmartSelection } from '../autoLayout.js';
-import { wrapTextLayer } from '../textWrap.js';
+import { wrapTextLayer, subscribeFonts, loadFontsForLayers, fontsForLayers } from '../textWrap.js';
 import { svgId, gradientVector, textVerticalOffset, textNeedsFilter } from '../textStyle.js';
 
 export default function InteractiveVectorCanvas({
@@ -47,6 +47,12 @@ export default function InteractiveVectorCanvas({
     // new one with the Text tool) to edit it. Commits on blur or Ctrl/Cmd+Enter,
     // Escape cancels. A text left empty keeps its previous words.
     const [editingText, setEditingText] = useState(null); // { id, value, selectAll }
+    // R194: redraw once the fonts the text uses have loaded, so lines are
+    // wrapped with the real font, not the fallback measured while it loaded.
+    const [, setFontVersion] = useState(0);
+    useEffect(() => subscribeFonts(setFontVersion), []);
+    const fontKey = fontsForLayers(layers).join('|');
+    useEffect(() => { loadFontsForLayers(layers); }, [fontKey]); // eslint-disable-line react-hooks/exhaustive-deps
     const textEditorRef = useRef(null);
     const startTextEdit = (layer, { selectAll = false } = {}) => {
         if (!layer || layer.type !== 'text' || layer.locked) return;

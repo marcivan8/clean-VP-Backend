@@ -18,13 +18,14 @@ import { authFetch } from '../../utils/authFetch.js';
 import { STARTER_COMPONENTS } from '../designSystem.js';
 import { applyDesignOperations, buildComponentCatalog, isBuildRequest, hasCanvasContent } from '../designOperations.js';
 import { withoutQuoted, asksToRemove } from '../quotedText.js';
-import { brandKitForBrief, statedFontSizes, namesColours, wantsAllSlides, asksForNewWords } from '../briefConstraints.js';
+import { brandKitForBrief, statedFontSizes, namesColours, wantsAllSlides, asksForNewWords, isShortCommand, asksForVideoFrame } from '../briefConstraints.js';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore.js';
 import { completePlatformWorkflowStep, blockPlatformWorkflowStep } from '../../agent/runs/platformWorkflowRuntime.js';
 import useTimelineStore from '../../store/useTimelineStore.js';
 import { isReferenceAsset } from '../../utils/assetRoles.js';
 import { buildOriginalVideoUrl, buildVideoUrls } from '../../utils/captureProjectThumbnail.js';
 import { captureSourceFrameCandidates } from '../sourceFrameCapture.js';
+import { dataUrlToBlob } from '../dataUrl.js';
 import RokaMark from '../../components/Assistant/RokaMark.jsx';
 import {
     isCarouselRequest, slideCountFromText, wantsImages, planCarouselImages, missingImagesMessage,
@@ -255,8 +256,9 @@ export default function DesignStudioAiDirector({
             return;
         }
 
-        // Tier 1: fast local parser for single edits (instant, free).
-        if (!build) {
+        // Tier 1: fast local parser, only when the whole message is one short
+        // command (R194: a keyword inside a long brief used to hijack it).
+        if (!build && isShortCommand(textToRun)) {
             setIsExecuting(true);
             setStatusMessage({ type: 'info', text: 'Applying your change to the design...' });
             let localResult;
@@ -306,80 +308,82 @@ export default function DesignStudioAiDirector({
         try {
             const activeTimeline = useTimelineStore.getState();
             sourceNarrativeContext = getSourceNarrativeContext(activeTimeline);
-            const wantsSourceFrame = build && /thumbnail|snapshot|\bframe\b|cover(?:\s+image)?|poster|capture|photo from (?:this|the) (?:video|interview)/i.test(routeText);
+            const wantsSourceFrame = build && asksForVideoFrame(routeText);
+            let frameNote = '';
             if (wantsSourceFrame) {
-                setStatusMessage({ type: 'info', text: 'Choosing a clear frame from your edit...' });
-                const timeline = activeTimeline;
-                const videoTracks = (timeline.tracks || []).filter(track => track?.type === 'video');
-                const videoClips = videoTracks.flatMap(track => track.clips || []).filter(clip => clip?.assetId);
-                const playhead = Number(timeline.currentTime) || 0;
-                const timelineClip = videoClips.find(clip => playhead >= Number(clip.start || 0)
-                    && playhead < Number(clip.start || 0) + Number(clip.duration || clip.sourceDuration || 0)) || videoClips[0];
-                const sourceAsset = (timeline.assets || []).find(asset => asset?.id === timelineClip?.assetId && String(asset?.type || '').toLowerCase() === 'video' && !isReferenceAsset(asset));
-                let candidates = [];
-                const frameUrls = [...new Set([buildOriginalVideoUrl(sourceAsset), ...buildVideoUrls(sourceAsset)].filter(Boolean))];
-                for (const url of frameUrls) {
-                    candidates = await captureSourceFrameCandidates(url, {
-                        start: Number(timelineClip?.sourceStart ?? timelineClip?.offset ?? timelineClip?.trimStart ?? 0),
-                        duration: Number(timelineClip?.sourceDuration ?? timelineClip?.duration ?? 0),
-                    });
-                    if (candidates.length) break;
-                }
-                if (!candidates.length) {
-                    fail('I could not read frames from the active edit. Confirm the source video is ready in the editor, then retry the design request.');
-                    return;
-                }
+                // R194: the frame is a bonus. A frame that cannot be read, chosen
+                // or saved never stops the design: ROKA designs without it and says so.
+                try {
+                    setStatusMessage({ type: 'info', text: 'Choosing a clear frame from your edit...' });
+                    const timeline = activeTimeline;
+                    const videoTracks = (timeline.tracks || []).filter(track => track?.type === 'video');
+                    const videoClips = videoTracks.flatMap(track => track.clips || []).filter(clip => clip?.assetId);
+                    const playhead = Number(timeline.currentTime) || 0;
+                    const timelineClip = videoClips.find(clip => playhead >= Number(clip.start || 0)
+                        && playhead < Number(clip.start || 0) + Number(clip.duration || clip.sourceDuration || 0)) || videoClips[0];
+                    const sourceAsset = (timeline.assets || []).find(asset => asset?.id === timelineClip?.assetId && String(asset?.type || '').toLowerCase() === 'video' && !isReferenceAsset(asset));
+                    let candidates = [];
+                    const frameUrls = [...new Set([buildOriginalVideoUrl(sourceAsset), ...buildVideoUrls(sourceAsset)].filter(Boolean))];
+                    for (const url of frameUrls) {
+                        candidates = await captureSourceFrameCandidates(url, {
+                            start: Number(timelineClip?.sourceStart ?? timelineClip?.offset ?? timelineClip?.trimStart ?? 0),
+                            duration: Number(timelineClip?.sourceDuration ?? timelineClip?.duration ?? 0),
+                        });
+                        if (candidates.length) break;
+                    }
+                    if (!candidates.length) throw new Error('I could not read frames from the video in your edit');
 
-                let selected = [...candidates].sort((a, b) => b.clarity - a.clarity)[0];
-                sourceFrameImage = selected.image;
-                let selectionNotes = 'Selected the clearest sampled frame from the active video.';
-                let selectionFailure = null;
-                for (let attempt = 0; attempt < 2; attempt++) {
-                    try {
-                        const selection = await requestWithDeadline('/api/ai/design-source-frame', {
-                            method: 'POST',
-                            body: JSON.stringify({ prompt: textToRun, narrativeContext: sourceNarrativeContext, frames: candidates.map(({ time, image, clarity }) => ({ time, image, clarity })) }),
-                        }, 10_000);
-                        const choice = await selection.json().catch(() => null);
-                        if (selection.ok && choice?.success && Number.isInteger(choice.bestIndex) && candidates[choice.bestIndex]) {
-                            selected = candidates[choice.bestIndex];
-                            sourceFrameImage = selected.image;
-                            selectionNotes = [choice.visualNotes, `Subject ${choice.subjectPlacement}; text-safe area ${choice.textSafeArea}`, choice.reason].filter(Boolean).join('. ');
-                            selectionFailure = null;
-                            break;
-                        }
-                        if (selection.status === 402) {
-                            fail(choice?.message || 'Visual frame selection used the available AI operations.');
-                            return;
-                        }
-                        selectionFailure = new Error(choice?.error || 'The frame selection response was unreadable.');
-                    } catch (error) { selectionFailure = error; }
-                }
-                if (selectionFailure) console.warn('[DesignStudioAiDirector] using sharpest frame after two selection attempts:', selectionFailure.message);
+                    let selected = [...candidates].sort((a, b) => b.clarity - a.clarity)[0];
+                    sourceFrameImage = selected.image;
+                    let selectionNotes = 'Selected the clearest sampled frame from the active video.';
+                    let selectionFailure = null;
+                    for (let attempt = 0; attempt < 2; attempt++) {
+                        try {
+                            const selection = await requestWithDeadline('/api/ai/design-source-frame', {
+                                method: 'POST',
+                                body: JSON.stringify({ prompt: textToRun, narrativeContext: sourceNarrativeContext, frames: candidates.map(({ time, image, clarity }) => ({ time, image, clarity })) }),
+                            }, 10_000);
+                            const choice = await selection.json().catch(() => null);
+                            if (selection.ok && choice?.success && Number.isInteger(choice.bestIndex) && candidates[choice.bestIndex]) {
+                                selected = candidates[choice.bestIndex];
+                                sourceFrameImage = selected.image;
+                                selectionNotes = [choice.visualNotes, `Subject ${choice.subjectPlacement}; text-safe area ${choice.textSafeArea}`, choice.reason].filter(Boolean).join('. ');
+                                selectionFailure = null;
+                                break;
+                            }
+                            if (selection.status === 402) { selectionFailure = new Error(choice?.message || 'no AI operations left'); break; }
+                            selectionFailure = new Error(choice?.error || 'The frame selection response was unreadable.');
+                        } catch (error) { selectionFailure = error; }
+                    }
+                    if (selectionFailure) console.warn('[DesignStudioAiDirector] using sharpest frame after two selection attempts:', selectionFailure.message);
 
-                const imageBlob = await (await fetch(selected.image)).blob();
-                const uploadBody = new FormData();
-                uploadBody.append('image', imageBlob, `design-source-frame-${Math.round(selected.time)}s.jpg`);
-                const uploadResponse = await authFetch('/api/assets/image', { method: 'POST', body: uploadBody });
-                const uploaded = await uploadResponse.json().catch(() => null);
-                if (!uploadResponse.ok || !uploaded?.mediaUrl) {
-                    fail(uploaded?.error || 'The chosen source frame could not be saved to Design Studio media.');
-                    return;
+                    const imageBlob = dataUrlToBlob(selected.image);
+                    const uploadBody = new FormData();
+                    uploadBody.append('image', imageBlob, `design-source-frame-${Math.round(selected.time)}s.jpg`);
+                    const uploadResponse = await authFetch('/api/assets/image', { method: 'POST', body: uploadBody });
+                    const uploaded = await uploadResponse.json().catch(() => null);
+                    if (!uploadResponse.ok || !uploaded?.mediaUrl) throw new Error(uploaded?.error || 'the chosen frame could not be saved to your media');
+                    const frameAsset = {
+                        id: `source-frame-${Date.now()}`,
+                        name: `Video frame · ${Math.floor(selected.time / 60)}:${String(Math.floor(selected.time % 60)).padStart(2, '0')}`,
+                        url: uploaded.mediaUrl,
+                        sourceUrl: uploaded.sourceUrl,
+                        type: 'image',
+                        mimeType: 'image/jpeg',
+                        origin: 'design-studio-source-frame',
+                        sourceTime: selected.time,
+                    };
+                    selectedFrameAsset = frameAsset;
+                    media = [...media, frameAsset];
+                    onAddMediaAsset?.(frameAsset);
+                    sourceFrameContext = `${selectionNotes}. The chosen image is available as Media id ${frameAsset.id}. Place it as a deliberate focal image layer and compose typography around its subject.`;
+                } catch (frameError) {
+                    console.warn('[DesignStudioAiDirector] designing without a video frame:', frameError?.message || frameError);
+                    sourceFrameImage = null;
+                    sourceFrameContext = '';
+                    selectedFrameAsset = null;
+                    frameNote = ' I could not use a frame from your video this time, so the design does not include one.';
                 }
-                const frameAsset = {
-                    id: `source-frame-${Date.now()}`,
-                    name: `Video frame · ${Math.floor(selected.time / 60)}:${String(Math.floor(selected.time % 60)).padStart(2, '0')}`,
-                    url: uploaded.mediaUrl,
-                    sourceUrl: uploaded.sourceUrl,
-                    type: 'image',
-                    mimeType: 'image/jpeg',
-                    origin: 'design-studio-source-frame',
-                    sourceTime: selected.time,
-                };
-                selectedFrameAsset = frameAsset;
-                media = [...media, frameAsset];
-                onAddMediaAsset?.(frameAsset);
-                sourceFrameContext = `${selectionNotes}. The chosen image is available as Media id ${frameAsset.id}. Place it as a deliberate focal image layer and compose typography around its subject.`;
             }
 
             setStatusMessage({ type: 'info', text: build ? 'Building the composition around your source material...' : 'AI is designing...' });
@@ -516,7 +520,7 @@ export default function DesignStudioAiDirector({
             if (typeof setLayers === 'function') setLayers(result.layers);
             if (typeof setSelectedLayerIds === 'function' && result.selectIds.length) setSelectedLayerIds(result.selectIds.slice(0, 40));
             const note = `${result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : ''}${result.warnings?.length ? ` Kept your size: ${result.warnings.slice(0, 2).join('; ')}.` : ''}`;
-            const replyMessage = `${data.message || 'Updated the design.'}${note}${qualityNote} One undo reverts it.`;
+            const replyMessage = `${data.message || 'Updated the design.'}${note}${qualityNote}${frameNote} One undo reverts it.`;
             if (platformRunId && result.applied <= 0) {
                 fail('The design step did not produce any visible changes, so I paused the larger task instead of claiming it was complete.');
                 return;
@@ -595,7 +599,9 @@ export default function DesignStudioAiDirector({
                     setSelectedLayerIds: () => {},
                 };
                 let local = null;
-                try { local = await executeDesignCommand(text, localCtx); } catch { local = null; }
+                if (isShortCommand(text)) {
+                    try { local = await executeDesignCommand(text, localCtx); } catch { local = null; }
+                }
                 const localOk = local?.success && Array.isArray(local.results) && local.results.length > 0
                     && !local.results.some(r => !r.success || /unrecognized/i.test(r.message || ''));
                 if (localOk && slideLayers !== slide.layers) { changed[slide.id] = slideLayers; continue; }
