@@ -20,7 +20,7 @@ import { applyDesignOperations, buildComponentCatalog, isBuildRequest, hasCanvas
 import { withoutQuoted, asksToRemove } from '../quotedText.js';
 import { brandKitForBrief, statedFontSizes, namesColours, wantsAllSlides, asksForNewWords, isShortCommand, asksForVideoFrame, asksToMove } from '../briefConstraints.js';
 import { buildChecklist, mergeModelItems } from '../designChecklist.js';
-import { checkDesign, setExact, describeGaps, verificationRecord } from '../designChecks.js';
+import { checkDesign, setExact, describeGaps, verificationRecord, checkSlidesMatch, alignSlides, describeSlideMismatch } from '../designChecks.js';
 import { loadFontsForLayers } from '../textWrap.js';
 import { runDesignLoop, LOOP_LIMITS, LoopStopped, repairableStandard } from '../designLoop.js';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore.js';
@@ -113,6 +113,8 @@ export default function DesignStudioAiDirector({
     onInitialPromptConsumed = null,
     onAddMediaAsset = null,
     capturePreview = null,
+    // (pageId, layers, opts) => preview data URL of that slide (R196 step 4).
+    captureSlide = null,
     onExpandedChange = null,
     // Docked: the chat fills the right panel's ROKA tab, always open, with no
     // floating launcher and no minimize button. Floating stays the default.
@@ -283,13 +285,8 @@ export default function DesignStudioAiDirector({
         };
         // R196: every call of this request shares one run id (one AI operation)
         // and the agent run's budget; Stop aborts whichever call is in flight.
-        const stopper = new AbortController();
-        stopRef.current = stopper;
-        const runHeaders = {
-            'X-Vibed-Run-Id': newDesignRunId(),
-            ...(UUID_RE.test(String(outcome?.run?.id || '')) ? { 'X-Vibed-Agent-Run': outcome.run.id, 'X-Vibed-Agent-Step': 'design_studio' } : {}),
-        };
-        const call = (url, body, timeoutMs) => requestWithDeadline(url, { method: 'POST', headers: runHeaders, body: JSON.stringify(body) }, timeoutMs, stopper.signal);
+        const run = makeRun(outcome?.run?.id);
+        const { stopper, call } = run;
         let frameCalls = 0;
         setRecoverableRun(null);
         if (resumeRun) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Resuming the saved design request', stopReason: null });
@@ -297,13 +294,13 @@ export default function DesignStudioAiDirector({
 
         // A carousel request builds slides with the user's pictures.
         if (onGenerateCarousel && isCarouselRequest(textToRun) && (existingSlides <= 1 || /^(?:please\s+)?(?:create|make|build|generate|design|turn|cr[ée]e|fais|g[ée]n[èe]re)\b/i.test(routeText.trim()))) {
-            await runCarousel({ text: textToRun, slideCount: slideCountFromText(textToRun), fromEditor, checkpoint });
+            await runCarousel({ text: textToRun, slideCount: slideCountFromText(textToRun), fromEditor, checkpoint, run });
             return;
         }
 
         // "On all 6 slides…": the same change on every slide, one undo.
         if (wantsAllSlides(textToRun) && existingSlides > 1 && typeof getSlides === 'function' && typeof onEditAllSlides === 'function') {
-            await runOnAllSlides({ text: textToRun, ctx, allowDelete, editLocks, briefKit, checkpoint });
+            await runOnAllSlides({ text: textToRun, ctx, allowDelete, editLocks, repairLocks, briefKit, checkpoint, run });
             return;
         }
 
@@ -668,84 +665,217 @@ export default function DesignStudioAiDirector({
 
     const say = (text, extra = {}) => setHistory(prev => [...prev, { role: 'assistant', text, ...extra }]);
 
+    // R196: one request = one run id (one AI operation), one Stop, the agent run's budget.
+    const makeRun = (agentRunId = null) => {
+        const stopper = new AbortController();
+        stopRef.current = stopper;
+        const runHeaders = {
+            'X-Vibed-Run-Id': newDesignRunId(),
+            ...(UUID_RE.test(String(agentRunId || '')) ? { 'X-Vibed-Agent-Run': agentRunId, 'X-Vibed-Agent-Step': 'design_studio' } : {}),
+        };
+        const call = (url, body, timeoutMs) => requestWithDeadline(url, { method: 'POST', headers: runHeaders, body: JSON.stringify(body) }, timeoutMs, stopper.signal);
+        return { stopper, runHeaders, call };
+    };
+
+    /**
+     * R196 step 4: the loop on every slide, each slide with its own limits
+     * (2 repair rounds, 10 calls, 90 s), then one check that the inner slides
+     * match each other (headline size, left margin, headline top), fixed by code.
+     * Returns { changed: {slideId: layers}, reports, stopped, aligned, quota }.
+     */
+    const checkEverySlide = async ({ slides, run, text, actFor, checklistFor, allowDelete, repairLocks = ['text'], briefKit }) => {
+        const components = [...(Array.isArray(customComponents) ? customComponents : []), ...STARTER_COMPONENTS];
+        const media = (Array.isArray(mediaAssets) ? mediaAssets : []).filter(m => m?.url);
+        const keepSizes = statedFontSizes(text).length > 0;
+        const changed = {};
+        const reports = [];
+        let stopped = false;
+        let quota = '';
+        for (let i = 0; i < slides.length; i++) {
+            if (run.stopper.signal.aborted) { stopped = true; break; }
+            const slide = slides[i];
+            const before = slide.layers.map(l => ({ ...l }));
+            const checklist = checklistFor(slide, i);
+            const check = async (candidate, { looks = null } = {}) => {
+                try { await loadFontsForLayers(candidate); } catch { /* fallback font widths */ }
+                let checked = checkDesign(candidate, checklist, { format, before, looks });
+                let out = candidate;
+                if (checked.mustFailed.some(item => item.kind !== 'look')) {
+                    const exact = setExact(candidate, checklist, checked, { before });
+                    if (exact.fixed.length) { out = exact.layers; checked = checkDesign(out, checklist, { format, before }); }
+                }
+                return { layers: out, checked };
+            };
+            const review = async (candidate) => {
+                if (typeof captureSlide !== 'function') return null;
+                const preview = await captureSlide(slide.id, candidate, { maxWidth: 1024, mime: 'image/jpeg', quality: 0.82 });
+                if (!preview) return null;
+                const lookItems = checklist.items.filter(item => item.kind === 'look').map(item => ({ id: item.id, wish: item.expect.wish }));
+                const res = await run.call('/api/ai/design-review', { preview, brief: `${text}\n(Slide ${i + 1} of ${slides.length}.)`, format, brandKit: briefKit, layers: candidate, lookItems }, 30_000);
+                const body = await res.json().catch(() => null);
+                return res.ok && body?.success ? { ok: true, score: body.score, findings: body.findings || [], looks: body.looks || [] } : { ok: false };
+            };
+            const repair = async (current, task) => {
+                const res = await run.call('/api/ai/design-copilot', {
+                    prompt: text, mode: 'edit', layers: current, selectedLayerId: null,
+                    format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
+                    brandKit: briefKit, catalog: buildComponentCatalog(components), media: media.slice(0, 20).map(m => ({ id: m.id, name: m.name })),
+                    repair: {
+                        findings: task.findings,
+                        failedItems: [`This is slide ${i + 1} of ${slides.length}.`, ...describeGaps({ mustFailed: task.failures }, 10), ...task.standard.slice(0, 6).map(x => x.detail)],
+                        locked: Object.entries(task.locks).filter(([, v]) => v === true).map(([id]) => id),
+                        rebuild: task.rebuild.map(item => `${describeGaps({ mustFailed: [item] }, 1)[0]} (take a different approach for this part only)`),
+                    },
+                }, 18_000);
+                const body = await res.json().catch(() => null);
+                if (!res.ok || !body?.success) return null;
+                return applyDesignOperations(current, body.operations, { components, media, format, mode: 'edit', allowDelete, lockedKeys: repairLocks.filter(k => k !== 'x' && k !== 'y'), lockedByLayer: task.locks, keepFontSizes: keepSizes });
+            };
+            try {
+                const out = await runDesignLoop({
+                    act: () => actFor(slide, i, { run, components, media, keepSizes }),
+                    check, review, repair,
+                    progress: (line) => setStatusMessage({ type: 'info', text: `Slide ${i + 1} of ${slides.length}: ${line}` }),
+                    signal: run.stopper.signal,
+                    limits: { rounds: 2, calls: 10, ms: 90_000 },
+                });
+                if (JSON.stringify(out.layers) !== JSON.stringify(slide.layers)) changed[slide.id] = out.layers;
+                reports.push({ index: i, slideId: slide.id, checked: out.checked, reviewed: out.reviewed, reviewUnavailable: out.reviewUnavailable, rounds: out.rounds, calls: out.calls, score: out.review?.score ?? null });
+                if (out.stopped) { stopped = true; break; }
+            } catch (error) {
+                if (error instanceof LoopStopped) { stopped = true; break; }
+                reports.push({ index: i, slideId: slide.id, error: error?.message || 'The AI could not be reached.' });
+                if (error?.quota) { quota = error.message; break; }
+            }
+        }
+        // The slides as they now are, then the inner slides made to match.
+        const finalSlides = slides.map(slide => (changed[slide.id] ? { ...slide, layers: changed[slide.id] } : slide));
+        const match = checkSlidesMatch(finalSlides);
+        let aligned = [];
+        if (!stopped && match.mismatches.length) {
+            const out = alignSlides(finalSlides, match);
+            aligned = match.mismatches;
+            for (const slide of out.slides) if (out.fixed.includes(slide.id)) changed[slide.id] = slide.layers;
+        }
+        return { changed, reports, stopped, aligned, quota };
+    };
+
+    /** What the slides report adds up to, for the reply and the saved run. */
+    const slidesSummary = (reports, aligned) => {
+        const gaps = [];
+        for (const r of reports) {
+            if (r.error) gaps.push(`slide ${r.index + 1}: ${r.error}`);
+            else for (const g of describeGaps(r.checked, 2)) gaps.push(`slide ${r.index + 1}: ${g}`);
+        }
+        const unreviewed = reports.filter(r => !r.error && !r.reviewed).map(r => r.index + 1);
+        const verification = {
+            status: gaps.length ? 'failed' : unreviewed.length ? 'partly_checked' : 'passed', completed: true, domains: ['design_studio'],
+            plannedCount: reports.reduce((n, r) => n + (r.checked?.total || 0), 0),
+            observedCount: reports.reduce((n, r) => n + (r.checked?.passed || 0), 0),
+            unconfirmed: gaps.slice(0, 40),
+            slides: reports.map(r => ({ index: r.index, ...(r.error ? { error: String(r.error).slice(0, 160) } : {
+                status: r.checked.mustFailed.length ? 'failed' : 'passed', rounds: r.rounds, calls: r.calls, reviewed: r.reviewed, score: r.score }) })),
+            matched: aligned.slice(0, 20).map(describeSlideMismatch),
+        };
+        const matchNote = aligned.length ? ` Made the inner slides match: ${[...new Set(aligned.map(m => m.index + 1))].map(n => `slide ${n}`).join(', ')} (${[...new Set(aligned.map(m => (m.key === 'fontSize' ? 'headline size' : m.key === 'margin' ? 'left margin' : 'headline position')))].join(', ')}).` : '';
+        const gapNote = gaps.length ? ` Not done yet: ${gaps.slice(0, 3).join('; ')}${gaps.length > 3 ? ` and ${gaps.length - 3} more` : ''}.` : '';
+        const lookNote = unreviewed.length && reports.length ? ` I could not review the look of slide${unreviewed.length === 1 ? '' : 's'} ${unreviewed.join(', ')}.` : '';
+        return { gaps, verification, note: `${matchNote}${gapNote}${lookNote}` };
+    };
+
     /**
      * Build a carousel from the request and the user's pictures. When there
      * are fewer pictures than slides that need one, ask first (unless
      * `proceed`), offering Upload, fewer slides, or continue.
      */
     // The same request on every slide. Each slide is edited from ITS OWN layers
-    // (the local parser first, then the AI, one call per slide), and the page
-    // applies every slide at once as one undo. It used to edit the open slide
-    // only, whatever the request said.
-    const runOnAllSlides = async ({ text, ctx, allowDelete, editLocks, briefKit, checkpoint }) => {
-        const slides = getSlides() || [];
-        const components = [...(Array.isArray(customComponents) ? customComponents : []), ...STARTER_COMPONENTS];
-        const media = (Array.isArray(mediaAssets) ? mediaAssets : []).filter(m => m?.url);
+    // (the local parser first, then the AI), checked and repaired by the loop
+    // (R196 step 4), the inner slides made to match, and the page applies every
+    // slide at once as one undo.
+    const runOnAllSlides = async ({ text, ctx, allowDelete, editLocks, repairLocks, briefKit, checkpoint, run }) => {
+        const live = getSlides() || [];
+        const activeId = live.find(p => p.layers === layers)?.id || null;
+        const slides = live.map(p => ({ ...p, layers: (p.layers || []).map(l => ({ ...l })) }));
         setIsExecuting(true);
-        const changed = {};
-        const problems = [];
+        let outcome;
         try {
-            for (let i = 0; i < slides.length; i++) {
-                const slide = slides[i];
-                setStatusMessage({ type: 'info', text: `Slide ${i + 1} of ${slides.length}...` });
-                // Tier 1: the local parser, against this slide's layers.
+            // One model call adds the wishes code cannot read, for every slide.
+            let modelItems = [];
+            try {
+                setStatusMessage({ type: 'info', text: 'Reading your request' });
+                const res = await run.call('/api/ai/design-checklist', { prompt: text, items: [], layers: slides[0]?.layers?.map(l => ({ id: l.id, type: l.type, name: l.name, text: l.text })) || [] }, 15_000);
+                const body = await res.json().catch(() => null);
+                if (res.ok && body?.success) modelItems = body.items || [];
+            } catch { /* the code checklist still applies */ }
+            const actFor = async (slide, i, { components, media, keepSizes }) => {
                 let slideLayers = slide.layers;
                 const localCtx = {
                     ...ctx,
                     get layers() { return slideLayers; },
                     setLayers: (next) => { slideLayers = typeof next === 'function' ? next(slideLayers) : next; },
-                    selectedLayerIds: [],
-                    selectedLayerId: null,
-                    setSelectedLayerIds: () => {},
+                    selectedLayerIds: [], selectedLayerId: null, setSelectedLayerIds: () => {},
                 };
-                let local = null;
                 if (isShortCommand(text)) {
+                    let local = null;
                     try { local = await executeDesignCommand(text, localCtx); } catch { local = null; }
+                    const localOk = local?.success && Array.isArray(local.results) && local.results.length > 0
+                        && !local.results.some(r => !r.success || /unrecognized/i.test(r.message || ''));
+                    if (localOk && slideLayers !== slide.layers) return { layers: slideLayers, applied: 1, noCall: true };
                 }
-                const localOk = local?.success && Array.isArray(local.results) && local.results.length > 0
-                    && !local.results.some(r => !r.success || /unrecognized/i.test(r.message || ''));
-                if (localOk && slideLayers !== slide.layers) { changed[slide.id] = slideLayers; continue; }
-                // Tier 2: the AI, editing this slide only.
-                const res = await requestWithDeadline('/api/ai/design-copilot', {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        prompt: `${text}\n(This is slide ${i + 1} of ${slides.length}; apply the request to this slide.)`,
-                        mode: 'edit',
-                        layers: slide.layers,
-                        selectedLayerId: null,
-                        format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
-                        brandKit: briefKit,
-                        catalog: buildComponentCatalog(components),
-                        media: media.slice(0, 20).map(m => ({ id: m.id, name: m.name })),
-                    }),
-                }, 24_000).catch(error => ({ ok: false, status: 0, json: async () => ({ error: error.message }) }));
-                const data = await res.json().catch(() => null);
-                if (res.status === 402) { problems.push(`slide ${i + 1}: ${data?.message || 'no AI operations left this month'}`); break; }
-                if (!res.ok || !data?.success) { problems.push(`slide ${i + 1}: the AI could not be reached`); continue; }
-                const result = applyDesignOperations(slide.layers, data.operations, { components, media, format, mode: 'edit', allowDelete, lockedKeys: editLocks, keepFontSizes: statedFontSizes(text).length > 0 });
-                if (result.applied > 0) changed[slide.id] = result.layers;
-                else problems.push(`slide ${i + 1}: nothing to change`);
-            }
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    let res, body;
+                    try {
+                        res = await run.call('/api/ai/design-copilot', {
+                            prompt: `${text}\n(This is slide ${i + 1} of ${slides.length}; apply the request to this slide.)`,
+                            mode: 'edit', layers: slide.layers, selectedLayerId: null,
+                            format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
+                            brandKit: briefKit, catalog: buildComponentCatalog(components), media: media.slice(0, 20).map(m => ({ id: m.id, name: m.name })),
+                        }, 24_000);
+                        body = await res.json().catch(() => null);
+                    } catch {
+                        if (run.stopper.signal.aborted) throw new LoopStopped();
+                        continue;
+                    }
+                    if (res.status === 402) { const e = new ActError(body?.message || 'no AI operations left this month'); e.quota = true; throw e; }
+                    if (!res.ok || !body?.success) continue;
+                    const result = applyDesignOperations(slide.layers, body.operations, { components, media, format, mode: 'edit', allowDelete, lockedKeys: editLocks, keepFontSizes: keepSizes });
+                    if (result.applied === 0) throw new ActError('nothing to change');
+                    return { ...result, extraCalls: attempt };
+                }
+                throw new ActError('the AI could not be reached after 2 tries');
+            };
+            outcome = await checkEverySlide({
+                slides, run, text, actFor, allowDelete, repairLocks, briefKit,
+                checklistFor: (slide) => mergeModelItems(buildChecklist(text, { layers: slide.layers, build: false, allowDelete, media: mediaAssets, format }), modelItems, text),
+            });
         } finally {
             setIsExecuting(false);
         }
+        const { changed, reports, stopped, aligned, quota } = outcome;
         const count = Object.keys(changed).length;
+        const summary = slidesSummary(reports, aligned);
         if (count === 0) {
-            const message = `Nothing was changed on any slide.${problems.length ? ` ${problems.slice(0, 3).join('; ')}.` : ''}`;
+            onEditAllSlides({}, { base: slides, activeId, quiet: true });
+            const message = stopped ? 'Stopped. Nothing was changed.' : `Nothing was changed on any slide.${summary.gaps.length ? ` ${summary.gaps.slice(0, 3).join('; ')}.` : ''}`;
             say(message, { success: false });
             setStatusMessage({ type: 'error', text: message });
-            await checkpoint({ status: 'blocked', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null, retrySafe: true, stopReason: message, result: { success: false, verified: false, domain: 'design_studio', message } });
+            await checkpoint({ status: stopped ? 'stopped' : 'blocked', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null, retrySafe: !stopped, stopReason: message, verification: summary.verification, result: { success: false, verified: false, domain: 'design_studio', message } });
             return;
         }
-        onEditAllSlides(changed);
-        const message = `Changed ${count} of ${slides.length} slides.${problems.length ? ` Not changed: ${problems.slice(0, 3).join('; ')}.` : ''} One undo reverts all of them.`;
+        onEditAllSlides(changed, { base: slides, activeId });
+        const lead = stopped
+            ? `Stopped. I kept the best version of the ${count} slide${count === 1 ? '' : 's'} done so far.`
+            : summary.gaps.length ? `Changed ${count} of ${slides.length} slides.` : `Done. Changed ${count} of ${slides.length} slides, and every check passed.`;
+        const message = `${lead}${summary.note}${quota ? ` Stopped early: ${quota}.` : ''} One undo reverts all of them.`;
         say(message, { success: true });
         setStatusMessage({ type: 'success', text: message });
         setTimeout(() => setStatusMessage(null), 5000);
-        await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null, result: { success: true, verified: true, domain: 'design_studio', message } });
+        await checkpoint({ status: stopped ? 'stopped' : 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+            verification: summary.verification,
+            result: { success: true, verified: summary.verification.status === 'passed', domain: 'design_studio', message } });
     };
 
-    const runCarousel = async ({ text, slideCount, fromEditor = false, checkpoint = async () => {}, proceed = false, placement = null }) => {
+    const runCarousel = async ({ text, slideCount, fromEditor = false, checkpoint = async () => {}, proceed = false, placement = null, run = null }) => {
         // A design that already has slides: replace them, or add after them? Ask
         // unless the request says. It used to always add after them.
         let where = placement;
@@ -801,7 +931,8 @@ export default function DesignStudioAiDirector({
                 media.push({ id: picture.id, name: picture.name, kind: picture.kind, url, analysis: picture.analysis, sourceTime: picture.sourceTime });
                 images.push({ id: picture.id, name: picture.name, kind: picture.kind, analysis: picture.analysis || undefined, thumb: thumb || undefined });
             }
-            const result = await onGenerateCarousel({ topic: text, slideCount, images, media, placement: where || 'replace' });
+            const carouselRun = run || makeRun(useProjectOutcomeRunStore.getState().run?.id);
+            const result = await onGenerateCarousel({ topic: text, slideCount, images, media, placement: where || 'replace', headers: carouselRun.runHeaders });
             if (!result) {
                 const message = 'The carousel could not be built. Nothing was changed. Try again.';
                 say(message, { success: false });
@@ -810,12 +941,37 @@ export default function DesignStudioAiDirector({
                 return;
             }
             const used = Array.isArray(result.usedImageIds) ? result.usedImageIds.length : 0;
-            const message = `Built ${result.slides || slideCount} slides${images.length ? ` using ${used} of your ${images.length} picture${images.length === 1 ? '' : 's'}` : ''}.${result.switchedFormat ? ' Switched to the 1080 × 1350 carousel size.' : ''}`;
+            // R196 step 4: every new slide goes through the loop (checks, the
+            // look, repairs), then the inner slides are made to match.
+            let checkNote = '';
+            let verification = null;
+            let stopped = false;
+            const allPages = Array.isArray(result.pages) ? result.pages : null;
+            if (allPages) {
+                const built = new Set(result.builtIds || []);
+                const newSlides = allPages.filter(p => built.has(p.id)).map(p => ({ ...p, layers: p.layers.map(l => ({ ...l })) }));
+                const outcome = await checkEverySlide({
+                    slides: newSlides, run: carouselRun, text, allowDelete: false, briefKit: brandKit,
+                    actFor: async (slide) => ({ layers: slide.layers, applied: 0, noCall: true }),
+                    checklistFor: () => ({ scope: 'slide', items: [] }),
+                });
+                stopped = outcome.stopped;
+                const summary = slidesSummary(outcome.reports, outcome.aligned);
+                const countGap = (result.slides || 0) !== slideCount ? ` I made ${result.slides} slides, not ${slideCount}.` : '';
+                const pictureGap = images.length >= slideCount && used < Math.min(slideCount, images.length) ? ` Only ${used} slide${used === 1 ? ' has' : 's have'} one of your pictures.` : '';
+                checkNote = `${summary.note}${countGap}${pictureGap}`;
+                verification = { ...summary.verification, ...(countGap || pictureGap ? { status: 'failed' } : {}) };
+                // One undo returns to the slides before the carousel, whatever was repaired.
+                if (Object.keys(outcome.changed).length) onEditAllSlides(outcome.changed, { base: allPages, undoTo: result.previous, activeId: newSlides[0]?.id });
+                else onEditAllSlides({}, { base: allPages, activeId: newSlides[0]?.id, quiet: true });
+            }
+            const message = `${stopped ? 'Stopped while checking the slides; I kept the best version so far. ' : ''}Built ${result.slides || slideCount} slides${images.length ? ` using ${used} of your ${images.length} picture${images.length === 1 ? '' : 's'}` : ''}.${result.switchedFormat ? ' Switched to the 1080 × 1350 carousel size.' : ''}${checkNote}`;
             say(message, { success: true });
             setStatusMessage({ type: 'success', text: message });
             setTimeout(() => setStatusMessage(null), 5000);
-            await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
-                result: { success: true, verified: true, domain: 'design_studio', message } });
+            await checkpoint({ status: stopped ? 'stopped' : 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+                ...(verification ? { verification } : {}),
+                result: { success: true, verified: verification ? verification.status === 'passed' : false, domain: 'design_studio', message } });
         } catch (err) {
             console.error('[DesignStudioAiDirector] carousel failed:', err);
             const message = 'The carousel could not be built. Nothing was changed. Try again.';

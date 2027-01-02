@@ -106,6 +106,15 @@ const TRIAL_AI_OPS = PLAN_LIMITS.creator.ai_ops;
 // otherwise collapse every operation into one and hand out unlimited AI.
 const RUN_MAX_REQUESTS = 12;
 const RUN_MAX_AGE_MS   = 20 * 60 * 1000;
+// R196: a ROKA design request checks and repairs every slide of a carousel
+// (up to 10 model calls a slide), so a 'design_' run may group more requests.
+// Design Studio is Pro (unlimited operations) or trial, so the most a replayed
+// design id can win is one carousel's worth of calls.
+const DESIGN_RUN_MAX_REQUESTS = 80;
+const DESIGN_RUN_MAX_AGE_MS   = 30 * 60 * 1000;
+const runCaps = (runId) => (String(runId).startsWith('design_')
+    ? { max: DESIGN_RUN_MAX_REQUESTS, age: DESIGN_RUN_MAX_AGE_MS }
+    : { max: RUN_MAX_REQUESTS, age: RUN_MAX_AGE_MS });
 
 // Opaque to us. Bound the alphabet and length so nothing can be smuggled into
 // the ledger and a row cannot grow without limit.
@@ -131,7 +140,7 @@ async function resolveRun(userId, runId) {
         .eq('user_id', userId)
         .eq('run_id', runId)
         .order('created_at', { ascending: true })
-        .limit(RUN_MAX_REQUESTS + 1);
+        .limit(runCaps(runId).max + 1);
 
     // Fail open, as everywhere else here: a hiccup mid-run must not split the
     // run and charge it twice.
@@ -141,9 +150,10 @@ async function resolveRun(userId, runId) {
     }
 
     if (!data || data.length === 0) return runId;          // opens the run
-    if (data.length >= RUN_MAX_REQUESTS) return null;      // too many requests
+    const caps = runCaps(runId);
+    if (data.length >= caps.max) return null;             // too many requests
     const ageMs = Date.now() - new Date(data[0].created_at).getTime();
-    if (ageMs > RUN_MAX_AGE_MS) return null;               // too old
+    if (ageMs > caps.age) return null;                    // too old
     return runId;
 }
 
@@ -343,6 +353,7 @@ module.exports = {
     TRIAL_AI_OPS,
     trialState,
     RUN_MAX_REQUESTS,
+    DESIGN_RUN_MAX_REQUESTS,
     RUN_MAX_AGE_MS,
     readRunId,
     asksForStyleOrAuto,

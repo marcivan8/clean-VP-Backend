@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { buildChecklist, mergeModelItems } from '../client/src/design-studio/designChecklist.js';
 import { createRequire } from 'node:module';
-import { checkDesign, setExact, describeGaps, verificationRecord, standardChecks } from '../client/src/design-studio/designChecks.js';
+import { checkDesign, setExact, describeGaps, verificationRecord, standardChecks, checkSlidesMatch, alignSlides, innerSlideIndexes } from '../client/src/design-studio/designChecks.js';
 import { createGoal } from '../client/src/agent/runs/goalContract.js';
 import { runDesignLoop, locksFor, isBetter, LoopStopped } from '../client/src/design-studio/designLoop.js';
 import { applyDesignOperations } from '../client/src/design-studio/designOperations.js';
@@ -219,7 +219,7 @@ console.log('\n§11 step 2 wiring');
 const dir2 = read('client/src/design-studio/components/DesignStudioAiDirector.jsx');
 ok(/runDesignLoop\(\{/.test(dir2) && !/Refining the composition/.test(dir2), 'the chat runs the loop');
 ok(/'X-Vibed-Run-Id': newDesignRunId\(\)/.test(dir2) && /design_\$\{crypto\.randomUUID\(\)\}/.test(dir2), 'one design run id per request (one AI operation)');
-ok(/'X-Vibed-Agent-Run': outcome\.run\.id/.test(dir2), 'calls count under the agent run budget');
+ok(/'X-Vibed-Agent-Run': agentRunId/.test(dir2) && /makeRun\(outcome\?\.run\?\.id\)/.test(dir2), 'calls count under the agent run budget');
 ok(/stopRef\.current\?\.abort\(\)/.test(dir2) && /Stopped\. I kept the best version so far/.test(dir2), 'a Stop button that keeps the best version');
 ok(/I could not reach the AI after 2 tries\. Nothing was changed\./.test(dir2), 'two failed tries change nothing and say so');
 ok(/lockedByLayer: locks/.test(dir2), 'repairs cannot touch what passes');
@@ -280,6 +280,38 @@ if (clean) {
     const cleaned = clean(modelSays, guestBrief);
     ok(cleaned.length === 2 && cleaned.every(i => guestBrief.toLowerCase().includes(i.quote.toLowerCase())) && !cleaned.some(i => i.text === 'Invented headline'), 'the server drops items whose quote or words are not in the request');
 }
+
+console.log('\n§14 step 4: slides that belong together match');
+const mkSlide = (id, size, x, y) => ({ id, layers: [bg,
+    { id: `${id}-h`, type: 'text', text: `Headline ${id}`, fontSize: size, fill: '#111111', x, y, w: 900, h: size * 1.3 },
+    { id: `${id}-b`, type: 'text', text: 'Body copy', fontSize: 40, fill: '#111111', x, y: y + 300, w: 900, h: 60 }] });
+const six = [mkSlide('s1', 140, 60, 100), mkSlide('s2', 96, 72, 120), mkSlide('s3', 80, 72, 120), mkSlide('s4', 96, 48, 120), mkSlide('s5', 96, 72, 160), mkSlide('s6', 120, 60, 400)];
+ok(JSON.stringify(innerSlideIndexes(6)) === '[1,2,3,4]' && JSON.stringify(innerSlideIndexes(3)) === '[1,2]', 'inner slides: not the cover, not the closing slide from 4 slides');
+const m6 = checkSlidesMatch(six);
+ok(m6.target.fontSize === 96 && m6.target.margin === 72 && m6.target.top === 120, 'the shared values are the ones most inner slides use');
+ok(m6.mismatches.length === 3 && m6.mismatches.some(x => x.slideId === 's3' && x.key === 'fontSize') && m6.mismatches.some(x => x.slideId === 's4' && x.key === 'margin') && m6.mismatches.some(x => x.slideId === 's5' && x.key === 'top'), 'a different headline size, margin and headline top are each found');
+const aligned6 = alignSlides(six, m6);
+const after6 = checkSlidesMatch(aligned6.slides);
+ok(after6.mismatches.length === 0 && aligned6.fixed.length === 3, 'a 6-slide carousel ends with the same headline size and margins on every inner slide');
+ok(aligned6.slides[3].layers.find(l => l.id === 's4-b').x === 72 && aligned6.slides[0] === six[0] && aligned6.slides[5] === six[5], 'the whole text block moves with the margin; the cover and the closing slide are left alone');
+
+let countedCalls = 0;
+const noCallLoop = await runDesignLoop({ act: async () => ({ layers: [bg, hello], applied: 0, noCall: true }), check: async (ls) => ({ layers: ls, checked: checkDesign(ls, { items: [] }, { format: F }) }), now: clock(),
+    review: async () => { countedCalls++; return { ok: true, findings: [] }; }, repair: async () => null, limits: { calls: 1 } });
+ok(countedCalls === 1 && noCallLoop.calls === 1, 'an act that made no model call (a built carousel slide) uses none of the budget: the one allowed call goes to the review');
+
+console.log('\n§15 step 4 wiring');
+const dir4 = read('client/src/design-studio/components/DesignStudioAiDirector.jsx');
+const page4 = read('client/src/pages/DesignStudioPage.jsx');
+ok((dir4.match(/await checkEverySlide\(\{/g) || []).length === 2, 'all-slides edits and carousels both run the loop on every slide');
+ok(/limits: \{ rounds: 2, calls: 10, ms: 90_000 \}/.test(dir4), 'per slide: 2 rounds, 10 calls, 90 s');
+ok(/captureSlide\(slide\.id, candidate/.test(dir4) && /const captureSlide = async \(pageId, slideLayers, opts = \{\}\)/.test(page4) && /captureSlide=\{captureSlide\}/.test(page4), 'the critic sees each slide, rendered by the canvas capture');
+ok(/checkSlidesMatch\(finalSlides\)/.test(dir4) && /alignSlides\(finalSlides, match\)/.test(dir4), 'the inner slides are made to match after the loop');
+ok(/undoTo: result\.previous/.test(dir4) && /undoTo = null/.test(page4) && /pages: next, previous: current, builtIds/.test(page4), 'one undo returns to the slides before the carousel');
+ok(/headers: carouselRun\.runHeaders/.test(dir4) && /\.\.\.\(headers \? \{ headers \} : \{\}\)/.test(page4), 'the carousel and its checks share one run id');
+const gate4 = read('middleware/usageGate.js');
+ok(/DESIGN_RUN_MAX_REQUESTS = 80/.test(gate4) && /startsWith\('design_'\)/.test(gate4) && /limit\(runCaps\(runId\)\.max \+ 1\)/.test(gate4) && /RUN_MAX_REQUESTS = 12;/.test(gate4), 'design runs group up to 80 requests; other runs keep 12');
+ok(/verification: summary\.verification/.test(dir4) && !/verified: true, domain: 'design_studio', message \} \}\);\n    \};\n\n    const runCarousel/.test(dir4), 'all-slides runs save the real per-slide result');
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

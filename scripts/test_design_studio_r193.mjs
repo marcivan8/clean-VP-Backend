@@ -72,7 +72,7 @@ ok(!/window\.confirm\('Delete this slide\?'\)/.test(page) && /offerSlidesUndo\(/
 ok(/selectedPageIds/.test(page) && /event\.shiftKey \|\| event\.metaKey \|\| event\.ctrlKey/.test(page) && /selectedIds=\{selectedPageIds\}/.test(page) && /onSelect\(page\.id, e\)/.test(strip), 'several slides can be selected and deleted together');
 ok(/aria-haspopup="menu"/.test(page) && /This slide · PNG/.test(page) && /PNG \(ZIP\)/.test(page), 'the download button opens a menu');
 ok(/placement === 'append' && !onlyBlank/.test(page) && /Replace my slides/.test(director) && /designHasContent=\{/.test(page), 'a new carousel asks to replace or add, and replaces by default');
-ok(/wantsAllSlides\(textToRun\) && existingSlides > 1/.test(director) && /onEditAllSlides\(changed\)/.test(director) && /onEditAllSlides=\{handleEditAllSlides\}/.test(page), '"on all slides" edits every slide, one undo');
+ok(/wantsAllSlides\(textToRun\) && existingSlides > 1/.test(director) && /onEditAllSlides\(changed, \{ base: slides, activeId \}\)/.test(director) && /onEditAllSlides=\{handleEditAllSlides\}/.test(page), '"on all slides" edits every slide, one undo');
 ok(/keepFontSizes: keepSizes/.test(director) && /const keepSizes = statedFontSizes\(textToRun\)\.length > 0/.test(director) && /brandKit: briefKit/.test(director) && /lockedKeys: repairGlobalLocks/.test(director) && /lockedKeys: editLocks/.test(director), 'brief colours/sizes/words are protected in the edit and the repair pass');
 ok(/any colour, font or size the brief names overrides the brand kit/.test(server), 'the model is told the brief beats the brand kit');
 ok(/api\/projects\/\$\{projectId\}\/thumbnail/.test(page) && /scheduleThumbnailRef\.current\?\.\(\)/.test(page), 'a saved design uploads a gallery preview');

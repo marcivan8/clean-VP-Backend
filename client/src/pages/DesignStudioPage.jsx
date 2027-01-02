@@ -2559,11 +2559,26 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
         showPage(next, openId);
         offerSlidesUndo(ids.size === 1 ? 'Slide deleted.' : `${ids.size} slides deleted.`, current, activePageId);
     };
-    const handleEditAllSlides = (layersById) => {
-        const current = livePages();
+    // `base`: the slides the edit started from (ROKA shows candidates while it
+    // checks each slide, so the live slides are not the starting point);
+    // `undoTo`: what one undo returns to (before a carousel, the slides before it).
+    const handleEditAllSlides = (layersById, { base = null, undoTo = null, activeId = null, quiet = false } = {}) => {
+        const current = Array.isArray(base) ? base : livePages();
         const next = current.map(p => (layersById[p.id] ? { ...p, layers: layersById[p.id] } : p));
-        showPage(next, activePageId);
-        offerSlidesUndo(`ROKA changed ${Object.keys(layersById).length} slides.`, current, activePageId);
+        const open = activeId && next.some(p => p.id === activeId) ? activeId : (next.some(p => p.id === activePageId) ? activePageId : next[0]?.id);
+        showPage(next, open);
+        // `quiet`: only put the slides back as they were (nothing changed, no undo).
+        if (!quiet && Object.keys(layersById).length) offerSlidesUndo(`ROKA changed ${Object.keys(layersById).length} slides.`, Array.isArray(undoTo) ? undoTo : current, activePageId);
+    };
+    // R196 step 4: the vision check sees any slide, rendered by the same
+    // capture as the canvas (and the slide export): the slide is opened with
+    // the given layers, then captured.
+    const captureSlide = async (pageId, slideLayers, opts = {}) => {
+        const all = livePages();
+        if (!all.some(p => p.id === pageId)) return null;
+        showPage(all.map(p => (p.id === pageId ? { ...p, layers: slideLayers } : p)), pageId);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return captureDesignPreview(opts);
     };
     const handleMovePage = (delta) => {
         setPages(movePage(livePages(), activePageId, delta));
@@ -2572,7 +2587,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
     // `images`: pictures offered to the AI ({ id, name, kind, thumb?, analysis? });
     // `media`: the same pictures with their full URL, so slides can place them.
     // Returns { ok, message, usedImageIds } on success (truthy), false otherwise.
-    const handleGenerateCarousel = async ({ topic, slideCount, images = [], media = [], placement = 'replace' }) => {
+    const handleGenerateCarousel = async ({ topic, slideCount, images = [], media = [], placement = 'replace', headers = null }) => {
         // A carousel is square or 4:5. Any other format switches to the
         // carousel slide size, so the set is posted the way it was designed.
         const fits = currentFormat.w > 0 && [1, 0.8].some(r => Math.abs(currentFormat.w / currentFormat.h - r) < 0.01);
@@ -2582,6 +2597,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
         try {
             const res = await authFetch('/api/ai/design-carousel', {
                 method: 'POST',
+                // R196: the carousel and the checks of its slides are one AI operation.
+                ...(headers ? { headers } : {}),
                 body: JSON.stringify({
                     prompt: topic,
                     slideCount,
@@ -2623,7 +2640,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
                 return [...added, ...withAnalysis];
             });
             showToast(`${data.message || `Built ${built.length} slides.`}${!fits ? ' Switched to the 1080 × 1350 carousel size.' : ''}`);
-            return { ok: true, message: data.message || `Built ${built.length} slides.`, slides: built.length, usedImageIds, switchedFormat: !fits };
+            return { ok: true, message: data.message || `Built ${built.length} slides.`, slides: built.length, usedImageIds, switchedFormat: !fits,
+                pages: next, previous: current, builtIds: built.map(p => p.id) };
         } catch (err) {
             console.error('[DesignStudioPage] carousel generation failed:', err);
             showToast('The carousel could not be created. Check your connection and try again.');
@@ -3379,6 +3397,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
                             mediaAssets={studioMediaAssets}
                             onAddMediaAsset={(asset) => setStudioMediaAssets(prev => prev.some(item => item.id === asset.id) ? prev : [...prev, asset])}
                             capturePreview={captureDesignPreview}
+                            captureSlide={captureSlide}
                             customComponents={customComponents}
                             docked
                             onAssistantReply={handleRokaReply}

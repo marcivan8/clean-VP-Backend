@@ -276,4 +276,69 @@ export function verificationRecord(results, extra = {}) {
     };
 }
 
-export default { checkDesign, setExact, standardChecks, describeGaps, verificationRecord, measuredTextBox };
+// ── Step 4: slides that belong together match each other ────────────────────
+
+const visibleTexts = (layers) => (Array.isArray(layers) ? layers : []).filter(l => l?.type === 'text' && visible(l) && String(l.text || '').trim());
+/** The slide's headline: its largest visible text. */
+export function slideHeadline(layers) {
+    return visibleTexts(layers).sort((a, b) => num(b.fontSize) - num(a.fontSize))[0] || null;
+}
+/** The inner slides: all but the cover (and the last slide, the call to action, from 4 slides). */
+export const innerSlideIndexes = (count) => Array.from({ length: count }, (_, i) => i).filter(i => i > 0 && (count < 4 || i < count - 1));
+function mode(values) {
+    const counts = new Map();
+    for (const v of values) counts.set(v, (counts.get(v) || 0) + 1);
+    let best = values[0], top = 0;
+    for (const v of values) if (counts.get(v) > top) { best = v; top = counts.get(v); }
+    return best;
+}
+
+/**
+ * Inner slides share one headline size, one left margin and one headline top.
+ * @param {Array<{id, layers}>} slides
+ * @returns {{ target: {fontSize, margin, top} | null, mismatches: Array<{slideId, index, key, value, want}> }}
+ */
+export function checkSlidesMatch(slides) {
+    const inner = innerSlideIndexes(slides.length).map(i => ({ index: i, slide: slides[i], head: slideHeadline(slides[i]?.layers) })).filter(x => x.head);
+    if (inner.length < 2) return { target: null, mismatches: [] };
+    const facts = inner.map(x => ({ ...x, fontSize: Math.round(num(x.head.fontSize)), margin: Math.round(Math.min(...visibleTexts(x.slide.layers).map(l => num(l.x)))), top: Math.round(num(x.head.y)) }));
+    const target = { fontSize: mode(facts.map(f => f.fontSize)), margin: mode(facts.map(f => f.margin)), top: mode(facts.map(f => f.top)) };
+    const mismatches = [];
+    for (const f of facts) {
+        for (const key of ['fontSize', 'margin', 'top']) {
+            if (Math.abs(f[key] - target[key]) > PX_TOLERANCE) mismatches.push({ slideId: f.slide.id, index: f.index, key, value: f[key], want: target[key] });
+        }
+    }
+    return { target, mismatches };
+}
+
+/** Code writes the shared values onto the slides that differ. @returns {{ slides, fixed: string[] }} */
+export function alignSlides(slides, match = checkSlidesMatch(slides)) {
+    if (!match.target || !match.mismatches.length) return { slides, fixed: [] };
+    const bySlide = new Map();
+    for (const m of match.mismatches) bySlide.set(m.slideId, [...(bySlide.get(m.slideId) || []), m]);
+    const fixed = [];
+    const next = slides.map(slide => {
+        const wrong = bySlide.get(slide.id);
+        if (!wrong) return slide;
+        const head = slideHeadline(slide.layers);
+        const shift = wrong.find(m => m.key === 'margin');
+        const layers = slide.layers.map(l => {
+            if (l.type !== 'text' || !visible(l)) return l;
+            const out = { ...l };
+            if (shift) out.x = num(l.x) + (shift.want - shift.value);
+            if (l.id === head?.id) {
+                if (wrong.some(m => m.key === 'fontSize')) out.fontSize = match.target.fontSize;
+                if (wrong.some(m => m.key === 'top')) out.y = match.target.top;
+            }
+            return out;
+        });
+        fixed.push(slide.id);
+        return { ...slide, layers };
+    });
+    return { slides: next, fixed };
+}
+
+export const describeSlideMismatch = (m) => `slide ${m.index + 1}: ${m.key === 'fontSize' ? `headline size ${m.value} (the others ${m.want})` : m.key === 'margin' ? `left margin ${m.value} (the others ${m.want})` : `headline top ${m.value} (the others ${m.want})`}`;
+
+export default { checkDesign, setExact, standardChecks, describeGaps, verificationRecord, measuredTextBox, checkSlidesMatch, alignSlides, slideHeadline };

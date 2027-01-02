@@ -107,7 +107,7 @@ ok(!isShortCommand('Make a carousel with a dark background, a white circle top l
 ok(!isShortCommand('Add a white circle. Then change the headline to size 56.'), 'two sentences go to the AI');
 ok(!isShortCommand('1. circle\n2. pill'), 'a list goes to the AI');
 ok(isShortCommand('change the headline to "Thumbnails, carousels, calendars and much more"'), 'commas inside quoted copy do not count');
-ok(/if \(!build && isShortCommand\(textToRun\)\)/.test(dir) && /if \(isShortCommand\(text\)\) \{\s*try \{ local = await executeDesignCommand/.test(dir), 'both the chat and the all-slides run gate the local parser');
+ok(/if \(!build && isShortCommand\(textToRun\)\)/.test(dir) && /if \(isShortCommand\(text\)\) \{\s*let local = null;\s*try \{ local = await executeDesignCommand/.test(dir), 'both the chat and the all-slides run gate the local parser');
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

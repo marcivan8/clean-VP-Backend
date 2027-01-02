@@ -139,6 +139,10 @@ export async function runDesignLoop({ act, check, review, repair, show = () => {
     if (stoppedNow()) throw new LoopStopped();
     calls++;
     const first = await act();
+    // An act that made no model call (a carousel slide already built, the local
+    // parser) does not use the budget; one that retried used two.
+    if (first?.noCall) calls--;
+    calls += Math.max(0, Number(first?.extraCalls) || 0);
     if (stoppedNow()) throw new LoopStopped();
     progress('Checking the result');
     let best = { ...(await check(first.layers)), review: null };
