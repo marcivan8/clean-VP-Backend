@@ -61,3 +61,6 @@ render-worker/revideo/dist
 !.agents/skills/vibed-design-craft/
 !.agents/skills/vibed-design-craft/SKILL.md
 _skills-to-install/
+
+# Design benchmark harness checks (R196 step 5)
+bench/results/*-fake-*

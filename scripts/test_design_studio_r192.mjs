@@ -102,7 +102,7 @@ console.log('\n── 5. Wiring');
 const page = src('client/src/pages/DesignStudioPage.jsx');
 const canvas = src('client/src/design-studio/components/InteractiveVectorCanvas.jsx');
 const props = src('client/src/design-studio/components/PropertiesInspector.jsx');
-const director = src('client/src/design-studio/components/DesignStudioAiDirector.jsx');
+const director = (src('client/src/design-studio/components/DesignStudioAiDirector.jsx') + '\n' + src('client/src/design-studio/designRun.js'));
 const projects = src('client/src/lib/designProjects.js');
 // R194: the choice moved to chooseOpeningCopy (server revision, IndexedDB); see test_design_studio_r194.mjs.
 ok(/chooseOpeningCopy\(draft, loaded\.design, loaded\.revision\)/.test(page), 'the loader keeps unsaved browser changes instead of overwriting them');

@@ -14,7 +14,7 @@ const ok = (cond, name) => { if (cond) { passed++; console.log(`  ✓ ${name}`);
 const section = (t) => console.log(`\n── ${t}`);
 const load = (p) => import(pathToFileURL(src(p)).href);
 
-const dir = code(read('design-studio/components/DesignStudioAiDirector.jsx'));
+const dir = code(read('design-studio/components/DesignStudioAiDirector.jsx') + '\n' + read('design-studio/designRun.js'));
 const page = code(read('pages/DesignStudioPage.jsx'));
 const controller = fs.readFileSync(path.join(here, '..', 'controllers', 'aiAgentController.js'), 'utf8');
 const routes = fs.readFileSync(path.join(here, '..', 'routes', 'projectRoutes.js'), 'utf8');

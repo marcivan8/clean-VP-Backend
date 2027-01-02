@@ -1,6 +1,7 @@
 // R196 — ROKA's checklist loop. Step 1: honest checks.
 // Run: node scripts/test_design_loop.mjs
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { buildChecklist, mergeModelItems } from '../client/src/design-studio/designChecklist.js';
 import { createRequire } from 'node:module';
 import { checkDesign, setExact, describeGaps, verificationRecord, standardChecks, checkSlidesMatch, alignSlides, innerSlideIndexes } from '../client/src/design-studio/designChecks.js';
@@ -103,7 +104,7 @@ ok(has('overlap', 'over'), 'text on text');
 ok(!standardChecks([{ id: 'w', type: 'text', text: 'Headline', fontSize: 60, fill: '#000', x: 72, y: 72, w: 900, h: 90 }], { format: F, statedWords: ['Headline'] }).some(s => s.check === 'words'), 'words the user asked for are not placeholders');
 
 console.log('\n§7 wiring');
-const director = read('client/src/design-studio/components/DesignStudioAiDirector.jsx');
+const director = (read('client/src/design-studio/components/DesignStudioAiDirector.jsx') + '\n' + read('client/src/design-studio/designRun.js'));
 const controller = read('controllers/aiAgentController.js');
 ok(/buildChecklist\(textToRun/.test(director) && /const beforeLayers/.test(director) && director.indexOf('buildChecklist(textToRun') < director.indexOf("'/api/ai/design-copilot'"), 'the checklist is written before the design changes');
 ok(/check: checkFacts/.test(director) && /const checkFacts = async/.test(director), 'facts are checked after the build and after every repair (the loop calls check)');
@@ -216,7 +217,7 @@ ok(guarded.layers.find(l => l.id === 'title').fill === '#00e5ff' && guarded.laye
 ok(isBetter({ checked: { mustFailed: [{ id: 'a' }], standard: [], items: [] } }, { checked: { mustFailed: [{ id: 'b' }], standard: [], items: [] } }).regressed, 'an item that passed and now fails is a regression');
 
 console.log('\n§11 step 2 wiring');
-const dir2 = read('client/src/design-studio/components/DesignStudioAiDirector.jsx');
+const dir2 = (read('client/src/design-studio/components/DesignStudioAiDirector.jsx') + '\n' + read('client/src/design-studio/designRun.js'));
 ok(/runDesignLoop\(\{/.test(dir2) && !/Refining the composition/.test(dir2), 'the chat runs the loop');
 ok(/'X-Vibed-Run-Id': newDesignRunId\(\)/.test(dir2) && /design_\$\{crypto\.randomUUID\(\)\}/.test(dir2), 'one design run id per request (one AI operation)');
 ok(/'X-Vibed-Agent-Run': agentRunId/.test(dir2) && /makeRun\(outcome\?\.run\?\.id\)/.test(dir2), 'calls count under the agent run budget');
@@ -263,10 +264,10 @@ ok(lookLoop.checked.mustFailed.length === 0 && lookLoop.layers.find(l => l.id ==
 ok(isBetter({ checked: { mustFailed: [{ id: 'l1' }], pending: [], standard: [], items: [] } }, { checked: { mustFailed: [], pending: [{ id: 'l1' }], standard: [], items: [] } }).better === false, 'an unchecked wish that failed before still counts as failing');
 
 console.log('\n§13 step 3 wiring');
-const dir3 = read('client/src/design-studio/components/DesignStudioAiDirector.jsx');
+const dir3 = (read('client/src/design-studio/components/DesignStudioAiDirector.jsx') + '\n' + read('client/src/design-studio/designRun.js'));
 const ctrl3 = read('controllers/aiAgentController.js');
 ok(/call\('\/api\/ai\/design-checklist'/.test(dir3) && dir3.indexOf("'/api/ai/design-checklist'") < dir3.indexOf('const act = async'), 'the model checklist is written before the design changes');
-ok(/mergeModelItems\(checklist, body\.items, textToRun\)/.test(dir3), 'its items go through the same rules on the client');
+ok(/mergeModelItems\(checklist, await fetchModelChecklist\(deps, \{ textToRun, checklist, layers: beforeLayers \}\), textToRun\)/.test(dir3), 'its items go through the same rules on the client');
 ok(/lookItems/.test(dir3) && /looks: Array\.isArray\(body\.looks\)/.test(dir3), 'the review answers the look items');
 ok(/Done, but I could not check/.test(dir3), 'an unchecked wish is never reported as done');
 ok(/router\.post\('\/design-checklist',\s+authenticateUser, designStudioGate, aiGate, designChecklistHandler\)/.test(read('routes/aiRoutes.js')), '/design-checklist behind the same Pro gate');
@@ -301,7 +302,7 @@ const noCallLoop = await runDesignLoop({ act: async () => ({ layers: [bg, hello]
 ok(countedCalls === 1 && noCallLoop.calls === 1, 'an act that made no model call (a built carousel slide) uses none of the budget: the one allowed call goes to the review');
 
 console.log('\n§15 step 4 wiring');
-const dir4 = read('client/src/design-studio/components/DesignStudioAiDirector.jsx');
+const dir4 = (read('client/src/design-studio/components/DesignStudioAiDirector.jsx') + '\n' + read('client/src/design-studio/designRun.js'));
 const page4 = read('client/src/pages/DesignStudioPage.jsx');
 ok((dir4.match(/await checkEverySlide\(\{/g) || []).length === 2, 'all-slides edits and carousels both run the loop on every slide');
 ok(/limits: \{ rounds: 2, calls: 10, ms: 90_000 \}/.test(dir4), 'per slide: 2 rounds, 10 calls, 90 s');
@@ -312,6 +313,25 @@ ok(/headers: carouselRun\.runHeaders/.test(dir4) && /\.\.\.\(headers \? \{ heade
 const gate4 = read('middleware/usageGate.js');
 ok(/DESIGN_RUN_MAX_REQUESTS = 80/.test(gate4) && /startsWith\('design_'\)/.test(gate4) && /limit\(runCaps\(runId\)\.max \+ 1\)/.test(gate4) && /RUN_MAX_REQUESTS = 12;/.test(gate4), 'design runs group up to 80 requests; other runs keep 12');
 ok(/verification: summary\.verification/.test(dir4) && !/verified: true, domain: 'design_studio', message \} \}\);\n    \};\n\n    const runCarousel/.test(dir4), 'all-slides runs save the real per-slide result');
+
+console.log('\n§16 step 5: the 20-brief benchmark runs the shipped code (fake model, no AI)');
+{
+    const { BRIEFS } = await import('./bench/design_briefs.mjs');
+    ok(BRIEFS.length === 20 && BRIEFS.every((b, i) => b.id === i + 1 && typeof b.expect === 'function' && b.text), 'the benchmark has the 20 briefs, each with its own independent pass conditions');
+    const { execFileSync } = await import('node:child_process');
+    const { mkdtempSync, readdirSync: lsDir, rmSync } = await import('node:fs');
+    const os = await import('node:os');
+    const out = mkdtempSync(path.join(os.tmpdir(), 'bench-'));
+    let report = null;
+    try {
+        execFileSync(process.execPath, ['scripts/bench_design_loop.mjs', '--fake', '--runs', '1', '--only', '2,3,4,5', '--out', out], { cwd: path.resolve(path.dirname(new URL(import.meta.url).pathname), '..'), stdio: 'pipe', timeout: 120_000 });
+        report = JSON.parse(readFileSync(path.join(out, lsDir(out)[0]), 'utf8'));
+    } catch (error) { console.log(String(error.stderr || error).slice(0, 600)); }
+    finally { rmSync(out, { recursive: true, force: true }); }
+    ok(report && report.results.length === 4 && report.results.every(r => r.runs[0].crash === null), 'the harness runs single-slide, all-slides and carousel briefs through designRun.js without crashing');
+    ok(report && report.results.find(r => r.id === 3)?.pass && report.results.find(r => r.id === 5)?.pass, 'a brief the fake model can meet is scored as passing');
+    ok(report && !report.results.find(r => r.id === 2)?.pass && report.saidDoneWhileFailing.includes('#2') && report.gate.passed === false, 'a brief it cannot meet fails, a "Done" over a failing must item is caught, and the gate says so');
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

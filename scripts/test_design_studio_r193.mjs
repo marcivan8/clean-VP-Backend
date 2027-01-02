@@ -61,7 +61,7 @@ console.log('\n── 4. Wiring');
 const page = src('client/src/pages/DesignStudioPage.jsx');
 const canvas = src('client/src/design-studio/components/InteractiveVectorCanvas.jsx');
 const props = src('client/src/design-studio/components/PropertiesInspector.jsx');
-const director = src('client/src/design-studio/components/DesignStudioAiDirector.jsx');
+const director = (src('client/src/design-studio/components/DesignStudioAiDirector.jsx') + '\n' + src('client/src/design-studio/designRun.js'));
 const strip = src('client/src/design-studio/components/SlideStrip.jsx');
 const route = src('routes/projectRoutes.js');
 const server = src('controllers/aiAgentController.js');
