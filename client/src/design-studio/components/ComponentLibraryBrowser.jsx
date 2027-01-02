@@ -199,7 +199,7 @@ export default function ComponentLibraryBrowser({ starterComponents = [], custom
                     const open = searching || !!openFolders[folder];
                     const showHeaders = groups.length > 1 || (groups[0] && groups[0].group !== '');
                     return (
-                        <section key={folder} style={{ borderBottom: '1px solid #EEF1F4' }}>
+                        <div key={folder} role="group" aria-label={folder} style={{ borderBottom: '1px solid #EEF1F4' }}>
                             <button
                                 type="button"
                                 aria-expanded={open}
@@ -231,7 +231,7 @@ export default function ComponentLibraryBrowser({ starterComponents = [], custom
                                     })}
                                 </div>
                             )}
-                        </section>
+                        </div>
                     );
                 })}
             </div>
