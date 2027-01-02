@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { buildChecklist } from '../client/src/design-studio/designChecklist.js';
 import { checkDesign, setExact, describeGaps, verificationRecord, standardChecks } from '../client/src/design-studio/designChecks.js';
 import { createGoal } from '../client/src/agent/runs/goalContract.js';
+import { runDesignLoop, locksFor, isBetter, LoopStopped } from '../client/src/design-studio/designLoop.js';
+import { applyDesignOperations } from '../client/src/design-studio/designOperations.js';
 
 let passed = 0, failed = 0;
 const ok = (cond, name) => { if (cond) { passed++; console.log(`  ✓ ${name}`); } else { failed++; console.log(`  ✗ ${name}`); } };
@@ -103,16 +105,128 @@ console.log('\n§7 wiring');
 const director = read('client/src/design-studio/components/DesignStudioAiDirector.jsx');
 const controller = read('controllers/aiAgentController.js');
 ok(/buildChecklist\(textToRun/.test(director) && /const beforeLayers/.test(director) && director.indexOf('buildChecklist(textToRun') < director.indexOf("'/api/ai/design-copilot'"), 'the checklist is written before the design changes');
-ok(/checkFacts\(result\.layers\)/.test(director) && /checkFacts\(refined\.layers\)/.test(director), 'facts are checked after the build and after the repair');
+ok(/check: checkFacts/.test(director) && /const checkFacts = async/.test(director), 'facts are checked after the build and after every repair (the loop calls check)');
 ok(/verificationRecord\(checked/.test(director) && !/verification: \{ status: 'passed'/.test(director), 'no hard-coded "passed" verification');
 ok(/status: 'not_checked'/.test(director), 'the local shortcut is saved as not checked');
 ok(/Done except/.test(director) && /failedCount\s*\?\s*`Done except/.test(director), 'never "Done" while a must item fails');
 ok(!/Visual check \$\{/.test(director), 'no "Visual check N/100" in the chat');
-ok(/repair: \{ findings/.test(director) && !/repairPrompt/.test(director), 'findings go in their own field (limit 2)');
+ok(/repair: \{\s*findings: task\.findings/.test(director) && !/repairPrompt/.test(director), 'findings go in their own field (limit 2)');
 ok(/DESIGN_REQUEST_MAX = 6000/.test(controller) && /prompt\.length > DESIGN_REQUEST_MAX/.test(controller) && /Request: "\$\{prompt\}"\$\{repairText\}/.test(controller), 'requests up to 6,000 characters, longer refused (limit 1)');
 ok(/designRepairText\(repair\)/.test(controller) && /Requested items not met yet/.test(controller), 'the repair field reaches the model');
 ok(/slice\(0, 80\)\)\}\nRelevant component catalog/.test(controller) && !/summarizeDesignLayers\(layers, selectedLayerId\)\.slice\(0, 40\)/.test(controller), 'the model sees all 80 layers (limit 6)');
 ok(createGoal('project_outcome', { request: 'x'.repeat(7000) }).goal.request.length === 6000, 'a saved request keeps 6,000 characters');
+
+console.log('\n§8 step 2: the loop keeps the best version');
+const brief8 = 'Words "HELLO" in Anton size 120, color #ff0000, at x 100 y 100. Words "WORLD" in Anton size 120, color #00ff00, at x 100 y 400';
+const list8 = buildChecklist(brief8, { build: true, format: F });
+const check8 = async (ls) => {
+    let checked = checkDesign(ls, list8, { format: F });
+    let out = ls;
+    if (checked.mustFailed.length) { const ex = setExact(ls, list8, checked); out = ex.layers; checked = checkDesign(out, list8, { format: F }); }
+    return { layers: out, checked };
+};
+const bg = { id: 'background', type: 'bg', fill: '#ffffff' };
+const hello = { id: 'h', type: 'text', text: 'HELLO', fontFamily: 'Anton', fontSize: 120, fill: '#ff0000', x: 100, y: 100, w: 700, h: 160 };
+const world = { id: 'w', type: 'text', text: 'WORLD', fontFamily: 'Anton', fontSize: 120, fill: '#00ff00', x: 100, y: 400, w: 700, h: 160 };
+const clock = () => { let t = 0; return () => (t += 1000); };
+const shown = [];
+const okReview = async () => ({ ok: true, score: 90, findings: [] });
+
+// The build forgot "WORLD"; the first repair breaks "HELLO" (deletes it) and
+// adds WORLD: worse (a passing item now fails), so it must be undone.
+let repairs = 0;
+const worse = await runDesignLoop({
+    act: async () => ({ layers: [bg, hello], applied: 2 }),
+    check: check8, review: okReview, now: clock(), show: (ls) => shown.push(ls),
+    repair: async () => { repairs++; return repairs === 1 ? { layers: [bg, world], applied: 2 } : { layers: [bg, hello, world], applied: 1 }; },
+});
+ok(worse.checked.mustFailed.length === 0 && worse.layers.some(l => l.id === 'h') && worse.layers.some(l => l.id === 'w'), 'a worse repair is undone, the next one is kept');
+ok(shown.some(ls => ls.length === 2 && ls[1].id === 'h') && shown[shown.length - 1].length === 3, 'the canvas goes back to the best version after the bad repair');
+ok(worse.rounds === 2 && worse.reviewed, 'reviewed once the facts pass');
+
+// A repair that never helps stops after 2 rounds without progress.
+let calls9 = 0;
+const stuck = await runDesignLoop({
+    act: async () => ({ layers: [bg, hello], applied: 2 }),
+    check: check8, review: okReview, now: clock(),
+    repair: async (ls) => { calls9++; return { layers: [...ls], applied: 1 }; },
+});
+ok(stuck.reason === 'no_progress' && calls9 === 2 && stuck.checked.mustFailed.length === 1, 'two rounds without progress end the loop, the gap stays reported');
+
+// Round and call limits.
+const capped = await runDesignLoop({ act: async () => ({ layers: [bg, hello], applied: 2 }), check: check8, review: okReview, now: clock(),
+    repair: async (ls, task) => ({ layers: ls, applied: 1 }), limits: { noProgressRounds: 9, rounds: 3 } });
+ok(capped.rounds === 3 && capped.reason === 'rounds', 'at most 3 repair rounds');
+const callCap = await runDesignLoop({ act: async () => ({ layers: [bg, hello], applied: 2 }), check: check8, review: okReview, now: clock(),
+    repair: async (ls) => ({ layers: ls, applied: 1 }), limits: { noProgressRounds: 9, rounds: 9, calls: 3 } });
+ok(callCap.calls <= 3 && callCap.reason === 'calls', 'the call budget is respected');
+let tick = 0;
+const slow = await runDesignLoop({ act: async () => ({ layers: [bg, hello], applied: 2 }), check: check8, review: okReview, now: () => (tick += 40_000),
+    repair: async (ls) => ({ layers: ls, applied: 1 }), limits: { noProgressRounds: 9, rounds: 9 } });
+ok(slow.reason === 'time', 'the 90 s budget ends the loop');
+
+// Stop keeps the best version.
+const stopper = new AbortController();
+const stopped = await runDesignLoop({ act: async () => ({ layers: [bg, hello], applied: 2 }), check: check8, review: okReview, now: clock(), signal: stopper.signal,
+    repair: async (ls) => { stopper.abort(); return { layers: [bg, world], applied: 1 }; } });
+ok(stopped.stopped && stopped.layers.some(l => l.id === 'h'), 'Stop keeps the best version, not the half-done repair');
+const early = new AbortController(); early.abort();
+let threw = false;
+try { await runDesignLoop({ act: async () => ({ layers: [bg], applied: 1 }), check: check8, review: okReview, repair: async () => null, signal: early.signal }); } catch (e) { threw = e instanceof LoopStopped; }
+ok(threw, 'Stop before anything was made changes nothing');
+
+console.log('\n§9 severity decides, and the look is checked only once the facts pass');
+let reviewCalls = 0;
+const lookFirst = await runDesignLoop({ act: async () => ({ layers: [bg, hello], applied: 2 }), check: check8, now: clock(),
+    review: async () => { reviewCalls++; return { ok: true, score: 95, findings: [] }; },
+    repair: async () => ({ layers: [bg, hello, world], applied: 1 }) });
+ok(reviewCalls === 1 && lookFirst.reviewed && lookFirst.checked.mustFailed.length === 0, 'no review while a fact fails; one review once they pass');
+const full = async () => ({ layers: [bg, hello, world], applied: 3 });
+let fixes = 0;
+const lowOnly = await runDesignLoop({ act: full, check: check8, now: clock(), review: async () => ({ ok: true, score: 60, findings: [{ severity: 'low', issue: 'x', fix: 'y' }] }), repair: async () => { fixes++; return null; } });
+ok(fixes === 0 && lowOnly.reason === 'passed', 'a low finding (and a low score) triggers nothing');
+let highFixes = 0;
+const highOne = await runDesignLoop({ act: full, check: check8, now: clock(),
+    review: async (ls) => ({ ok: true, score: 70, findings: ls.some(l => l.id === 'badge') ? [] : [{ severity: 'high', issue: 'no hierarchy', fix: 'add a badge' }] }),
+    repair: async (ls) => { highFixes++; return { layers: [...ls, { id: 'badge', type: 'rect', fill: '#000000', x: 10, y: 10, w: 20, h: 20 }], applied: 1 }; } });
+ok(highFixes === 1 && highOne.layers.some(l => l.id === 'badge') && (highOne.review.findings || []).length === 0, 'a high finding is repaired and the fix kept when it clears it');
+let medFixes = 0;
+await runDesignLoop({ act: full, check: check8, now: clock(), limits: { rounds: 1 },
+    review: async () => ({ ok: true, score: 75, findings: [{ severity: 'medium', issue: 'tight', fix: 'space' }] }),
+    repair: async () => { medFixes++; return null; } });
+ok(medFixes === 0, 'a medium finding is not repaired with no further round left');
+let reviewTries = 0;
+const noLook = await runDesignLoop({ act: full, check: check8, now: clock(), review: async () => { reviewTries++; throw new Error('down'); }, repair: async () => null });
+ok(reviewTries === 2 && noLook.reviewUnavailable && !noLook.reviewed, 'a failing review is tried twice, then the run finishes on the code checks');
+
+console.log('\n§10 what passes is locked');
+const locks = locksFor(checkDesign([bg, hello], list8, { format: F }));
+ok(Array.isArray(locks.h) && ['fill', 'fontSize', 'x', 'y', 'text'].every(k => locks.h.includes(k)), 'a passing text locks its stated fields');
+const editList = buildChecklist('Make the headline cyan #00E5FF', { layers: slide, format: F });
+const editLocksMap = locksFor(checkDesign(slide, editList, { format: F, before: slide }));
+ok(editLocksMap.arrow === true && editLocksMap.image_1 === true, 'an unmentioned layer is locked whole');
+const guarded = applyDesignOperations(slide, [
+    { op: 'update_layer', layerId: 'arrow', patch: { x: 10 } },
+    { op: 'delete_layer', layerId: 'image_1' },
+    { op: 'update_layer', layerId: 'title', patch: { fill: '#00e5ff', x: 5 } },
+], { allowDelete: true, lockedByLayer: { arrow: true, image_1: true, title: ['x'] } });
+ok(guarded.layers.find(l => l.id === 'arrow').x === 900 && guarded.layers.some(l => l.id === 'image_1'), 'a locked layer is neither changed nor deleted');
+ok(guarded.layers.find(l => l.id === 'title').fill === '#00e5ff' && guarded.layers.find(l => l.id === 'title').x === 72, 'a field lock keeps that field only');
+ok(isBetter({ checked: { mustFailed: [{ id: 'a' }], standard: [], items: [] } }, { checked: { mustFailed: [{ id: 'b' }], standard: [], items: [] } }).regressed, 'an item that passed and now fails is a regression');
+
+console.log('\n§11 step 2 wiring');
+const dir2 = read('client/src/design-studio/components/DesignStudioAiDirector.jsx');
+ok(/runDesignLoop\(\{/.test(dir2) && !/Refining the composition/.test(dir2), 'the chat runs the loop');
+ok(/'X-Vibed-Run-Id': newDesignRunId\(\)/.test(dir2) && /design_\$\{crypto\.randomUUID\(\)\}/.test(dir2), 'one design run id per request (one AI operation)');
+ok(/'X-Vibed-Agent-Run': outcome\.run\.id/.test(dir2), 'calls count under the agent run budget');
+ok(/stopRef\.current\?\.abort\(\)/.test(dir2) && /Stopped\. I kept the best version so far/.test(dir2), 'a Stop button that keeps the best version');
+ok(/I could not reach the AI after 2 tries\. Nothing was changed\./.test(dir2), 'two failed tries change nothing and say so');
+ok(/lockedByLayer: locks/.test(dir2), 'repairs cannot touch what passes');
+const mig = read('migrations/013_design_runs_not_auto.sql');
+ok(/left\(run_id, 7\) <> 'design_'/.test(mig) && /create or replace function public\.count_lifetime_auto_runs/.test(mig), 'design runs do not use up free Auto edits');
+const ctrl2 = read('controllers/aiAgentController.js');
+ok(/layerIds\.has\(item\.layerId\)/.test(ctrl2) && /id: String\(layer\?\.id/.test(ctrl2), 'the critic gets layer ids and returns them');
+ok(/do not update or delete them/.test(ctrl2) && /in a different way than before/.test(ctrl2), 'the repair says what is locked and what to rebuild');
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

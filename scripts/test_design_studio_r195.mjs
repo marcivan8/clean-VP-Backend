@@ -20,8 +20,9 @@ const controller = fs.readFileSync(path.join(here, '..', 'controllers', 'aiAgent
 const routes = fs.readFileSync(path.join(here, '..', 'routes', 'projectRoutes.js'), 'utf8');
 
 section('1. The visual review has time to run');
-ok(!/design-review[\s\S]{0,400}?\}, 8_000\)/.test(dir) && (dir.match(/\}, 30_000\);/g) || []).length >= 2, 'both review calls wait 30 s, not 8 s');
-ok((dir.match(/capturePreview\(\{ maxWidth: 1024, mime: 'image\/jpeg'/g) || []).length >= 2, 'the critic gets a 1024 px JPEG, not the full-size render');
+// R196: one review function, called by the loop for every review.
+ok(/'\/api\/ai\/design-review'[^\n]*\}, 30_000\)/.test(dir) && !/design-review[\s\S]{0,400}?\}, 8_000\)/.test(dir), 'the review call waits 30 s, not 8 s');
+ok(/capturePreview\(\{ maxWidth: 1024, mime: 'image\/jpeg'/.test(dir), 'the critic gets a 1024 px JPEG, not the full-size render');
 
 section('2. Gallery previews');
 ok(/\.select\('id, updated_at'\)/.test(routes) && /updatedAt: updated\[0\]\.updated_at/.test(routes), 'the preview upload returns the row\'s new revision');

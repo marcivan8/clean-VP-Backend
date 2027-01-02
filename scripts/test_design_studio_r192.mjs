@@ -115,7 +115,7 @@ ok(/wrapTextLayer\(layer\)\.map/.test(canvas), 'the canvas (and so every export)
 ok(/function TextContentField/.test(props) && /<TextContentField/.test(props), 'Properties has a text field');
 ok(/TEXT_FLOW_KEYS\.some/.test(page) && /textLayerHeight\(/.test(page), 'a text box grows to fit its wrapped lines');
 ok(/isBuildRequest\(textToRun, \{ canvasHasContent \}\)/.test(director) && /allowDelete = build \|\| asksToRemove\(textToRun\)/.test(director), 'ROKA only rebuilds an empty canvas and only deletes when asked');
-ok(/mode: 'edit', allowDelete, lockedKeys: repairLocks/.test(director), 'the guard also covers the visual-review repair pass');
+ok(/mode: 'edit', allowDelete, lockedKeys: repairGlobalLocks/.test(director), 'the guard also covers the visual-review repair pass');
 ok(/existingSlides <= 1 \|\|/.test(director) && /existingSlides=\{pages\.length\}/.test(page), 'an existing carousel is not rebuilt by a message that mentions it');
 ok(/withoutQuoted\(clauseText\)/.test(src('client/src/agent/DesignStudioCommandRegistry.js')), 'the local parser routes on unquoted text');
 

@@ -89,9 +89,9 @@ const dir = code(read('../client/src/design-studio/components/DesignStudioAiDire
 // The outcome-run bookkeeping now sits between the two (444510f1); what
 // matters is that the local parser only runs when it is NOT a build.
 ok(/const build = isBuildRequest\(textToRun, \{ canvasHasContent \}\);[\s\S]{0,6000}?if \(!build && isShortCommand\(textToRun\)\)/.test(dir), 'a full brief skips the local parser');
-ok(/applyDesignOperations\(layers, data\.operations/.test(dir) && /result\.applied === 0/.test(dir), 'the AI\'s answer goes through the gate, and "nothing changed" is said');
+ok(/applyDesignOperations\(layers, body\.operations/.test(dir) && /applied\.applied === 0/.test(dir), 'the AI\'s answer goes through the gate, and "nothing changed" is said');
 ok(/catalog: buildComponentCatalog\(components\)/.test(dir) && /media: modelMedia\.map\(m => \(\{ id: m\.id, name: m\.name \}\)\)/.test(dir) && /format: \{ w: format\?\.w/.test(dir), 'the AI gets the library, the media ids and the real format size');
-ok(/if \(result\.applied > 0 && typeof capturePreview === 'function'\)/.test(dir), 'every successful AI build or edit reviews the rendered artboard');
+ok(/review,\s*repair,/.test(dir) && /const review = async \(candidate\)/.test(dir) && /capturePreview !== 'function'\) return null/.test(dir), 'every successful AI build or edit reviews the rendered artboard');
 ok(/if \(d\.source === 'ai'\)[\s\S]{0,1800}\/api\/ai\/design-review/.test(page), 'an applied AI variation is reviewed from the actual artboard render');
 ok(/return surface\(<DesignStudioLoading message="Checking your Design Studio access/.test(page) && /return <DesignStudioLoading message="Loading your design/.test(page), 'access and project loads show a visible status instead of a blank page');
 ok(/project open failed:[\s\S]{0,220}status: 'error'/.test(page), 'an unexpected project-load rejection exits the loading state with recovery actions');

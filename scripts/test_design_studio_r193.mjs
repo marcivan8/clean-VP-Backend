@@ -73,7 +73,7 @@ ok(/selectedPageIds/.test(page) && /event\.shiftKey \|\| event\.metaKey \|\| eve
 ok(/aria-haspopup="menu"/.test(page) && /This slide · PNG/.test(page) && /PNG \(ZIP\)/.test(page), 'the download button opens a menu');
 ok(/placement === 'append' && !onlyBlank/.test(page) && /Replace my slides/.test(director) && /designHasContent=\{/.test(page), 'a new carousel asks to replace or add, and replaces by default');
 ok(/wantsAllSlides\(textToRun\) && existingSlides > 1/.test(director) && /onEditAllSlides\(changed\)/.test(director) && /onEditAllSlides=\{handleEditAllSlides\}/.test(page), '"on all slides" edits every slide, one undo');
-ok(/keepFontSizes: statedFontSizes\(textToRun\)\.length > 0/.test(director) && /brandKit: briefKit/.test(director) && /lockedKeys: repairLocks/.test(director) && /lockedKeys: editLocks/.test(director), 'brief colours/sizes/words are protected in the edit and the repair pass');
+ok(/keepFontSizes: keepSizes/.test(director) && /const keepSizes = statedFontSizes\(textToRun\)\.length > 0/.test(director) && /brandKit: briefKit/.test(director) && /lockedKeys: repairGlobalLocks/.test(director) && /lockedKeys: editLocks/.test(director), 'brief colours/sizes/words are protected in the edit and the repair pass');
 ok(/any colour, font or size the brief names overrides the brand kit/.test(server), 'the model is told the brief beats the brand kit');
 ok(/api\/projects\/\$\{projectId\}\/thumbnail/.test(page) && /scheduleThumbnailRef\.current\?\.\(\)/.test(page), 'a saved design uploads a gallery preview');
 ok(/\.eq\('user_id', userId\)/.test(route.slice(route.indexOf("router.post('/:id/thumbnail'"))), "the thumbnail route only updates the user's own project");

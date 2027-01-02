@@ -236,8 +236,12 @@ function placeComponent(op, components, format) {
  *   own name is always refused: it replaced a real headline with "HEADLINE".
  * @returns {{ layers: Array, applied: number, skipped: Array<string>, selectIds: Array<string> }}
  */
-export function applyDesignOperations(layers, operations, { components = [], media = [], format = {}, mode = 'edit', allowDelete = true, lockedKeys = [], keepFontSizes = false } = {}) {
+export function applyDesignOperations(layers, operations, { components = [], media = [], format = {}, mode = 'edit', allowDelete = true, lockedKeys = [], keepFontSizes = false, lockedByLayer = null } = {}) {
     const warnings = [];
+    // R196: per-layer locks from the checklist loop. `{ layerId: true }` locks a
+    // whole layer (no update, no delete); `{ layerId: ['fill', 'x'] }` locks
+    // those fields only. Everything that already passes is protected this way.
+    const layerLock = (id) => (lockedByLayer && Object.prototype.hasOwnProperty.call(lockedByLayer, id) ? lockedByLayer[id] : null);
     const locked = new Set(Array.isArray(lockedKeys) ? lockedKeys : []);
     let next = (Array.isArray(layers) ? layers : []).map(l => ({ ...l }));
     const skipped = [];
@@ -248,7 +252,7 @@ export function applyDesignOperations(layers, operations, { components = [], med
     // A build replaces the canvas content, keeping the user's background only if
     // the model does not set a new one and leaving their uploads in Media.
     if (mode === 'build' && ops.some(o => ['add_layer', 'add_component', 'add_illustration'].includes(o?.op))) {
-        next = next.filter(l => l.type === 'bg');
+        next = next.filter(l => l.type === 'bg' || layerLock(l.id) === true);
     }
 
     for (const op of ops) {
@@ -319,8 +323,11 @@ export function applyDesignOperations(layers, operations, { components = [], med
             const id = op.layerId || op.layer?.id;
             const target = next.find(l => l.id === id);
             if (!target) { skipped.push('a change to a layer that is not on the canvas'); continue; }
+            const lock = layerLock(id);
+            if (lock === true) { skipped.push(`a change to "${target.name || id}", which already matches your request`); continue; }
             const patch = sanitizeLayerPatch(op.patch || op.layer || {});
             for (const key of locked) delete patch[key];
+            if (Array.isArray(lock)) for (const key of lock) delete patch[key];
             if (target.type === 'text' && typeof patch.text === 'string' && isPlaceholderText(patch.text, target)) delete patch.text;
             if (Object.keys(patch).length === 0) { skipped.push(`a change to "${target.name || id}" with nothing usable`); continue; }
             if (target.type === 'text' && typeof patch.text === 'string' && isGenericTextName(target, target.text)) patch.name = nameFromText(patch.text);
@@ -329,6 +336,7 @@ export function applyDesignOperations(layers, operations, { components = [], med
         } else if (kind === 'delete_layer') {
             const id = op.layerId || op.layer?.id;
             if (!allowDelete) { skipped.push(`removing "${next.find(l => l.id === id)?.name || 'a layer'}", which you did not ask for`); continue; }
+            if (layerLock(id)) { skipped.push(`removing "${next.find(l => l.id === id)?.name || 'a layer'}", which already matches your request`); continue; }
             if (!next.some(l => l.id === id)) { skipped.push('removing a layer that is not on the canvas'); continue; }
             next = next.filter(l => l.id !== id);
             applied++;

@@ -12,7 +12,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, ChevronDown, Loader2 } from 'lucide-react';
+import { ArrowUp, ChevronDown, Loader2, Square } from 'lucide-react';
 import { executeDesignCommand } from '../../agent/DesignStudioCommandRegistry.js';
 import { authFetch } from '../../utils/authFetch.js';
 import { STARTER_COMPONENTS } from '../designSystem.js';
@@ -22,6 +22,7 @@ import { brandKitForBrief, statedFontSizes, namesColours, wantsAllSlides, asksFo
 import { buildChecklist } from '../designChecklist.js';
 import { checkDesign, setExact, describeGaps, verificationRecord } from '../designChecks.js';
 import { loadFontsForLayers } from '../textWrap.js';
+import { runDesignLoop, LOOP_LIMITS, LoopStopped, repairableStandard } from '../designLoop.js';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore.js';
 import { completePlatformWorkflowStep, blockPlatformWorkflowStep } from '../../agent/runs/platformWorkflowRuntime.js';
 import useTimelineStore from '../../store/useTimelineStore.js';
@@ -53,11 +54,23 @@ const checklistRecord = (checklist) => ({ scope: checklist.scope, items: checkli
     expect,
 })) });
 
-async function requestWithDeadline(url, options, timeoutMs) {
+/** A design call that failed before anything changed: the reply says why. */
+class ActError extends Error {}
+
+/** A fresh id grouping one request's calls into one AI operation (R148 / R196). */
+const newDesignRunId = () => {
+    try { if (typeof crypto !== 'undefined' && crypto.randomUUID) return `design_${crypto.randomUUID()}`; } catch { /* fall through */ }
+    return `design_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+};
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function requestWithDeadline(url, options, timeoutMs, stopSignal = null) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error('Design request timed out.')), timeoutMs);
+    const onStop = () => controller.abort(new Error('Stopped by the user.'));
+    if (stopSignal) { if (stopSignal.aborted) onStop(); else stopSignal.addEventListener('abort', onStop, { once: true }); }
     try { return await authFetch(url, { ...options, signal: controller.signal }); }
-    finally { clearTimeout(timer); }
+    finally { clearTimeout(timer); stopSignal?.removeEventListener?.('abort', onStop); }
 }
 
 function getSourceNarrativeContext(timeline) {
@@ -136,6 +149,8 @@ export default function DesignStudioAiDirector({
     const [statusMessage, setStatusMessage] = useState(null);
     const [recoverableRun, setRecoverableRun] = useState(null);
     const autoStartedRef = useRef(false);
+    // R196: Stop ends the loop and keeps the best version so far.
+    const stopRef = useRef(null);
     const messagesRef = useRef(null);
     const uploadInputRef = useRef(null);
     // A carousel waiting on the user's choice when pictures are short:
@@ -266,6 +281,16 @@ export default function DesignStudioAiDirector({
             }));
             return { id: 'design_studio', summary: String(summary || 'Design Studio task').slice(0, 240), domains: ['design_studio'], steps };
         };
+        // R196: every call of this request shares one run id (one AI operation)
+        // and the agent run's budget; Stop aborts whichever call is in flight.
+        const stopper = new AbortController();
+        stopRef.current = stopper;
+        const runHeaders = {
+            'X-Vibed-Run-Id': newDesignRunId(),
+            ...(UUID_RE.test(String(outcome?.run?.id || '')) ? { 'X-Vibed-Agent-Run': outcome.run.id, 'X-Vibed-Agent-Step': 'design_studio' } : {}),
+        };
+        const call = (url, body, timeoutMs) => requestWithDeadline(url, { method: 'POST', headers: runHeaders, body: JSON.stringify(body) }, timeoutMs, stopper.signal);
+        let frameCalls = 0;
         setRecoverableRun(null);
         if (resumeRun) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Resuming the saved design request', stopReason: null });
         else if (outcome?.run?.id && !platformRunId) await checkpoint({ status: 'finding', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: 'Planning the design change' });
@@ -366,10 +391,8 @@ export default function DesignStudioAiDirector({
                     let selectionFailure = null;
                     for (let attempt = 0; attempt < 2; attempt++) {
                         try {
-                            const selection = await requestWithDeadline('/api/ai/design-source-frame', {
-                                method: 'POST',
-                                body: JSON.stringify({ prompt: textToRun, narrativeContext: sourceNarrativeContext, frames: candidates.map(({ time, image, clarity }) => ({ time, image, clarity })) }),
-                            }, 10_000);
+                            frameCalls++;
+                            const selection = await call('/api/ai/design-source-frame', { prompt: textToRun, narrativeContext: sourceNarrativeContext, frames: candidates.map(({ time, image, clarity }) => ({ time, image, clarity })) }, 10_000);
                             const choice = await selection.json().catch(() => null);
                             if (selection.ok && choice?.success && Number.isInteger(choice.bestIndex) && candidates[choice.bestIndex]) {
                                 selected = candidates[choice.bestIndex];
@@ -437,147 +460,134 @@ export default function DesignStudioAiDirector({
             const modelMedia = selectedFrameAsset
                 ? [...media.filter(item => item.id !== selectedFrameAsset.id).slice(-19), selectedFrameAsset]
                 : media.slice(0, 20);
-            const res = await requestWithDeadline('/api/ai/design-copilot', {
-                method: 'POST',
-                body: JSON.stringify({
-                    prompt: textToRun,
-                    mode: build ? 'build' : 'edit',
-                    layers: Array.isArray(layers) ? layers : [],
-                    selectedLayerId: selectedLayerIds[0] || null,
-                    format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
-                    brandKit: briefKit,
-                    catalog: buildComponentCatalog(components),
-                    media: modelMedia.map(m => ({ id: m.id, name: m.name })),
-                    sourceFrameContext,
-                    sourceFrameImage,
-                    sourceNarrativeContext,
-                }),
-            }, 24_000);
-            const data = await res.json().catch(() => null);
-            if (res.status === 402) { fail(data?.message || 'You have used your AI operations for this month.'); return; }
-            if (!res.ok || !data?.success) { fail(data?.error || 'The AI could not design that. Try describing it differently.'); return; }
-
-            let result = applyDesignOperations(layers, data.operations, { components, media, format, mode: build ? 'build' : 'edit', allowDelete, lockedKeys: editLocks, keepFontSizes: statedFontSizes(textToRun).length > 0 });
-            if (result.applied === 0) {
-                // R30: never "done" over an unchanged canvas.
-                fail(`Nothing was changed. ${result.skipped.length ? `The AI proposed ${result.skipped.slice(0, 3).join(', ')}, which could not be applied.` : 'The AI did not propose a usable change.'}`);
-                return;
-            }
-            if (selectedFrameAsset && !result.layers.some(layer => layer.type === 'image' && layer.src === selectedFrameAsset.url)) {
-                const frameLayer = {
-                    id: `source-frame-layer-${Date.now()}`,
-                    name: selectedFrameAsset.name,
-                    type: 'image',
-                    origin: 'design-studio-source-frame',
-                    src: selectedFrameAsset.url,
-                    x: 0,
-                    y: 0,
-                    w: Number(format?.w) || 1280,
-                    h: Number(format?.h) || 720,
-                    imageFit: 'cover',
-                    opacity: 100,
-                    visible: true,
-                    locked: false,
-                };
-                const backgroundIndex = result.layers.findIndex(layer => layer.type === 'bg' || layer.id === 'background');
-                const insertAt = backgroundIndex >= 0 ? backgroundIndex + 1 : 0;
-                result.layers.splice(insertAt, 0, frameLayer);
-                result.applied += 1;
-            }
-            setStatusMessage({ type: 'info', text: 'Checking the result' });
-            let facts = await checkFacts(result.layers);
-            result = { ...result, layers: facts.layers };
-            let qualityNote = '';
-            let reviewScore = null;
-            let reviewed = false;
-            // Review the actual canvas after every successful AI design change,
-            // including edits to an existing composition. A visual defect can
-            // be introduced by a small edit just as easily as by a new build.
-            if (result.applied > 0 && typeof capturePreview === 'function') {
-                setStatusMessage({ type: 'info', text: 'Reviewing the rendered design...' });
-                if (typeof setLayers === 'function') setLayers(result.layers);
+            // R196 step 2: the loop. One design request is one AI operation
+            // (every call carries the same design run id) and never more than
+            // 10 model calls, 3 repair rounds or 90 seconds.
+            const keepSizes = statedFontSizes(textToRun).length > 0;
+            const copilotBase = (current) => ({
+                layers: Array.isArray(current) ? current : [],
+                selectedLayerId: selectedLayerIds[0] || null,
+                format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
+                brandKit: briefKit,
+                catalog: buildComponentCatalog(components),
+                media: modelMedia.map(m => ({ id: m.id, name: m.name })),
+                sourceFrameContext,
+                sourceNarrativeContext,
+            });
+            let data = null;
+            const act = async () => {
+                setStatusMessage({ type: 'info', text: 'Building the design' });
+                let lastError = '';
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    let res, body;
+                    try {
+                        res = await call('/api/ai/design-copilot', { ...copilotBase(layers), prompt: textToRun, mode: build ? 'build' : 'edit', sourceFrameImage }, 24_000);
+                        body = await res.json().catch(() => null);
+                    } catch (error) {
+                        if (stopper.signal.aborted) throw new LoopStopped();
+                        lastError = error?.message || '';
+                        continue;
+                    }
+                    if (res.status === 402) throw new ActError(body?.message || 'You have used your AI operations for this month.');
+                    if (res.status === 400 || res.status === 429) throw new ActError(body?.error || body?.message || 'The AI could not design that. Try describing it differently.');
+                    if (!res.ok || !body?.success) { lastError = body?.error || ''; continue; }
+                    data = body;
+                    const applied = applyDesignOperations(layers, body.operations, { components, media, format, mode: build ? 'build' : 'edit', allowDelete, lockedKeys: editLocks, keepFontSizes: keepSizes });
+                    if (applied.applied === 0) {
+                        // R30: never "done" over an unchanged canvas.
+                        throw new ActError(`Nothing was changed. ${applied.skipped.length ? `The AI proposed ${applied.skipped.slice(0, 3).join(', ')}, which could not be applied.` : 'The AI did not propose a usable change.'}`);
+                    }
+                    if (selectedFrameAsset && !applied.layers.some(layer => layer.type === 'image' && layer.src === selectedFrameAsset.url)) {
+                        const backgroundIndex = applied.layers.findIndex(layer => layer.type === 'bg' || layer.id === 'background');
+                        applied.layers.splice(backgroundIndex >= 0 ? backgroundIndex + 1 : 0, 0, {
+                            id: `source-frame-layer-${Date.now()}`, name: selectedFrameAsset.name, type: 'image', origin: 'design-studio-source-frame',
+                            src: selectedFrameAsset.url, x: 0, y: 0, w: Number(format?.w) || 1280, h: Number(format?.h) || 720,
+                            imageFit: 'cover', opacity: 100, visible: true, locked: false,
+                        });
+                        applied.applied += 1;
+                    }
+                    return { ...applied, extraCalls: attempt };
+                }
+                console.warn('[DesignStudioAiDirector] design call failed twice:', lastError);
+                throw new ActError('I could not reach the AI after 2 tries. Nothing was changed. Try again?');
+            };
+            const showOnCanvas = (next) => { if (typeof setLayers === 'function') setLayers(next); };
+            const review = async (candidate) => {
+                if (typeof capturePreview !== 'function') return null;
+                showOnCanvas(candidate);
                 if (typeof setSelectedLayerIds === 'function') setSelectedLayerIds([]);
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 const preview = await capturePreview({ maxWidth: 1024, mime: 'image/jpeg', quality: 0.82 });
-                if (preview) {
-                    try {
-                        const reviewResponse = await requestWithDeadline('/api/ai/design-review', {
-                            method: 'POST',
-                            body: JSON.stringify({ preview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, brandKit: briefKit, layers: result.layers }),
-                        }, 30_000);
-                        const review = await reviewResponse.json().catch(() => null);
-                        if (reviewResponse.ok && review?.success) {
-                            reviewed = true;
-                            reviewScore = review.score;
-                            if (review.findings?.length && review.score < 82) {
-                                setStatusMessage({ type: 'info', text: 'Fixing what the check found' });
-                                const repairResponse = await requestWithDeadline('/api/ai/design-copilot', {
-                                    method: 'POST',
-                                    body: JSON.stringify({
-                                        // R196: the full request, and the findings in their own
-                                        // field (they used to share the request's 1,800 characters).
-                                        prompt: textToRun,
-                                        repair: { findings: review.findings, summary: review.summary || '', failedItems: describeGaps(facts.checked, 10) },
-                                        mode: 'edit',
-                                        layers: result.layers,
-                                        format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
-                                        brandKit: briefKit,
-                                        catalog: buildComponentCatalog(components),
-                                        media: modelMedia.map(m => ({ id: m.id, name: m.name })),
-                                        sourceFrameContext,
-                                        sourceNarrativeContext,
-                                    }),
-                                }, 18_000);
-                                const repairData = await repairResponse.json().catch(() => null);
-                                if (repairResponse.ok && repairData?.success) {
-                                    const refined = applyDesignOperations(result.layers, repairData.operations, { components, media, format, mode: 'edit', allowDelete, lockedKeys: repairLocks });
-                                    if (refined.applied > 0) {
-                                        facts = await checkFacts(refined.layers);
-                                        result = { ...refined, layers: facts.layers, applied: result.applied + refined.applied, skipped: [...result.skipped, ...refined.skipped] };
-                                        if (typeof setLayers === 'function') setLayers(result.layers);
-                                        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                                        const refinedPreview = await capturePreview({ maxWidth: 1024, mime: 'image/jpeg', quality: 0.82 });
-                                        if (refinedPreview) {
-                                            try {
-                                                const finalResponse = await requestWithDeadline('/api/ai/design-review', {
-                                                    method: 'POST',
-                                                    body: JSON.stringify({ preview: refinedPreview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, brandKit: briefKit, layers: result.layers }),
-                                                }, 30_000);
-                                                const finalResult = await finalResponse.json().catch(() => null);
-                                                if (finalResponse.ok && finalResult?.success) reviewScore = finalResult.score;
-                                            } catch (finalReviewError) {
-                                                // Keep the first successful critique and avoid claiming that
-                                                // the entire visual-review pass failed after refinement.
-                                                console.warn('[DesignStudioAiDirector] final visual review unavailable:', finalReviewError.message);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            qualityNote = ' I could not review the look this time.';
-                        }
-                    } catch (reviewError) {
-                        console.warn('[DesignStudioAiDirector] visual review unavailable:', reviewError.message);
-                        qualityNote = ' I could not review the look this time.';
-                    }
-                } else {
-                    qualityNote = ' I could not review the look this time.';
+                if (!preview) return null;
+                const res = await call('/api/ai/design-review', { preview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, brandKit: briefKit, layers: candidate }, 30_000);
+                const body = await res.json().catch(() => null);
+                return res.ok && body?.success ? { ok: true, score: body.score, findings: Array.isArray(body.findings) ? body.findings : [] } : { ok: false };
+            };
+            // Layers that were already on the slide keep their place during a
+            // repair when the request was not about placement.
+            const placementLocks = keepPlacement ? Object.fromEntries(beforeLayers.map(l => [l.id, ['x', 'y']])) : {};
+            const repairGlobalLocks = repairLocks.filter(k => k !== 'x' && k !== 'y');
+            const repair = async (current, task) => {
+                const locks = { ...placementLocks };
+                for (const [id, lock] of Object.entries(task.locks)) locks[id] = lock === true || locks[id] === true ? true : [...new Set([...(locks[id] || []), ...lock])];
+                const failedItems = [...describeGaps({ mustFailed: task.failures }, 10), ...task.standard.slice(0, 6).map(x => x.detail)];
+                const res = await call('/api/ai/design-copilot', {
+                    ...copilotBase(current), prompt: textToRun, mode: 'edit',
+                    repair: {
+                        findings: task.findings, failedItems,
+                        locked: Object.entries(locks).filter(([, v]) => v === true).map(([id]) => id),
+                        rebuild: task.rebuild.map(i => `${describeGaps({ mustFailed: [i] }, 1)[0]} (already tried ${task.round - 1} time${task.round - 1 === 1 ? '' : 's'}: take a different approach for this part only)`),
+                    },
+                }, 18_000);
+                const body = await res.json().catch(() => null);
+                if (!res.ok || !body?.success) return null;
+                return applyDesignOperations(current, body.operations, { components, media, format, mode: 'edit', allowDelete, lockedKeys: repairGlobalLocks, lockedByLayer: locks, keepFontSizes: keepSizes });
+            };
+            let loop;
+            try {
+                loop = await runDesignLoop({
+                    act,
+                    check: checkFacts,
+                    review,
+                    repair,
+                    show: showOnCanvas,
+                    progress: (text) => setStatusMessage({ type: 'info', text }),
+                    signal: stopper.signal,
+                    limits: { calls: Math.max(4, LOOP_LIMITS.calls - frameCalls) },
+                });
+            } catch (loopError) {
+                if (loopError instanceof LoopStopped) {
+                    showOnCanvas(beforeLayers);
+                    const text = 'Stopped. Nothing was changed.';
+                    setHistory(prev => [...prev, { role: 'assistant', text, success: false }]);
+                    setStatusMessage({ type: 'info', text });
+                    void checkpoint({ status: 'stopped', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null, stopReason: text,
+                        result: { success: false, verified: false, domain: 'design_studio', message: text } });
+                    return;
                 }
+                if (loopError instanceof ActError) { fail(loopError.message); return; }
+                throw loopError;
             }
+            const result = { ...loop.first, layers: loop.layers };
+            const { checked, reviewed } = loop;
+            const reviewScore = loop.review?.score ?? null;
             if (typeof setLayers === 'function') setLayers(result.layers);
-            if (typeof setSelectedLayerIds === 'function' && result.selectIds.length) setSelectedLayerIds(result.selectIds.slice(0, 40));
+            if (typeof setSelectedLayerIds === 'function' && result.selectIds?.length) setSelectedLayerIds(result.selectIds.filter(id => result.layers.some(l => l.id === id)).slice(0, 40));
             // R196: the reply is the checklist's result. ROKA never says "Done"
             // while a must item fails: it names what is missing.
-            const checked = facts.checked;
             const gaps = describeGaps(checked, 3);
             const failedCount = checked.mustFailed.length;
-            const headline = failedCount
-                ? `Done except ${failedCount === 1 ? 'one' : failedCount}: ${gaps.join('; ')}.`
-                : askedCount ? `Done. All ${askedCount} thing${askedCount === 1 ? '' : 's'} you asked for ${askedCount === 1 ? 'is' : 'are'} in place.`
-                    : (data.message || 'Updated the design.');
-            const looks = checked.standard.slice(0, 2).map(s => s.detail);
-            const note = `${result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : ''}${result.warnings?.length ? ` Kept your size: ${result.warnings.slice(0, 2).join('; ')}.` : ''}${looks.length ? ` Worth a look: ${looks.join('; ')}.` : ''}`;
+            const askedPassed = checked.items.filter(i => !i.auto && i.pass).length;
+            const headline = loop.stopped
+                ? `Stopped. I kept the best version so far${askedCount ? `: ${askedPassed} of ${askedCount} done` : ''}.`
+                : failedCount
+                    ? `Done except ${failedCount === 1 ? 'one' : failedCount}: ${gaps.join('; ')}.`
+                    : askedCount ? `Done. All ${askedCount} thing${askedCount === 1 ? '' : 's'} you asked for ${askedCount === 1 ? 'is' : 'are'} in place.`
+                        : (data?.message || 'Updated the design.');
+            const looks = repairableStandard(checked).slice(0, 2).map(x => x.detail);
+            const stillHigh = (loop.review?.findings || []).filter(f => f.severity === 'high').slice(0, 1).map(f => f.issue);
+            const qualityNote = loop.reviewUnavailable && !reviewed ? ' I could not review the look this time.' : '';
+            const note = `${result.skipped?.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : ''}${result.warnings?.length ? ` Kept your size: ${result.warnings.slice(0, 2).join('; ')}.` : ''}${[...looks, ...stillHigh].length ? ` Worth a look: ${[...looks, ...stillHigh].join('; ')}.` : ''}`;
             const replyMessage = `${headline}${note}${qualityNote}${frameNote} One undo reverts it.`;
             if (platformRunId && result.applied <= 0) {
                 fail('The design step did not produce any visible changes, so I paused the larger task instead of claiming it was complete.');
@@ -594,11 +604,12 @@ export default function DesignStudioAiDirector({
                 }
                 timelineAssetId = timelineSave.assetId;
             }
-            const completion = await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+            const completion = await checkpoint({ status: loop.stopped ? 'stopped' : 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
+                ...(loop.stopped ? { stopReason: 'Stopped by the user; the best version so far was kept.' } : {}),
                 timelineAssetId,
-                executionPlan: designExecutionPlan(data.operations, replyMessage),
+                executionPlan: designExecutionPlan(data?.operations, replyMessage),
                 criteria: checklistRecord(checklist),
-                verification: verificationRecord(checked, { reviewed, reviewScore }),
+                verification: verificationRecord(checked, { reviewed, reviewScore, rounds: loop.rounds, calls: loop.calls, stopped: loop.stopped, endedBecause: loop.reason }),
                 result: { success: true, verified: failedCount === 0, domain: 'design_studio', message: replyMessage, applied: result.applied, skipped: result.skipped } });
             if (platformRunId && !completion?.ok) {
                 fail(completion?.error || 'The design is ready, but ROKA could not save the handoff to the next step. The task is paused so it can be resumed safely.');
@@ -620,6 +631,7 @@ export default function DesignStudioAiDirector({
             console.error('[DesignStudioAiDirector] AI error:', err.message);
             fail('The AI could not be reached. Check your connection and try again.');
         } finally {
+            if (stopRef.current === stopper) stopRef.current = null;
             setIsExecuting(false);
             setTimeout(() => setStatusMessage(null), 6000);
         }
@@ -930,9 +942,15 @@ export default function DesignStudioAiDirector({
                     placeholder="Describe a design or ask for a change…"
                     aria-label="Message ROKA"
                 />
-                <button type="submit" disabled={isExecuting || !promptText.trim()} aria-label={isExecuting ? 'ROKA is working' : 'Send message'}>
-                    {isExecuting ? <Loader2 size={18} /> : <ArrowUp size={19} />}
-                </button>
+                {isExecuting ? (
+                    <button type="button" className="ds-roka-chat__stop" onClick={() => stopRef.current?.abort()} aria-label="Stop and keep the best version so far" title="Stop and keep the best version so far">
+                        <Square size={14} fill="currentColor" />
+                    </button>
+                ) : (
+                    <button type="submit" disabled={!promptText.trim()} aria-label="Send message">
+                        <ArrowUp size={19} />
+                    </button>
+                )}
             </form>
         </section>
     );
