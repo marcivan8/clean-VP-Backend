@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { splitCategory, buildLibrary, previewSurface } from '../client/src/design-studio/componentLibrary.js';
 import { LINE_ILLUSTRATION_COMPONENTS } from '../client/src/design-studio/lineIllustrationLibrary.js';
 import { SOCIAL_BUTTON_COMPONENTS } from '../client/src/design-studio/socialButtonLibrary.js';
+import { EXTRA_ICON_COMPONENTS } from '../client/src/design-studio/extraIconLibrary.js';
+import { existsSync } from 'node:fs';
 
 let passed = 0;
 const check = (name, fn) => { fn(); passed += 1; console.log(`  ok  ${name}`); };
@@ -69,6 +71,29 @@ check('every layer is editable native geometry with a unique id per component', 
     }
     const ids = [...LINE_ILLUSTRATION_COMPONENTS, ...SOCIAL_BUTTON_COMPONENTS].map(c => c.id);
     assert.equal(new Set(ids).size, ids.length);
+});
+
+check('R193 icon sets sit in the Icons folder, MIT licences shipped', () => {
+    const groups = new Set(EXTRA_ICON_COMPONENTS.map(c => c.category));
+    assert.deepEqual([...groups].sort(), ['Icons · Bootstrap fill', 'Icons · Eva fill', 'Icons · Iconoir', 'Icons · Tabler filled']);
+    assert.ok(EXTRA_ICON_COMPONENTS.length >= 600);
+    for (const f of ['TABLER', 'BOOTSTRAP-ICONS', 'EVA-ICONS', 'ICONOIR']) {
+        assert.ok(existsSync(new URL(`../client/src/design-studio/licenses/${f}-MIT-LICENSE.txt`, import.meta.url)), f);
+    }
+});
+
+check('R193 icons are plain recolourable vectors in a 24 box', () => {
+    const ids = new Set();
+    for (const c of EXTRA_ICON_COMPONENTS) {
+        assert.equal(c.w, 24); assert.equal(c.h, 24);
+        assert.ok(!ids.has(c.id), c.id); ids.add(c.id);
+        for (const l of c.layers) {
+            assert.equal(l.type, 'vector');
+            assert.match(l.pathD, /^M/);
+            assert.ok(l.fill === '#111827' || l.stroke === '#111827', c.id);
+        }
+    }
+    assert.equal(previewSurface(EXTRA_ICON_COMPONENTS[0]), 'light');
 });
 
 console.log(`\n${passed} checks passed`);

@@ -11,6 +11,7 @@
 import { LUCIDE_ICON_COMPONENTS } from './lucideIconLibrary.js';
 import { LINE_ILLUSTRATION_COMPONENTS } from './lineIllustrationLibrary.js';
 import { SOCIAL_BUTTON_COMPONENTS } from './socialButtonLibrary.js';
+import { EXTRA_ICON_COMPONENTS } from './extraIconLibrary.js';
 
 // ── Theme Variables & Design Tokens ──────────────────────────────────────────
 
@@ -571,6 +572,9 @@ STARTER_COMPONENTS.push(
 
 // Lucide icons are kept in the same searchable, editable native-layer catalog.
 STARTER_COMPONENTS.push(...LUCIDE_ICON_COMPONENTS);
+// Curated MIT icon sets (Tabler filled, Bootstrap fill, Eva fill, Iconoir), next to
+// Lucide in the Icons folder. Licences in ./licenses.
+STARTER_COMPONENTS.push(...EXTRA_ICON_COMPONENTS);
 
 // Neutral, recolourable libraries: line illustrations (in the Illustrations
 // folder) and plain social buttons (in the Buttons folder). "Folder · Group"

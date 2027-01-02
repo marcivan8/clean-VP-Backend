@@ -39,8 +39,10 @@ export function previewSurface(component) {
     }
     const inks = [];
     for (const layer of layers) {
-        if (layer.type === 'text' && isPaint(layer.fill)) inks.push(layer.fill);
-        else if (isPaint(layer.stroke) && (Number(layer.strokeWidth) || (layer.type === 'vector' ? 2 : 0)) > 0) inks.push(layer.stroke);
+        if (layer.type === 'text' && isPaint(layer.fill)) { inks.push(layer.fill); continue; }
+        if (isPaint(layer.stroke) && (Number(layer.strokeWidth) || (layer.type === 'vector' ? 2 : 0)) > 0) inks.push(layer.stroke);
+        // Filled icons (Tabler, Bootstrap, Eva) draw with fills only.
+        else if (layer.type === 'vector' && isPaint(layer.fill)) inks.push(layer.fill);
     }
     const lums = inks.map(luminance).filter(v => v !== null);
     if (!lums.length) return 'dark';

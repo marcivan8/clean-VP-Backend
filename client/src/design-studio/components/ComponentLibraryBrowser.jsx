@@ -5,7 +5,7 @@
  * category written "Folder · Group" (for example "Illustrations · Travel &
  * lifestyle" or "Buttons · Outline") is shown as a group inside its folder.
  * Items are small preview tiles: click a tile to insert its editable layers.
- * Square items sit three to a row, wide items (buttons) two to a row, very
+ * Icons sit four to a row, square items three, wide items (buttons) two, very
  * wide items (banners, headers) take a full row.
  *
  * Strictly zero emojis.
@@ -16,7 +16,12 @@ import { Search, ChevronRight, Plus, Trash2, X } from 'lucide-react';
 import { wrapTextLayer } from '../textWrap.js';
 import { previewSurface, buildLibrary } from '../componentLibrary.js';
 
-const GROUP_PREVIEW_LIMIT = 6;
+// Two rows per group before "See all": 8 icons, 6 squares or wide items.
+const previewLimit = (items) => {
+    const c = items[0]?.component;
+    const small = c && Math.max(c.w || 0, c.h || 0) <= 32;
+    return small ? 8 : 6;
+};
 
 function TilePreview({ component, surface }) {
     const width = Math.max(1, component.w || 1);
@@ -67,11 +72,13 @@ function Tile({ entry, onInsert, onDelete }) {
     const aspect = (component.w || 1) / Math.max(1, component.h || 1);
     const wide = aspect >= 1.6;
     const veryWide = aspect >= 4.5;
+    // Small icons (Lucide, Tabler...) sit four to a row.
+    const icon = !wide && Math.max(component.w || 0, component.h || 0) <= 32;
     const layerCount = (component.layers || []).length;
     const label = `${component.name} · ${component.w} × ${component.h} px · ${layerCount} editable layer${layerCount === 1 ? '' : 's'}`;
     return (
         <div
-            style={{ position: 'relative', gridColumn: veryWide ? 'span 6' : wide ? 'span 3' : 'span 2' }}
+            style={{ position: 'relative', gridColumn: veryWide ? 'span 12' : wide ? 'span 6' : icon ? 'span 3' : 'span 4' }}
             onMouseEnter={() => setHover(true)}
             onMouseLeave={() => setHover(false)}
         >
@@ -84,7 +91,7 @@ function Tile({ entry, onInsert, onDelete }) {
                     width: '100%',
                     height: wide ? 40 : undefined,
                     aspectRatio: wide ? undefined : '1 / 1',
-                    padding: wide ? '6px 8px' : 8,
+                    padding: wide ? '6px 8px' : icon ? 11 : 8,
                     display: 'block',
                     borderRadius: 8,
                     border: `1px solid ${hover ? '#94A3B8' : custom ? '#CBD5E1' : '#E8ECF1'}`,
@@ -117,21 +124,22 @@ function Tile({ entry, onInsert, onDelete }) {
 }
 
 function Group({ folder, group, items, showHeader, query, expanded, onToggle, onInsert, onDelete }) {
-    const limited = !query && !expanded && items.length > GROUP_PREVIEW_LIMIT;
-    const visible = limited ? items.slice(0, GROUP_PREVIEW_LIMIT) : items;
+    const limit = previewLimit(items);
+    const limited = !query && !expanded && items.length > limit;
+    const visible = limited ? items.slice(0, limit) : items;
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {showHeader && (
                 <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
                     <span style={{ fontSize: '10.5px', fontWeight: 600, color: '#334155' }}>{group || 'Essentials'}</span>
-                    {items.length > GROUP_PREVIEW_LIMIT && !query && (
+                    {items.length > limit && !query && (
                         <button type="button" onClick={onToggle} aria-expanded={expanded} aria-label={`${expanded ? 'Show fewer' : 'See all'} ${group || folder}`} style={{ border: 0, background: 'none', padding: 0, fontSize: '10px', color: '#64748B', cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 2 }}>
                             {expanded ? 'Show fewer' : `See all ${items.length}`}
                         </button>
                     )}
                 </div>
             )}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 6 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: 6 }}>
                 {visible.map(entry => (
                     <Tile key={`${entry.custom ? 'custom' : 'starter'}-${entry.component.id}`} entry={entry} onInsert={onInsert} onDelete={onDelete} />
                 ))}
@@ -229,7 +237,7 @@ export default function ComponentLibraryBrowser({ starterComponents = [], custom
             </div>
 
             <span style={{ fontSize: '9.5px', color: '#94A3B8', lineHeight: 1.4 }}>
-                Lucide icon vectors are free to use under the ISC license. <a href="https://lucide.dev/icons" target="_blank" rel="noreferrer" style={{ color: '#475569' }}>Browse Lucide</a>
+                Icons from Lucide (ISC), Tabler, Bootstrap Icons, Eva Icons and Iconoir (MIT) are free to use.
             </span>
         </div>
     );
