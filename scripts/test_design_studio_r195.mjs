@@ -60,7 +60,8 @@ ok(requestedEffects('remove the glow').length === 0 && requestedEffects('add a d
 ok(!asksToMove('make the headline red and bold') && asksToMove('move the arrow to the left') && asksToMove('put the title at x 72'), 'placement requests are told apart from style edits');
 ok(/keepPlacement \? \['x', 'y'\]/.test(dir) && /keepPlacement \|\| statesPositions \? \['x', 'y'\]/.test(dir), 'edits and the critic repair keep layers in place unless asked to move them');
 ok(/'textGradient', 'textGlow', 'textShadow'\] : \[\]\)/.test(dir), 'the repair pass cannot repaint effects when colours were stated');
-ok(/missingStatedValues\(textToRun, result\.layers\)/.test(dir) && /Not applied yet: /.test(dir), 'the reply says what was not applied');
+// R196 replaced the slide-wide colour search with a per-layer checklist (test_design_loop.mjs).
+ok(/describeGaps\(checked/.test(dir) && /Done except/.test(dir), 'the reply says what was not applied');
 ok(/'textGradient', 'textShadow', 'textGlow'/.test(controller) && /textGlow \{"color":"#hex","blur":12\}/.test(controller), 'the AI is told the effect fields and sees them on existing layers');
 ok(/never move, resize or restyle a layer the request does not mention/.test(controller), 'the AI is told an edit touches only what it is about');
 

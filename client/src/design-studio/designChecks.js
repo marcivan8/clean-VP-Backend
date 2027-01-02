@@ -1,0 +1,271 @@
+/**
+ * designChecks.js — R196 step 1: does the design match the checklist, and
+ * does it pass the standard checks every design must pass? No network.
+ *
+ *   checkDesign(layers, checklist, { format, before })  → results
+ *   setExact(layers, checklist, results, { format })     → layers with every
+ *        stated value that failed written straight onto its layer
+ *
+ * Tolerance: 2 px for positions and sizes; words and colours exact.
+ * Text is measured with textWrap.js, so call loadFontsForLayers() first or
+ * the widths are the fallback font's.
+ */
+import { showsWords, expandHex } from './designChecklist.js';
+import { wrapTextLayer, measurerFor } from './textWrap.js';
+import { isPlaceholderText } from './designOperations.js';
+import { contrastRatio } from '../motion/ColorTheory.js';
+import { gradientForFill } from './textStyle.js';
+
+export const PX_TOLERANCE = 2;
+const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+const near = (a, b) => Math.abs(num(a) - num(b)) <= PX_TOLERANCE;
+const sameColour = (a, b) => !!expandHex(a) && expandHex(a) === expandHex(b);
+const isBg = (l) => l?.type === 'bg' || l?.id === 'background';
+const visible = (l) => l && l.visible !== false && num(l.opacity, 100) > 0;
+const label = (l) => String(l?.name || l?.text || l?.type || 'layer').replace(/\s+/g, ' ').slice(0, 40);
+
+const EFFECT_KEY = { glow: 'textGlow', shadow: 'textShadow', gradient: 'textGradient' };
+const EFFECT_NAME = { glow: 'glow', shadow: 'shadow', gradient: 'gradient' };
+
+/** The text layers showing these words, best match (most stated values right) first. */
+function textTargets(layers, item) {
+    const found = layers.filter(l => showsWords(l, item.target?.text));
+    const score = (l) => Object.entries(item.expect || {}).filter(([k, v]) => (k === 'fill' ? sameColour(l.fill, v) : ['x', 'y', 'fontSize'].includes(k) ? near(l[k], v) : l[k] === v)).length;
+    return found.sort((a, b) => score(b) - score(a));
+}
+
+const KEEP_KEYS = ['type', 'text', 'fill', 'stroke', 'strokeWidth', 'fontSize', 'fontFamily', 'fontWeight', 'textAlign', 'opacity', 'rotation', 'visible', 'src', 'imageFit', 'cornerRadius', 'textTransform'];
+const KEEP_JSON = ['textGradient', 'textShadow', 'textGlow'];
+const KEEP_GEOMETRY = ['x', 'y', 'w', 'h'];
+
+function changedFields(now, was) {
+    const out = [];
+    for (const k of KEEP_GEOMETRY) if (!near(now[k], was[k])) out.push(k);
+    for (const k of KEEP_KEYS) if ((now[k] ?? null) !== (was[k] ?? null)) out.push(k);
+    for (const k of KEEP_JSON) if (JSON.stringify(now[k] ?? null) !== JSON.stringify(was[k] ?? null)) out.push(k);
+    return out;
+}
+
+function describeExpect(k, v) {
+    if (k === 'fontSize') return `size ${v}`;
+    if (k === 'fontFamily') return v;
+    if (k === 'fill') return `colour ${v}`;
+    return `${k} ${v}`;
+}
+function describeActual(k, layer) {
+    if (k === 'fill') return expandHex(layer.fill) || String(layer.fill || 'none');
+    return String(layer[k] ?? 'unset');
+}
+
+function checkItem(item, layers, { format, before }) {
+    const kind = item.kind;
+    if (kind === 'text') {
+        const [layer] = textTargets(layers, item);
+        if (!layer) return { pass: false, reason: `the words "${item.target.text}" are not on the slide` };
+        const wrong = [];
+        for (const [k, v] of Object.entries(item.expect || {})) {
+            const ok = k === 'fill' ? sameColour(layer.fill, v) : ['x', 'y', 'fontSize'].includes(k) ? near(layer[k], v) : layer[k] === v;
+            if (!ok) wrong.push({ key: k, want: v, got: describeActual(k, layer) });
+        }
+        if (wrong.length) return { pass: false, layerId: layer.id, wrong,
+            reason: wrong.map(w => `${describeExpect(w.key, w.want)} (it is ${w.got})`).join(', ') };
+        return { pass: true, layerId: layer.id };
+    }
+    if (kind === 'effect') {
+        const [layer] = textTargets(layers, item);
+        if (!layer) return { pass: false, reason: `the words "${item.target.text}" are not on the slide` };
+        const value = layer[EFFECT_KEY[item.expect.effect]];
+        if (!value) return { pass: false, layerId: layer.id, reason: `no ${EFFECT_NAME[item.expect.effect]} on "${item.target.text}"` };
+        if (item.expect.color && !sameColour(value.color, item.expect.color)) {
+            return { pass: false, layerId: layer.id, reason: `the ${EFFECT_NAME[item.expect.effect]} is ${expandHex(value.color) || 'another colour'}, not ${item.expect.color}` };
+        }
+        return { pass: true, layerId: layer.id };
+    }
+    if (kind === 'shape') {
+        const found = layers.filter(l => visible(l) && l.type === item.expect.type && sameColour(l.fill, item.expect.fill));
+        if (found.length < item.expect.count) return { pass: false, reason: `${found.length} of ${item.expect.count} ${item.expect.fill} ${item.expect.type === 'ellipse' ? 'circle' : item.expect.type}${item.expect.count === 1 ? '' : 's'}` };
+        return { pass: true, layerId: found[0]?.id };
+    }
+    if (kind === 'media') {
+        const layer = layers.find(l => l.type === 'image' && (l.mediaId === item.target.mediaId || (item.target.url && l.src === item.target.url)));
+        if (!layer) return { pass: false, reason: `the picture "${item.quote}" is not on the slide` };
+        if (!visible(layer)) return { pass: false, layerId: layer.id, reason: `the picture "${item.quote}" is hidden` };
+        return { pass: true, layerId: layer.id };
+    }
+    if (kind === 'format') {
+        const ok = num(format?.w) === item.expect.w && num(format?.h) === item.expect.h;
+        return ok ? { pass: true } : { pass: false, reason: `the slide is ${num(format?.w)}x${num(format?.h)}, not ${item.expect.w}x${item.expect.h}` };
+    }
+    if (kind === 'keep') {
+        const layerId = item.target?.layerIds?.[0];
+        const was = (before || []).find(l => l.id === layerId);
+        const now = layers.find(l => l.id === layerId);
+        if (!was) return { pass: true };
+        if (!now) return { pass: false, layerId, reason: `"${item.label || label(was)}" was deleted` };
+        if (item.expect?.unchanged) {
+            const changed = changedFields(now, was);
+            if (changed.length) return { pass: false, layerId, changed, reason: `"${item.label || label(was)}" changed (${changed.join(', ')})` };
+        }
+        return { pass: true, layerId };
+    }
+    return { pass: true, skipped: true };
+}
+
+// ── Standard checks ────────────────────────────────────────────────────────
+
+/** Where a text layer's drawn lines actually sit. */
+export function measuredTextBox(layer) {
+    const lines = wrapTextLayer(layer);
+    const measure = measurerFor(layer);
+    const size = Math.max(1, num(layer.fontSize, 32));
+    const lh = num(layer.lineHeight, 1.15);
+    const height = size + Math.max(0, lines.length - 1) * size * lh;
+    const widths = lines.map(line => measure(line));
+    const width = Math.min(num(layer.w) || Infinity, Math.max(0, ...widths));
+    const x0 = num(layer.x), y0 = num(layer.y), w = num(layer.w), h = num(layer.h, height);
+    const align = layer.textAlign || 'left';
+    const x = align === 'center' ? x0 + (w - width) / 2 : align === 'right' ? x0 + w - width : x0;
+    const va = layer.verticalAlign || 'top';
+    const y = va === 'middle' ? y0 + (h - height) / 2 : va === 'bottom' ? y0 + h - height : y0;
+    return { x, y, w: width, h: height, lines: lines.length, neededHeight: height, widest: Math.max(0, ...widths) };
+}
+
+const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+const plainHex = (v) => (typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v.trim()) ? expandHex(v) : null);
+
+/** The solid colour behind a point, or null when it is an image or a gradient. */
+function colourBehind(layers, index, px, py) {
+    for (let i = index - 1; i >= 0; i--) {
+        const l = layers[i];
+        if (!visible(l) || l.type === 'text') continue;
+        const inside = isBg(l) || (px >= num(l.x) && px <= num(l.x) + num(l.w) && py >= num(l.y) && py <= num(l.y) + num(l.h));
+        if (!inside) continue;
+        if (l.type === 'image') return null;
+        if (num(l.opacity, 100) < 95) return null;
+        return plainHex(l.fill);
+    }
+    return '#ffffff';
+}
+
+export function standardChecks(layers, { format, statedWords = [] } = {}) {
+    const W = num(format?.w, 1280), H = num(format?.h, 720);
+    const out = [];
+    const texts = [];
+    layers.forEach((layer, index) => {
+        if (!visible(layer) || layer.type !== 'text' || !String(layer.text || '').trim()) return;
+        const box = measuredTextBox(layer);
+        texts.push({ layer, box });
+        const x = num(layer.x), y = num(layer.y), w = num(layer.w), h = num(layer.h, box.neededHeight);
+        if (x < -1 || y < -1 || x + w > W + 1 || y + h > H + 1) out.push({ check: 'inside', layerId: layer.id, detail: `"${label(layer)}" crosses the edge of the slide` });
+        if (box.neededHeight > h + PX_TOLERANCE || box.widest > w + PX_TOLERANCE) {
+            out.push({ check: 'fits', layerId: layer.id, detail: `"${label(layer)}" does not fit its box` });
+        }
+        const scaled = num(layer.fontSize, 32) * 1080 / Math.max(1, W);
+        if (scaled < 24) out.push({ check: 'size', layerId: layer.id, detail: `"${label(layer)}" is too small to read (${num(layer.fontSize)} px)` });
+        const stated = statedWords.some(words => showsWords(layer, words));
+        if (!stated && isPlaceholderText(layer.text, {})) out.push({ check: 'words', layerId: layer.id, detail: `"${label(layer)}" is still placeholder text` });
+        const fill = plainHex(layer.fill);
+        const behind = colourBehind(layers, index, box.x + box.w / 2, box.y + box.h / 2);
+        if (fill && behind) {
+            const ratio = contrastRatio(fill, behind);
+            const need = scaled >= 48 ? 3 : 4.5;
+            if (Number.isFinite(ratio) && ratio < need) out.push({ check: 'contrast', layerId: layer.id, detail: `"${label(layer)}" is hard to read (contrast ${ratio.toFixed(1)}:1, needs ${need}:1)` });
+        }
+    });
+    for (let i = 0; i < texts.length; i++) {
+        for (let j = i + 1; j < texts.length; j++) {
+            const a = texts[i], b = texts[j];
+            const area = overlapArea(a.box, b.box);
+            if (area > 0.15 * Math.min(a.box.w * a.box.h, b.box.w * b.box.h)) {
+                out.push({ check: 'overlap', layerId: b.layer.id, otherId: a.layer.id, detail: `"${label(b.layer)}" overlaps "${label(a.layer)}"` });
+            }
+        }
+    }
+    return out;
+}
+
+/**
+ * @returns {{ items: object[], standard: object[], mustFailed: object[], passed: number, total: number }}
+ */
+export function checkDesign(layers, checklist, { format = null, before = [] } = {}) {
+    const list = Array.isArray(layers) ? layers : [];
+    const items = (checklist?.items || []).map(item => ({ ...item, ...checkItem(item, list, { format, before }) }));
+    const statedWords = (checklist?.items || []).filter(i => i.kind === 'text').map(i => i.target.text);
+    const standard = standardChecks(list, { format, statedWords });
+    const mustFailed = items.filter(i => i.must && !i.pass);
+    return { items, standard, mustFailed, passed: items.filter(i => i.pass).length, total: items.length };
+}
+
+/**
+ * Write every stated value that failed onto its layer: colour, size, font,
+ * position, effect; put back a kept layer that changed or was deleted. No
+ * model call, and nothing else moves. Words that are missing entirely need
+ * the model and are left as they are.
+ * @returns {{ layers: object[], fixed: string[] }}
+ */
+export function setExact(layers, checklist, results, { before = [] } = {}) {
+    let next = (Array.isArray(layers) ? layers : []).map(l => ({ ...l }));
+    const fixed = [];
+    for (const result of results?.items || []) {
+        if (result.pass) continue;
+        if (result.kind === 'text' && result.layerId && result.wrong?.length) {
+            const layer = next.find(l => l.id === result.layerId);
+            if (!layer) continue;
+            for (const w of result.wrong) layer[w.key] = w.want;
+            fixed.push(result.id);
+        } else if (result.kind === 'effect' && result.layerId) {
+            const layer = next.find(l => l.id === result.layerId);
+            if (!layer) continue;
+            const colour = result.expect.color || plainHex(layer.fill) || '#00e5ff';
+            if (result.expect.effect === 'glow') layer.textGlow = { ...(layer.textGlow || {}), color: colour, blur: num(layer.textGlow?.blur, 12) || 12 };
+            else if (result.expect.effect === 'shadow') layer.textShadow = { ...(layer.textShadow || {}), color: result.expect.color || '#000000', opacity: 60, blur: 8, x: 0, y: 4 };
+            else layer.textGradient = gradientForFill(layer.fill);
+            fixed.push(result.id);
+        } else if (result.kind === 'keep') {
+            const layerId = result.target?.layerIds?.[0];
+            const was = (before || []).find(l => l.id === layerId);
+            if (!was) continue;
+            const at = next.findIndex(l => l.id === layerId);
+            if (at >= 0) next[at] = { ...was };
+            else {
+                const oldIndex = before.findIndex(l => l.id === layerId);
+                next.splice(Math.min(oldIndex, next.length), 0, { ...was });
+            }
+            fixed.push(result.id);
+        }
+    }
+    return { layers: next, fixed };
+}
+
+/** Short reply text for what is still not done (never "Done" while a must item fails). */
+export function describeGaps(results, max = 3) {
+    const lines = (results?.mustFailed || []).slice(0, max).map(item => {
+        if (item.kind === 'keep' || item.kind === 'media' || item.kind === 'format') return item.reason;
+        if (item.kind === 'text' || item.kind === 'effect') {
+            return String(item.reason || '').startsWith('the words') || String(item.reason || '').startsWith('no ') || String(item.reason || '').startsWith('the ')
+                ? item.reason : `"${item.target.text}": ${item.reason}`;
+        }
+        return `${item.quote}: ${item.reason}`;
+    });
+    const more = (results?.mustFailed?.length || 0) - lines.length;
+    return more > 0 ? [...lines, `and ${more} more`] : lines;
+}
+
+/** The verification saved with the run: the real result of each check, no pictures. */
+export function verificationRecord(results, extra = {}) {
+    const items = (results?.items || []).slice(0, 120).map(i => ({ id: i.id, kind: i.kind, pass: !!i.pass, quote: String(i.quote || '').slice(0, 160), ...(i.pass ? {} : { reason: String(i.reason || '').slice(0, 200) }) }));
+    const standard = (results?.standard || []).slice(0, 40).map(s => ({ check: s.check, layerId: s.layerId, detail: String(s.detail || '').slice(0, 160) }));
+    return {
+        status: results?.mustFailed?.length ? 'failed' : 'passed',
+        completed: true,
+        domains: ['design_studio'],
+        plannedCount: results?.total || 0,
+        observedCount: results?.passed || 0,
+        unconfirmed: (results?.mustFailed || []).slice(0, 40).map(i => String(i.quote || i.reason || '').slice(0, 160)),
+        items,
+        standard,
+        ...extra,
+    };
+}
+
+export default { checkDesign, setExact, standardChecks, describeGaps, verificationRecord, measuredTextBox };

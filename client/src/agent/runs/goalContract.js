@@ -175,7 +175,7 @@ export function createGoal(kind, params = {}) {
     const contract = contractFor(kind);
     if (!contract) return { ok: false, error: `Unknown goal "${kind}".` };
     if (kind === GOAL_KINDS.PROJECT_OUTCOME) {
-        const request = typeof params.request === 'string' ? params.request.trim().slice(0, 1200) : '';
+        const request = typeof params.request === 'string' ? params.request.trim().slice(0, 6000) : '';
         if (!request) return { ok: false, error: 'A project request is required.' };
         return { ok: true, goal: { kind, label: contract.label, stopAt: contract.stopAt, request, params: {}, criteria: {} } };
     }

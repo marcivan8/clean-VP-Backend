@@ -18,7 +18,10 @@ import { authFetch } from '../../utils/authFetch.js';
 import { STARTER_COMPONENTS } from '../designSystem.js';
 import { applyDesignOperations, buildComponentCatalog, isBuildRequest, hasCanvasContent } from '../designOperations.js';
 import { withoutQuoted, asksToRemove } from '../quotedText.js';
-import { brandKitForBrief, statedFontSizes, namesColours, wantsAllSlides, asksForNewWords, isShortCommand, asksForVideoFrame, asksToMove, missingStatedValues } from '../briefConstraints.js';
+import { brandKitForBrief, statedFontSizes, namesColours, wantsAllSlides, asksForNewWords, isShortCommand, asksForVideoFrame, asksToMove } from '../briefConstraints.js';
+import { buildChecklist } from '../designChecklist.js';
+import { checkDesign, setExact, describeGaps, verificationRecord } from '../designChecks.js';
+import { loadFontsForLayers } from '../textWrap.js';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore.js';
 import { completePlatformWorkflowStep, blockPlatformWorkflowStep } from '../../agent/runs/platformWorkflowRuntime.js';
 import useTimelineStore from '../../store/useTimelineStore.js';
@@ -39,6 +42,16 @@ const QUICK_SUGGESTIONS = [
     { label: 'Animate design', prompt: 'Animate this design with a clean entrance and exit.' },
     { label: 'Check contrast', prompt: 'Review the design for contrast and improve any text that is hard to read.' },
 ];
+
+// R196: the longest request ROKA reads (the server refuses longer ones).
+const MAX_REQUEST_CHARS = 6000;
+
+/** The checklist as saved with the run: no pictures, bounded. */
+const checklistRecord = (checklist) => ({ scope: checklist.scope, items: checklist.items.slice(0, 120).map(({ id, kind, must, target, expect, quote, auto }) => ({
+    id, kind, must, quote: String(quote || '').slice(0, 200), ...(auto ? { auto: true } : {}),
+    target: target?.text ? { text: String(target.text).slice(0, 200) } : target?.layerIds ? { layerIds: target.layerIds.slice(0, 4) } : target?.mediaId ? { mediaId: target.mediaId } : {},
+    expect,
+})) });
 
 async function requestWithDeadline(url, options, timeoutMs) {
     const controller = new AbortController();
@@ -160,6 +173,11 @@ export default function DesignStudioAiDirector({
     const handleExecute = async (customPrompt = null, resumeRun = null, { fromEditor = false } = {}) => {
         const textToRun = (customPrompt || promptText).trim();
         if (!textToRun || isExecuting) return;
+        if (textToRun.length > MAX_REQUEST_CHARS) {
+            setHistory(prev => [...prev, { role: 'assistant', success: false,
+                text: `That request is ${textToRun.length.toLocaleString()} characters; I read up to ${MAX_REQUEST_CHARS.toLocaleString()}. Shorten it or split it into two requests.` }]);
+            return;
+        }
 
         if (typeof pushUndo === 'function') {
             pushUndo();
@@ -279,8 +297,9 @@ export default function DesignStudioAiDirector({
             if (localResult.success && !hasUnrecognized) {
                 await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
                     executionPlan: designExecutionPlan(localResult.results?.filter(r => r.success), localResult.message),
-                    verification: { status: 'passed', completed: true, domains: ['design_studio'], plannedCount: localResult.results?.filter(r => r.success).length || 0, observedCount: localResult.results?.filter(r => r.success).length || 0, unconfirmed: [] },
-                    result: { success: true, verified: true, domain: 'design_studio', message: localResult.message } });
+                    // R196: a local shortcut runs no checklist, so it is saved as not checked, never as "passed".
+                    verification: { status: 'not_checked', completed: true, domains: ['design_studio'], plannedCount: localResult.results?.filter(r => r.success).length || 0, observedCount: 0, unconfirmed: [] },
+                    result: { success: true, verified: false, domain: 'design_studio', message: localResult.message } });
                 setHistory(prev => [...prev, { role: 'assistant', text: localResult.message, success: true }]);
                 setStatusMessage({ type: 'success', text: localResult.message });
                 setTimeout(() => setStatusMessage(null), 5000);
@@ -394,7 +413,27 @@ export default function DesignStudioAiDirector({
                 }
             }
 
-            setStatusMessage({ type: 'info', text: build ? 'Building the composition around your source material...' : 'AI is designing...' });
+            // R196: the checklist is written before any layer changes, and it
+            // decides what ROKA may call done.
+            const beforeLayers = Array.isArray(layers) ? layers.map(l => ({ ...l })) : [];
+            const checklist = buildChecklist(textToRun, { layers: beforeLayers, selectedLayerIds, build, allowDelete, media: mediaAssets, format });
+            const askedCount = checklist.items.filter(i => !i.auto).length;
+            setStatusMessage({ type: 'info', text: askedCount ? `Reading your request: ${askedCount} thing${askedCount === 1 ? '' : 's'} to do` : 'Building the design' });
+            // Check the facts, write any stated value that is wrong straight onto
+            // its layer (no model call), and check again.
+            const checkFacts = async (candidate) => {
+                try { await loadFontsForLayers(candidate); } catch { /* measured with the fallback font */ }
+                let checked = checkDesign(candidate, checklist, { format, before: beforeLayers });
+                let out = candidate;
+                if (checked.mustFailed.length) {
+                    const exact = setExact(candidate, checklist, checked, { before: beforeLayers });
+                    if (exact.fixed.length) {
+                        out = exact.layers;
+                        checked = checkDesign(out, checklist, { format, before: beforeLayers });
+                    }
+                }
+                return { layers: out, checked };
+            };
             const modelMedia = selectedFrameAsset
                 ? [...media.filter(item => item.id !== selectedFrameAsset.id).slice(-19), selectedFrameAsset]
                 : media.slice(0, 20);
@@ -445,7 +484,12 @@ export default function DesignStudioAiDirector({
                 result.layers.splice(insertAt, 0, frameLayer);
                 result.applied += 1;
             }
+            setStatusMessage({ type: 'info', text: 'Checking the result' });
+            let facts = await checkFacts(result.layers);
+            result = { ...result, layers: facts.layers };
             let qualityNote = '';
+            let reviewScore = null;
+            let reviewed = false;
             // Review the actual canvas after every successful AI design change,
             // including edits to an existing composition. A visual defect can
             // be introduced by a small edit just as easily as by a new build.
@@ -463,16 +507,17 @@ export default function DesignStudioAiDirector({
                         }, 30_000);
                         const review = await reviewResponse.json().catch(() => null);
                         if (reviewResponse.ok && review?.success) {
-                            let finalReview = review;
-                            let reviewSummary = `Visual check ${review.score}/100.`;
-                            if (review.findings?.length) reviewSummary += ` ${review.findings[0].fix}`;
+                            reviewed = true;
+                            reviewScore = review.score;
                             if (review.findings?.length && review.score < 82) {
-                                setStatusMessage({ type: 'info', text: 'Refining the composition from the visual critique...' });
-                                const repairPrompt = `Refine this existing composition using the visual critic's concrete findings. Preserve the user's intent and the selected source image. Change only what is needed to improve quality. Never change the words, and keep every size and colour the user's request states: ${JSON.stringify(textToRun.slice(0, 600))}. Critic findings: ${JSON.stringify(review.findings)}. Overall critique: ${review.summary || ''}`;
+                                setStatusMessage({ type: 'info', text: 'Fixing what the check found' });
                                 const repairResponse = await requestWithDeadline('/api/ai/design-copilot', {
                                     method: 'POST',
                                     body: JSON.stringify({
-                                        prompt: repairPrompt,
+                                        // R196: the full request, and the findings in their own
+                                        // field (they used to share the request's 1,800 characters).
+                                        prompt: textToRun,
+                                        repair: { findings: review.findings, summary: review.summary || '', failedItems: describeGaps(facts.checked, 10) },
                                         mode: 'edit',
                                         layers: result.layers,
                                         format: { w: format?.w || 1280, h: format?.h || 720, id: format?.id || selectedFormat },
@@ -487,7 +532,8 @@ export default function DesignStudioAiDirector({
                                 if (repairResponse.ok && repairData?.success) {
                                     const refined = applyDesignOperations(result.layers, repairData.operations, { components, media, format, mode: 'edit', allowDelete, lockedKeys: repairLocks });
                                     if (refined.applied > 0) {
-                                        result = { ...refined, applied: result.applied + refined.applied, skipped: [...result.skipped, ...refined.skipped] };
+                                        facts = await checkFacts(refined.layers);
+                                        result = { ...refined, layers: facts.layers, applied: result.applied + refined.applied, skipped: [...result.skipped, ...refined.skipped] };
                                         if (typeof setLayers === 'function') setLayers(result.layers);
                                         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                                         const refinedPreview = await capturePreview({ maxWidth: 1024, mime: 'image/jpeg', quality: 0.82 });
@@ -498,39 +544,41 @@ export default function DesignStudioAiDirector({
                                                     body: JSON.stringify({ preview: refinedPreview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, brandKit: briefKit, layers: result.layers }),
                                                 }, 30_000);
                                                 const finalResult = await finalResponse.json().catch(() => null);
-                                                if (finalResponse.ok && finalResult?.success) finalReview = finalResult;
+                                                if (finalResponse.ok && finalResult?.success) reviewScore = finalResult.score;
                                             } catch (finalReviewError) {
                                                 // Keep the first successful critique and avoid claiming that
                                                 // the entire visual-review pass failed after refinement.
                                                 console.warn('[DesignStudioAiDirector] final visual review unavailable:', finalReviewError.message);
                                             }
                                         }
-                                        reviewSummary = `Visual check ${finalReview.score}/100${finalReview === review ? '' : ' after one refinement pass'} for ${review.findings.length} visible issue${review.findings.length === 1 ? '' : 's'}.`;
                                     }
                                 }
-                            } else if (review.findings?.length) {
-                                reviewSummary += ` ${review.findings[0].fix}`;
-                            } else {
-                                reviewSummary += ' No material visual issues found.';
                             }
-                            qualityNote = ` ${reviewSummary}`;
                         } else {
-                            qualityNote = ' Draft created; the visual critic was unavailable.';
+                            qualityNote = ' I could not review the look this time.';
                         }
                     } catch (reviewError) {
                         console.warn('[DesignStudioAiDirector] visual review unavailable:', reviewError.message);
-                        qualityNote = ' Draft created; the visual critic was unavailable.';
+                        qualityNote = ' I could not review the look this time.';
                     }
                 } else {
-                    qualityNote = ' Draft created; preview capture was unavailable for visual review.';
+                    qualityNote = ' I could not review the look this time.';
                 }
             }
             if (typeof setLayers === 'function') setLayers(result.layers);
             if (typeof setSelectedLayerIds === 'function' && result.selectIds.length) setSelectedLayerIds(result.selectIds.slice(0, 40));
-            // R195: say what the request stated that the design does not show.
-            const notApplied = missingStatedValues(textToRun, result.layers);
-            const note = `${result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : ''}${result.warnings?.length ? ` Kept your size: ${result.warnings.slice(0, 2).join('; ')}.` : ''}${notApplied.length ? ` Not applied yet: ${notApplied.join(', ')}. Ask again naming the layer, or set it in Properties.` : ''}`;
-            const replyMessage = `${data.message || 'Updated the design.'}${note}${qualityNote}${frameNote} One undo reverts it.`;
+            // R196: the reply is the checklist's result. ROKA never says "Done"
+            // while a must item fails: it names what is missing.
+            const checked = facts.checked;
+            const gaps = describeGaps(checked, 3);
+            const failedCount = checked.mustFailed.length;
+            const headline = failedCount
+                ? `Done except ${failedCount === 1 ? 'one' : failedCount}: ${gaps.join('; ')}.`
+                : askedCount ? `Done. All ${askedCount} thing${askedCount === 1 ? '' : 's'} you asked for ${askedCount === 1 ? 'is' : 'are'} in place.`
+                    : (data.message || 'Updated the design.');
+            const looks = checked.standard.slice(0, 2).map(s => s.detail);
+            const note = `${result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : ''}${result.warnings?.length ? ` Kept your size: ${result.warnings.slice(0, 2).join('; ')}.` : ''}${looks.length ? ` Worth a look: ${looks.join('; ')}.` : ''}`;
+            const replyMessage = `${headline}${note}${qualityNote}${frameNote} One undo reverts it.`;
             if (platformRunId && result.applied <= 0) {
                 fail('The design step did not produce any visible changes, so I paused the larger task instead of claiming it was complete.');
                 return;
@@ -549,8 +597,9 @@ export default function DesignStudioAiDirector({
             const completion = await checkpoint({ status: 'done', stage: 'design_studio', currentDomain: 'design_studio', currentActivity: null,
                 timelineAssetId,
                 executionPlan: designExecutionPlan(data.operations, replyMessage),
-                verification: { status: 'passed', completed: true, domains: ['design_studio'], plannedCount: result.applied, observedCount: result.applied, unconfirmed: [] },
-                result: { success: true, verified: result.applied > 0, domain: 'design_studio', message: replyMessage, applied: result.applied, skipped: result.skipped } });
+                criteria: checklistRecord(checklist),
+                verification: verificationRecord(checked, { reviewed, reviewScore }),
+                result: { success: true, verified: failedCount === 0, domain: 'design_studio', message: replyMessage, applied: result.applied, skipped: result.skipped } });
             if (platformRunId && !completion?.ok) {
                 fail(completion?.error || 'The design is ready, but ROKA could not save the handoff to the next step. The task is paused so it can be resumed safely.');
                 return;
@@ -566,7 +615,7 @@ export default function DesignStudioAiDirector({
                 }
             }
             setStatusMessage({ type: 'success', text: replyMessage });
-            if (typeof showToast === 'function') showToast(data.message || 'Updated the design.');
+            if (typeof showToast === 'function') showToast(failedCount ? 'Done, with gaps: see the chat.' : (data.message || 'Updated the design.'));
         } catch (err) {
             console.error('[DesignStudioAiDirector] AI error:', err.message);
             fail('The AI could not be reached. Check your connection and try again.');
