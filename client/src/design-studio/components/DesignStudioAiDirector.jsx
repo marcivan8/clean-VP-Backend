@@ -18,7 +18,7 @@ import { authFetch } from '../../utils/authFetch.js';
 import { STARTER_COMPONENTS } from '../designSystem.js';
 import { applyDesignOperations, buildComponentCatalog, isBuildRequest, hasCanvasContent } from '../designOperations.js';
 import { withoutQuoted, asksToRemove } from '../quotedText.js';
-import { brandKitForBrief, statedFontSizes, namesColours, wantsAllSlides, asksForNewWords, isShortCommand, asksForVideoFrame } from '../briefConstraints.js';
+import { brandKitForBrief, statedFontSizes, namesColours, wantsAllSlides, asksForNewWords, isShortCommand, asksForVideoFrame, asksToMove, missingStatedValues } from '../briefConstraints.js';
 import useProjectOutcomeRunStore from '../../store/useProjectOutcomeRunStore.js';
 import { completePlatformWorkflowStep, blockPlatformWorkflowStep } from '../../agent/runs/platformWorkflowRuntime.js';
 import useTimelineStore from '../../store/useTimelineStore.js';
@@ -202,10 +202,18 @@ export default function DesignStudioAiDirector({
         // What the user stated exactly wins over the brand kit and over the
         // critic's repair pass; an edit that asked for no new words keeps them.
         const briefKit = brandKitForBrief(brandKit, textToRun);
-        const editLocks = build || asksForNewWords(textToRun) ? [] : ['text'];
+        // R195: an edit that is not about placement keeps every layer where
+        // it is (the AI used to move an arrow and a footer it was not asked about).
+        const keepPlacement = !build && !asksToMove(textToRun);
+        const statesPositions = /\b[xy]\s*[:=]?\s*-?\d/i.test(routeText);
+        const editLocks = [
+            ...(build || asksForNewWords(textToRun) ? [] : ['text']),
+            ...(keepPlacement ? ['x', 'y'] : []),
+        ];
         const repairLocks = ['text',
             ...(statedFontSizes(textToRun).length ? ['fontSize'] : []),
-            ...(namesColours(textToRun) ? ['fill', 'stroke'] : [])];
+            ...(namesColours(textToRun) ? ['fill', 'stroke', 'textGradient', 'textGlow', 'textShadow'] : []),
+            ...(keepPlacement || statesPositions ? ['x', 'y'] : [])];
         const platformRun = platformRunId
             ? await useProjectOutcomeRunStore.getState().loadById(platformRunId)
             : null;
@@ -446,13 +454,13 @@ export default function DesignStudioAiDirector({
                 if (typeof setLayers === 'function') setLayers(result.layers);
                 if (typeof setSelectedLayerIds === 'function') setSelectedLayerIds([]);
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                const preview = await capturePreview();
+                const preview = await capturePreview({ maxWidth: 1024, mime: 'image/jpeg', quality: 0.82 });
                 if (preview) {
                     try {
                         const reviewResponse = await requestWithDeadline('/api/ai/design-review', {
                             method: 'POST',
                             body: JSON.stringify({ preview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, brandKit: briefKit, layers: result.layers }),
-                        }, 8_000);
+                        }, 30_000);
                         const review = await reviewResponse.json().catch(() => null);
                         if (reviewResponse.ok && review?.success) {
                             let finalReview = review;
@@ -482,13 +490,13 @@ export default function DesignStudioAiDirector({
                                         result = { ...refined, applied: result.applied + refined.applied, skipped: [...result.skipped, ...refined.skipped] };
                                         if (typeof setLayers === 'function') setLayers(result.layers);
                                         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                                        const refinedPreview = await capturePreview();
+                                        const refinedPreview = await capturePreview({ maxWidth: 1024, mime: 'image/jpeg', quality: 0.82 });
                                         if (refinedPreview) {
                                             try {
                                                 const finalResponse = await requestWithDeadline('/api/ai/design-review', {
                                                     method: 'POST',
                                                     body: JSON.stringify({ preview: refinedPreview, brief: textToRun, narrativeContext: sourceNarrativeContext, format, brandKit: briefKit, layers: result.layers }),
-                                                }, 8_000);
+                                                }, 30_000);
                                                 const finalResult = await finalResponse.json().catch(() => null);
                                                 if (finalResponse.ok && finalResult?.success) finalReview = finalResult;
                                             } catch (finalReviewError) {
@@ -519,7 +527,9 @@ export default function DesignStudioAiDirector({
             }
             if (typeof setLayers === 'function') setLayers(result.layers);
             if (typeof setSelectedLayerIds === 'function' && result.selectIds.length) setSelectedLayerIds(result.selectIds.slice(0, 40));
-            const note = `${result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : ''}${result.warnings?.length ? ` Kept your size: ${result.warnings.slice(0, 2).join('; ')}.` : ''}`;
+            // R195: say what the request stated that the design does not show.
+            const notApplied = missingStatedValues(textToRun, result.layers);
+            const note = `${result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join(', ')}.` : ''}${result.warnings?.length ? ` Kept your size: ${result.warnings.slice(0, 2).join('; ')}.` : ''}${notApplied.length ? ` Not applied yet: ${notApplied.join(', ')}. Ask again naming the layer, or set it in Properties.` : ''}`;
             const replyMessage = `${data.message || 'Updated the design.'}${note}${qualityNote}${frameNote} One undo reverts it.`;
             if (platformRunId && result.applied <= 0) {
                 fail('The design step did not produce any visible changes, so I paused the larger task instead of claiming it was complete.');

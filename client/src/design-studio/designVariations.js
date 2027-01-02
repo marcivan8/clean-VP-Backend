@@ -123,7 +123,29 @@ export function buildLocalVariations(layers, { format, brandKit, round = 0 } = {
 // ── AI variations: patches → layers ─────────────────────────────────────────
 
 const NUMERIC = { x: [-2000, 6000], y: [-2000, 6000], w: [1, 6000], h: [1, 6000], fontSize: [6, 400], opacity: [0, 100], rotation: [-360, 360], cornerRadius: [0, 400], strokeWidth: [0, 60], letterSpacing: [-20, 40], lineHeight: [0.6, 3], fontWeight: [100, 900] };
-const STRING = { text: 400, fontFamily: 60, textAlign: 10, textTransform: 12, imageAlign: 12 };
+const STRING = { text: 400, fontFamily: 60, textAlign: 10, textTransform: 12, imageAlign: 12, verticalAlign: 10 };
+const EFFECT_HEX = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i;
+const effectNum = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+
+/**
+ * R195: text effects the AI may set, in the shapes the canvas draws
+ * (textStyle.js). `false`/`null` removes an effect; anything malformed is
+ * dropped rather than guessed.
+ */
+export function sanitizeTextEffects(patch = {}) {
+    const out = {};
+    const g = patch.textGradient;
+    if (g === false || g === null) out.textGradient = null;
+    else if (g && typeof g === 'object' && EFFECT_HEX.test(String(g.from || '')) && EFFECT_HEX.test(String(g.to || ''))) out.textGradient = { from: g.from, to: g.to, angle: effectNum(g.angle, -360, 360, 0) };
+    const sh = patch.textShadow;
+    if (sh === false || sh === null) out.textShadow = null;
+    else if (sh && typeof sh === 'object') out.textShadow = { color: EFFECT_HEX.test(String(sh.color || '')) ? sh.color : '#000000', opacity: effectNum(sh.opacity, 0, 100, 60), blur: effectNum(sh.blur, 0, 80, 8), x: effectNum(sh.x, -80, 80, 0), y: effectNum(sh.y, -80, 80, 4) };
+    const gl = patch.textGlow;
+    if (gl === false || gl === null) out.textGlow = null;
+    else if (gl && typeof gl === 'object') out.textGlow = { color: EFFECT_HEX.test(String(gl.color || '')) ? gl.color : '#00E5FF', blur: effectNum(gl.blur, 1, 80, 12) };
+    else if (gl === true) out.textGlow = { color: '#00E5FF', blur: 12 };
+    return out;
+}
 
 /** Keep only fields the canvas understands, with values it can draw. */
 export function sanitizeLayerPatch(patch) {
@@ -139,8 +161,10 @@ export function sanitizeLayerPatch(patch) {
     if (out.textAlign && !['left', 'center', 'right'].includes(out.textAlign)) delete out.textAlign;
     if (out.textTransform && !['none', 'uppercase', 'lowercase', 'capitalize'].includes(out.textTransform)) delete out.textTransform;
     if (out.imageAlign && !['xMinYMin', 'xMidYMin', 'xMaxYMin', 'xMinYMid', 'xMidYMid', 'xMaxYMid', 'xMinYMax', 'xMidYMax', 'xMaxYMax'].includes(out.imageAlign)) delete out.imageAlign;
+    if (out.verticalAlign && !['top', 'middle', 'bottom'].includes(out.verticalAlign)) delete out.verticalAlign;
     if (isSafeFill(patch.fill)) out.fill = patch.fill.trim();
     if (isSafeFill(patch.stroke)) out.stroke = patch.stroke.trim();
+    Object.assign(out, sanitizeTextEffects(patch));
     return out;
 }
 

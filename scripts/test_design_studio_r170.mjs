@@ -88,7 +88,7 @@ ok(many.layers.length === 60, 'at most 60 operations are applied per answer');
 const dir = code(read('../client/src/design-studio/components/DesignStudioAiDirector.jsx'));
 // The outcome-run bookkeeping now sits between the two (444510f1); what
 // matters is that the local parser only runs when it is NOT a build.
-ok(/const build = isBuildRequest\(textToRun, \{ canvasHasContent \}\);[\s\S]{0,4000}?if \(!build && isShortCommand\(textToRun\)\)/.test(dir), 'a full brief skips the local parser');
+ok(/const build = isBuildRequest\(textToRun, \{ canvasHasContent \}\);[\s\S]{0,6000}?if \(!build && isShortCommand\(textToRun\)\)/.test(dir), 'a full brief skips the local parser');
 ok(/applyDesignOperations\(layers, data\.operations/.test(dir) && /result\.applied === 0/.test(dir), 'the AI\'s answer goes through the gate, and "nothing changed" is said');
 ok(/catalog: buildComponentCatalog\(components\)/.test(dir) && /media: modelMedia\.map\(m => \(\{ id: m\.id, name: m\.name \}\)\)/.test(dir) && /format: \{ w: format\?\.w/.test(dir), 'the AI gets the library, the media ids and the real format size');
 ok(/if \(result\.applied > 0 && typeof capturePreview === 'function'\)/.test(dir), 'every successful AI build or edit reviews the rendered artboard');

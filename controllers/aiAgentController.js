@@ -3244,7 +3244,7 @@ const detectRepeatedTakesHandler = async (req, res) => {
 // sanitises every operation before applying it (design-studio/designOperations.js,
 // designVariations.js); this side only shapes the prompt and bounds the size.
 
-const DESIGN_LAYER_FIELDS = ['id', 'name', 'role', 'type', 'x', 'y', 'w', 'h', 'fill', 'stroke', 'strokeWidth', 'text', 'fontSize', 'fontFamily', 'fontWeight', 'textAlign', 'textTransform', 'letterSpacing', 'lineHeight', 'cornerRadius', 'opacity', 'rotation'];
+const DESIGN_LAYER_FIELDS = ['id', 'name', 'role', 'type', 'x', 'y', 'w', 'h', 'fill', 'stroke', 'strokeWidth', 'text', 'fontSize', 'fontFamily', 'fontWeight', 'textAlign', 'textTransform', 'letterSpacing', 'lineHeight', 'verticalAlign', 'textGradient', 'textShadow', 'textGlow', 'cornerRadius', 'opacity', 'rotation'];
 
 function summarizeDesignLayers(layers, selectedLayerId) {
     return (Array.isArray(layers) ? layers : []).slice(0, 80).map(l => {
@@ -3339,6 +3339,9 @@ Reply with JSON only: {"message":"one concise sentence","operations":[...]}. Sup
 - {"op":"add_component","componentId":"id from catalog","x":0,"y":0,"scale":1,"text":{}}
 - {"op":"update_layer","layerId":"existing id","patch":{accepted fields}}
 - {"op":"delete_layer","layerId":"existing id"}
+Accepted layer fields: x, y, w, h, fill, stroke, strokeWidth, opacity (0-100), rotation, cornerRadius; text layers also: text, fontSize, fontFamily, fontWeight, textAlign (left|center|right), verticalAlign (top|middle|bottom), textTransform, letterSpacing, lineHeight, and three effects:
+  textGradient {"from":"#hex","to":"#hex","angle":0}, textShadow {"color":"#hex","opacity":60,"blur":8,"x":0,"y":4}, textGlow {"color":"#hex","blur":12}. Set an effect to null to remove it. A requested glow, shadow or gradient MUST be set with these fields on the text it is asked for.
+In "edit" mode change only the layers and properties the request is about: never move, resize or restyle a layer the request does not mention.
 Use only fields and IDs supplied by the editor; keep the answer compact.`;
 }
 

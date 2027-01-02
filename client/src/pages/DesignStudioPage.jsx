@@ -17,7 +17,7 @@
  * Strictly zero emojis.
  */
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
     Sparkles, ArrowLeft, ArrowRight, ArrowDown, ChevronsUp, ChevronsDown,
@@ -39,6 +39,7 @@ import { readDraft, writeDraft, deleteDraft, chooseOpeningCopy, migrateLegacyCop
 import { wrapTextLayer, textLayerHeight, TEXT_FLOW_KEYS } from '../design-studio/textWrap.js';
 import { nameFromText, isGenericTextName } from '../design-studio/textStyle.js';
 import { dataUrlToBlob, blobFromUrl } from '../design-studio/dataUrl.js';
+import { useDismiss } from '../design-studio/useDismiss.js';
 import { createSaveQueue, contentSignature } from '../design-studio/designSaveQueue.js';
 import { updateProject } from '../lib/projectsApi.js';
 import { listProjects } from '../lib/projectsApi.js';
@@ -580,7 +581,12 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
                 const body = new FormData();
                 body.append('thumbnail', blob, 'thumbnail.jpg');
                 const res = await authFetch(`/api/projects/${projectId}/thumbnail`, { method: 'POST', body });
-                if (!res.ok) console.warn('[DesignStudio] gallery preview upload failed:', res.status);
+                if (!res.ok) { console.warn('[DesignStudio] gallery preview upload failed:', res.status); return; }
+                // R195: the preview write moves the row's revision; adopt it so the
+                // next save is not read as a save from another tab.
+                const out = await res.json().catch(() => null);
+                const next = out?.updatedAt;
+                if (next && (!revisionRef.current || Date.parse(next) >= Date.parse(revisionRef.current))) revisionRef.current = next;
             } catch (err) {
                 console.warn('[DesignStudio] gallery preview skipped:', err?.message || err);
             }
@@ -1107,19 +1113,35 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
         setRedoStack([]);
     };
 
+    // R195: an undo entry is either this slide's layers (an array) or a
+    // slide-level snapshot { slides, activeId } (deleting slides, a carousel,
+    // a ROKA edit on every slide), so the Undo button covers those too: it was
+    // only in the toast, and the button stayed grey.
+    const currentSlidesEntry = () => ({ slides: livePages(), activeId: activePageId });
+    const restoreSlides = (entry) => {
+        const target = entry.slides.find(p => p.id === entry.activeId) || entry.slides[0];
+        setPages(entry.slides);
+        setLayers(target.layers);
+        setActivePageId(target.id);
+        setSelectedLayerId(null);
+        setSelectedLayerIds([]);
+        setSelectedPageIds([]);
+    };
     const handleUndo = () => {
         if (undoStack.length === 0) return;
         const prev = undoStack[undoStack.length - 1];
-        setRedoStack(r => [...r, layers]);
         setUndoStack(u => u.slice(0, -1));
+        if (prev && prev.slides) { setRedoStack(r => [...r, currentSlidesEntry()]); restoreSlides(prev); return; }
+        setRedoStack(r => [...r, layers]);
         setLayers(prev);
     };
 
     const handleRedo = () => {
         if (redoStack.length === 0) return;
         const next = redoStack[redoStack.length - 1];
-        setUndoStack(u => [...u, layers]);
         setRedoStack(r => r.slice(0, -1));
+        if (next && next.slides) { setUndoStack(u => [...u, currentSlidesEntry()]); restoreSlides(next); return; }
+        setUndoStack(u => [...u, layers]);
         setLayers(next);
     };
 
@@ -2455,6 +2477,9 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
 
     // R194: previous versions (kept in the account, see saveToAccount).
     const [versionsOpen, setVersionsOpen] = useState(false);
+    const versionsRef = useRef(null);
+    const closeVersions = useCallback(() => setVersionsOpen(false), []);
+    useDismiss(versionsOpen, closeVersions, versionsRef);
     const [versions, setVersions] = useState(null); // null = loading
     const openVersions = async () => {
         setVersionsOpen(open => !open);
@@ -2501,7 +2526,16 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
     // Slide-level changes (deleting slides, one ROKA edit on every slide) are
     // undone as a whole: the per-slide undo stack cannot hold them.
     const offerSlidesUndo = (message, snapshot, snapshotActiveId) => {
-        showToast(message, { action: { label: 'Undo', onClick: () => { setSelectedPageIds([]); showPage(snapshot, snapshotActiveId); } } });
+        // Called right after showPage (which empties the per-slide stacks): the
+        // slide-level snapshot becomes the one undo step, for the button too.
+        const entry = { slides: snapshot, activeId: snapshotActiveId };
+        setUndoStack([entry]);
+        setRedoStack([]);
+        showToast(message, { action: { label: 'Undo', onClick: () => {
+            setUndoStack(u => (u[u.length - 1] === entry ? u.slice(0, -1) : u));
+            setRedoStack(r => [...r, currentSlidesEntry()]);
+            restoreSlides(entry);
+        } } });
     };
     const handleAddPage = () => {
         const bg = layers.find(l => l.type === 'bg');
@@ -2650,6 +2684,9 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
     // The top-right download button opens a menu: this slide as PNG or JPG
     // (from the same capture as the canvas), or every slide as a ZIP or PDF.
     const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+    const downloadMenuRef = useRef(null);
+    const closeDownloadMenu = useCallback(() => setDownloadMenuOpen(false), []);
+    useDismiss(downloadMenuOpen, closeDownloadMenu, downloadMenuRef);
     const handleExportCurrent = async (mime) => {
         setDownloadMenuOpen(false);
         const ext = mime === 'image/jpeg' ? 'jpg' : 'png';
@@ -2776,7 +2813,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
                     <span role="status" style={{ fontSize: 11, marginLeft: 8, whiteSpace: 'nowrap', color: saveBlocked || saveState === 'error' ? '#FF8F8F' : saveState === 'unsaved' ? '#F2C76B' : '#AEB8C8' }}>
                         {saveBlocked ? 'Not saved: reload the page' : saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Not saved, retrying' : saveState === 'unsaved' ? 'Unsaved changes' : 'Saved'}
                     </span>
-                    <div style={{ position: 'relative' }}>
+                    <div ref={versionsRef} style={{ position: 'relative' }}>
                         <button type="button" onClick={openVersions} aria-expanded={versionsOpen} title="Earlier versions of this design"
                             style={{ fontSize: 11, color: '#AEB8C8', background: 'transparent', border: '1px solid #303747', borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}>
                             Versions
@@ -2833,7 +2870,11 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
                                 left: '50%',
                                 transform: 'translateX(-50%)',
                                 zIndex: 120,
-                                width: 250,
+                                width: 300,
+                                maxWidth: 'calc(100vw - 24px)',
+                                maxHeight: 'min(70vh, 520px)',
+                                overflowY: 'auto',
+                                boxSizing: 'border-box',
                                 background: '#FFFFFF',
                                 borderRadius: 10,
                                 border: '1px solid #E2E8F0',
@@ -2854,6 +2895,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
                                             display: 'flex',
                                             alignItems: 'center',
                                             justifyContent: 'space-between',
+                                            gap: 8,
+                                            minWidth: 0,
                                             padding: '7px 10px',
                                             borderRadius: 6,
                                             cursor: 'pointer',
@@ -2863,8 +2906,8 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
                                             fontSize: 12,
                                         }}
                                     >
-                                        <span>{fmt.label}</span>
-                                        <span style={{ fontSize: 10.5, color: '#64748B', fontFamily: 'var(--f-mono, monospace)' }}>
+                                        <span title={fmt.label} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fmt.label}</span>
+                                        <span style={{ flex: 'none', marginLeft: 10, fontSize: 10.5, color: '#64748B', fontFamily: 'var(--f-mono, monospace)', whiteSpace: 'nowrap' }}>
                                             {fmt.res}
                                         </span>
                                     </div>
@@ -2996,7 +3039,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
                         <Film size={13} color="#00E5FF" />
                     </button>
 
-                    <div style={{ position: 'relative', flexShrink: 0 }}>
+                    <div ref={downloadMenuRef} style={{ position: 'relative', flexShrink: 0 }}>
                     <button
                         type="button"
                         onClick={() => setDownloadMenuOpen(open => !open)}
@@ -3024,7 +3067,7 @@ function DesignStudioEditor({ projectId, projectName, sourceProjectId = '', init
                         <Download size={13} />
                     </button>
                     {downloadMenuOpen && (
-                        <div role="menu" aria-label="Download" onMouseLeave={() => setDownloadMenuOpen(false)}
+                        <div role="menu" aria-label="Download"
                             style={{ position: 'absolute', right: 0, top: 38, zIndex: 60, minWidth: 220, background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 10, boxShadow: '0 12px 32px rgba(15,23,42,0.18)', padding: 6 }}>
                             {[
                                 { id: 'png', label: 'This slide · PNG', run: () => handleExportCurrent('image/png') },

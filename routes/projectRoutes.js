@@ -178,7 +178,7 @@ router.post('/:id/thumbnail', authMiddleware, upload.single('thumbnail'), async 
             .update({ thumbnail_url: versionedUrl })
             .eq('id', projectId)
             .eq('user_id', userId)
-            .select('id');
+            .select('id, updated_at');
 
         if (error) {
             console.error('[projectRoutes] Supabase update failed:', error.message);
@@ -188,7 +188,10 @@ router.post('/:id/thumbnail', authMiddleware, upload.single('thumbnail'), async 
         // this user's reads exactly like a missing one.
         if (!updated || updated.length === 0) return res.status(404).json({ error: 'Project not found' });
 
-        res.json({ thumbnailUrl: versionedUrl });
+        // R195: this write moves projects.updated_at (the set_updated_at trigger),
+        // which Design Studio uses as the design's revision: return it so the
+        // editor's next save does not mistake it for another tab's save.
+        res.json({ thumbnailUrl: versionedUrl, updatedAt: updated[0].updated_at || null });
     } catch (err) {
         console.error('[projectRoutes] Thumbnail upload error:', err);
         res.status(500).json({ error: err.message });

@@ -103,6 +103,28 @@ export function gradientVector(angle = 0) {
 }
 
 export const DEFAULT_TEXT_GRADIENT = { from: '#FFFFFF', to: '#00E5FF', angle: 0 };
+
+const rgbOf = (hex) => {
+    const h = String(hex || '').replace('#', '');
+    const full = h.length === 3 ? h.split('').map(c => c + c).join('') : h.slice(0, 6);
+    if (!/^[0-9a-f]{6}$/i.test(full)) return null;
+    return [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16));
+};
+
+/**
+ * R195: a gradient switched on starts from the text's colour and must END on
+ * a clearly different one, or it shows nothing (cyan text got cyan → cyan).
+ */
+export function gradientForFill(fill) {
+    const from = colorInputValue(fill, DEFAULT_TEXT_GRADIENT.from);
+    const a = rgbOf(from) || [255, 255, 255];
+    const candidates = ['#00E5FF', '#8A2BE2', '#FF4FA3', '#FFFFFF', '#0F172A'];
+    const far = candidates.find(c => {
+        const b = rgbOf(c);
+        return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 160;
+    }) || '#0F172A';
+    return { ...DEFAULT_TEXT_GRADIENT, from, to: far };
+}
 export const DEFAULT_TEXT_SHADOW = { color: '#000000', opacity: 60, blur: 8, x: 0, y: 4 };
 export const DEFAULT_TEXT_GLOW = { color: '#00E5FF', blur: 12 };
 

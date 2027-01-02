@@ -91,3 +91,64 @@ export function asksForVideoFrame(text) {
     return /\b(?:from|of|in|out of|de|du|dans)\s+(?:my|the|this|our|ma|mon|la|le|cette|ce|notre)?\s*(?:video|vid[ée]o|edit|montage|clip|interview|footage|recording|timeline|rush(?:es)?)\b/.test(bare)
         || /\b(?:grab|pick|take|use|choose|pull|extract|prends?|utilise|choisis)\b[^.]{0,30}\b(?:frame|still|screenshot|snapshot|capture)\b/.test(bare);
 }
+
+// ── R195: stated values are checked, and what was not applied is said ──────
+
+const expandHex = (hex) => {
+    const h = String(hex || '').trim().toLowerCase();
+    if (/^#[0-9a-f]{3}$/.test(h)) return `#${h[1]}${h[1]}${h[2]}${h[2]}${h[3]}${h[3]}`;
+    return /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/.test(h) ? h.slice(0, 7) : null;
+};
+
+/** Hex colours the request names (quoted copy excluded), normalised to #rrggbb. */
+export function statedHexColours(text) {
+    const bare = withoutQuoted(String(text || ''));
+    return [...new Set((bare.match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/gi) || []).map(expandHex).filter(Boolean))];
+}
+
+/** Text effects the request asks for: 'glow' | 'shadow' | 'gradient'. */
+export function requestedEffects(text) {
+    const f = fold(text);
+    if (/\b(?:no|without|remove|sans|enleve|supprime)\s+(?:the\s+|la\s+|le\s+|l')?(?:glow|shadow|gradient|lueur|ombre|degrade)/.test(f)) return [];
+    const out = [];
+    if (/\b(?:glow|glowing|neon|lueur|halo)\b/.test(f)) out.push('glow');
+    if (/\b(?:drop\s+)?shadow\b|\bombre\b/.test(f)) out.push('shadow');
+    if (/\bgradient\b|\bdegrade\b/.test(f)) out.push('gradient');
+    return out;
+}
+
+/** True when the request is about where things sit or how big they are. */
+export function asksToMove(text) {
+    const f = fold(text);
+    return /\b(?:move|moves|moved|position|place|placed|put|align|aligned|center|centre|centered|centred|left|right|top|bottom|corner|layout|arrange|rearrange|spacing|space|margin|gap|resize|bigger|smaller|larger|wider|narrower|taller|shorter|width|height|deplace|place|aligne|centre|gauche|droite|haut|bas|coin|espace|agrandi|reduis)\b/.test(f)
+        || /\b[xy]\s*[:=]?\s*-?\d/.test(f);
+}
+
+/** Colours a layer shows, normalised. */
+function layerColours(layer = {}) {
+    const out = [];
+    const add = (v) => { const h = expandHex(v); if (h) out.push(h); };
+    add(layer.fill); add(layer.stroke);
+    if (typeof layer.fill === 'string') (layer.fill.match(/#[0-9a-f]{3,8}\b/gi) || []).forEach(add);
+    if (layer.textGradient) { add(layer.textGradient.from); add(layer.textGradient.to); }
+    if (layer.textGlow) add(layer.textGlow.color);
+    if (layer.textShadow) add(layer.textShadow.color);
+    return out;
+}
+
+/**
+ * What the request stated that the design does not show: each named hex
+ * colour must appear on some layer, and each requested effect on some text.
+ * @returns {string[]} e.g. ['#4a5468', 'glow']
+ */
+export function missingStatedValues(text, layers = []) {
+    const shown = new Set((Array.isArray(layers) ? layers : []).flatMap(layerColours));
+    const missing = statedHexColours(text).filter(hex => !shown.has(hex));
+    const texts = (Array.isArray(layers) ? layers : []).filter(l => l?.type === 'text');
+    for (const effect of requestedEffects(text)) {
+        const key = effect === 'glow' ? 'textGlow' : effect === 'shadow' ? 'textShadow' : 'textGradient';
+        const onShapes = effect === 'gradient' && (layers || []).some(l => typeof l?.fill === 'string' && /gradient/i.test(l.fill));
+        if (!texts.some(l => l[key]) && !onShapes) missing.push(effect);
+    }
+    return missing;
+}

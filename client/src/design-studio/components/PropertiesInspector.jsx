@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { copyLayerProperties, pasteLayerProperties } from '../designSystem.js';
 import { EDITOR_FONT_FAMILIES } from '../../lib/editorFonts.js';
-import { effectiveFill, colorInputValue, hasNoFill, DEFAULT_TEXT_GRADIENT, DEFAULT_TEXT_SHADOW, DEFAULT_TEXT_GLOW } from '../textStyle.js';
+import { effectiveFill, colorInputValue, hasNoFill, gradientForFill, DEFAULT_TEXT_SHADOW, DEFAULT_TEXT_GLOW } from '../textStyle.js';
 
 const DESIGN_STUDIO_FONT_FAMILIES = [...new Set([
     'Plus Jakarta Sans',
@@ -130,7 +130,7 @@ function TextEffectControls({ layer, onChange }) {
     return (
         <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: 8 }}>
             <label style={row}>
-                <input type="checkbox" checked={!!grad} onChange={(e) => toggle('textGradient', e.target.checked, { ...DEFAULT_TEXT_GRADIENT, from: colorInputValue(layer.fill, DEFAULT_TEXT_GRADIENT.from) })} />
+                <input type="checkbox" checked={!!grad} onChange={(e) => toggle('textGradient', e.target.checked, gradientForFill(effectiveFill(layer)))} />
                 <span style={{ fontSize: 12, color: '#0F172A' }}>Gradient</span>
             </label>
             {grad && (

@@ -107,12 +107,26 @@ function fitTextLayerBounds(layer, format, { keepFontSize = false, warnings = nu
     // A kept size wider than the slide widens the box to its longest word, so
     // the word runs past the edge (and is reported) instead of breaking apart.
     const longestFitted = fittedFontSize === fontSize ? longestWord : Math.max(1, ...text.split(/\s+/).filter(Boolean).map(word => fittedMeasure(word)));
-    const fittedWidth = Math.round(Math.max(Math.min(safeWidth, Math.max(Number(layer.w) || 300, widestLine + 8)), longestFitted + 8));
-    const fittedHeight = Math.max(Number(layer.h) || 80, textLayerHeight({ ...layer, fontSize: fittedFontSize, w: fittedWidth }));
+    const minWidth = Math.round(longestFitted + 8);
+    let fittedWidth = Math.round(Math.max(Math.min(safeWidth, Math.max(Number(layer.w) || 300, widestLine + 8)), minWidth));
+    // R195: the position the model (or the user's brief) gave wins. The box
+    // used to widen to the safe width and then be pushed left to fit, so a
+    // headline asked at x 72 landed at x 48. Now the box keeps its x and
+    // narrows to the room on its right (the text wraps); x moves only when a
+    // single word needs more room than is left, or the box is off the canvas.
     let x = Number(layer.x) || 0;
-    if (layer.textAlign === 'center') x -= (fittedWidth - (Number(layer.w) || 300)) / 2;
-    else if (layer.textAlign === 'right') x -= fittedWidth - (Number(layer.w) || 300);
-    x = Math.max(48, Math.min(canvasW - 48 - fittedWidth, x));
+    const oldW = Number(layer.w) || 300;
+    if (layer.textAlign === 'center') x -= (fittedWidth - oldW) / 2;
+    else if (layer.textAlign === 'right') x -= fittedWidth - oldW;
+    if (layer.textAlign === 'center' || layer.textAlign === 'right') {
+        x = Math.max(48, Math.min(canvasW - 48 - fittedWidth, x));
+    } else {
+        x = Math.max(0, x);
+        const room = canvasW - 48 - x;
+        if (fittedWidth > room) fittedWidth = Math.max(minWidth, Math.round(room));
+        if (x + fittedWidth > canvasW) x = Math.max(0, canvasW - fittedWidth);
+    }
+    const fittedHeight = Math.max(Number(layer.h) || 80, textLayerHeight({ ...layer, fontSize: fittedFontSize, w: fittedWidth }));
     const y = Math.max(0, Math.min(Math.max(0, canvasH - 48 - fittedHeight), Number(layer.y) || 0));
     return { ...layer, x: Math.round(x), y: Math.round(y), w: fittedWidth, h: Math.round(fittedHeight), fontSize: fittedFontSize };
 }
